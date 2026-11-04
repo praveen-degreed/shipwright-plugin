@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "degreed-harness",
+  "description": "Engineering harness for Degreed's repos: gates, review, evidence and delivery around normal Claude Code sessions.",
+  "owner": { "name": "praveen-degreed" },
+  "plugins": [
+    {
+      "name": "shipwright",
+      "description": "Take a ticket to a reviewed draft PR with enforced gates, independent review and evidence. Layers on each repo's own skills and reviewers.",
+      "version": "0.1.0",
+      "source": "./plugins/shipwright",
+      "category": "development"
+    }
+  ]
+}

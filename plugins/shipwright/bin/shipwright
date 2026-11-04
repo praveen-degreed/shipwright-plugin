@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# The Shipwright CLI as a bare command while the plugin is enabled. The engine lives in its own repo; point
+# SHIPWRIGHT_HOME at a checkout of it (default: ~/Degreed/shipwright).
+set -euo pipefail
+home="${SHIPWRIGHT_HOME:-$HOME/Degreed/shipwright}"
+if [ ! -d "$home" ]; then
+  echo "shipwright: engine not found at $home. Set SHIPWRIGHT_HOME to a checkout of praveen-degreed/shipwright." >&2
+  exit 127
+fi
+exec uv run --project "$home" shipwright "$@"
