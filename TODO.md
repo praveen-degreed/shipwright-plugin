@@ -13,8 +13,9 @@ Learnings from PStack and EGM mapped to layers (see docs/design.md). Status as o
 - [x] Implement skill: failing test first for bugs (PStack), repo's own experts
 - [x] Ship skill: the end-to-end flow tying the phases together
 - [x] Independent reviewer subagent: fresh context, sees diff + criteria only (EGM goldfish)
-- [ ] SessionStart context hook (repo rules, active task summary)
-- [ ] `verify` (browser check for UI) and `pr` (draft PR after explicit approval) commands
+- [x] SessionStart context hook (reports the active task and what is still needed)
+- [x] UI evidence (`task init --ui`, `task evidence`) and `task pr` (draft only, needs done task, named human, ticket-keyed title, non-protected branch)
+- [ ] Live run of the hooks inside a real Claude Code session with the plugin installed
 - [ ] Repo layering: call each repo's own reviewers, test runners, browser-verify
 - [ ] Evaluate the reviewer and skills with `claude plugin eval`
 - [ ] Managed-settings pack + install guide

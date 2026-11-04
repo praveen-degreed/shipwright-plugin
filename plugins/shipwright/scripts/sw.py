@@ -5,7 +5,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
-    shipwright task init|approve|repro-test|gates|review|show|done   per-worktree task state the hooks enforce
+    shipwright task init [--ui]|approve|repro-test|evidence|gates|review|done|pr|show   per-worktree task state the hooks enforce
     shipwright repos                              where the Degreed repos are on this machine
 
 State lives in $SHIPWRIGHT_HOME (default ~/.shipwright)."""
@@ -438,7 +438,7 @@ def _task_cmd(a: list) -> int:
             raise ValueError("--kind is bug or feature")
         scope = [x for i, x in enumerate(a) if i and a[i - 1] == "--scope"]
         gates = dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--gate" and "=" in x)
-        ts.save(Path.cwd(), ts.new_task(a[2], kind, scope, gates))
+        ts.save(Path.cwd(), ts.new_task(a[2], kind, scope, gates, "--ui" in a))
         print("task %s (%s) started in %s; scope %s; gates %s" % (a[2], kind, Path.cwd(), scope or "any", sorted(gates) or "none"))
         return 0
     root, t = ts.find_task(Path.cwd())
@@ -454,6 +454,10 @@ def _task_cmd(a: list) -> int:
         if not (Path(root) / a[2]).exists():
             raise ValueError("no such test file: %s" % a[2])
         t["repro_test"] = a[2]
+    elif sub == "evidence" and len(a) >= 3:
+        if not (Path(root) / a[2]).exists() and not Path(a[2]).exists():
+            raise ValueError("no such evidence file: %s" % a[2])
+        t.setdefault("evidence", []).append({"path": a[2], "note": _arg(a, "--note", "")})
     elif sub == "gates":
         import time
 
@@ -466,6 +470,9 @@ def _task_cmd(a: list) -> int:
         if v not in ("pass", "findings_addressed"):
             raise ValueError("--verdict pass|findings_addressed (a review with open findings is not done)")
         t["review"] = {"verdict": v, "file": _arg(a, "--file", "")}
+    elif sub == "pr":
+        print(open_draft_pr(t, root, _arg(a, "--by", ""), _arg(a, "--title", ""), _arg(a, "--base", "main")))
+        return 0
     elif sub == "done":
         left = ts.unmet(t)
         if left:
@@ -481,6 +488,37 @@ def _task_cmd(a: list) -> int:
     for x in left:
         print("  - " + x)
     return 0
+
+
+def pr_body(t: dict) -> str:
+    c = t.get("criteria") or {}
+    lines = ["Ticket: %s" % t["ticket"], "", "## Acceptance criteria (approved by %s)" % c.get("approved_by", "?"), c.get("text", ""), "", "## Gates"]
+    lines += ["- %s: %s" % (n, "pass" if g.get("exit") == 0 else "FAIL") for n, g in sorted((t.get("gates") or {}).items())] or ["- none configured"]
+    lines += ["", "## Review", "- independent review: %s" % (t.get("review") or {}).get("verdict", "none")]
+    if t.get("repro_test"):
+        lines += ["", "## Failing test first", "- %s" % t["repro_test"]]
+    if t.get("evidence"):
+        lines += ["", "## Evidence"] + ["- %s %s" % (e["path"], e.get("note", "")) for e in t["evidence"]]
+    lines += ["", "🤖 Generated with [Claude Code](https://claude.com/claude-code)"]
+    return "\n".join(lines)
+
+
+def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main", run=subprocess.run) -> str:
+    """Draft PR only: the task must be done and a named human must have asked for it."""
+    if not approved_by:
+        raise ValueError("opening a PR needs --by NAME: the human who asked for it")
+    if t.get("status") != "done":
+        raise ValueError("the task is not done (shipwright task done)")
+    if not title.startswith(t["ticket"]):
+        raise ValueError("the title must start with the ticket key, e.g. '%s: ...'" % t["ticket"])
+    branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
+    if branch in ("main", "master", "develop") or branch.startswith("release/"):
+        raise ValueError("refusing to open a PR from the protected branch %s" % branch)
+    for cmd in (["git", "push", "-u", "origin", branch], ["gh", "pr", "create", "--draft", "--base", base, "--title", title, "--body", pr_body(t)]):
+        r = run(cmd, cwd=root, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise ValueError("%s failed: %s" % (cmd[0], (r.stderr or r.stdout).strip()[-300:]))
+    return r.stdout.strip()
 
 
 def _arg(args: list, flag: str, default=None):

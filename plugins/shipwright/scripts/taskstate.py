@@ -31,11 +31,11 @@ def save(root: Path, data: dict) -> None:
     f.write_text(json.dumps(data, indent=2))
 
 
-def new_task(key: str, kind: str, scope: list, gates: dict) -> dict:
+def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False) -> dict:
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
-        "gates": {}, "review": {}, "repro_test": "",
+        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "evidence": [],
     }
 
 
@@ -55,6 +55,8 @@ def unmet(t: dict) -> list:
             out.append("gate '%s' has not run (shipwright task gates)" % g)
         elif r.get("exit") != 0:
             out.append("gate '%s' failed (exit %s)" % (g, r.get("exit")))
+    if t.get("ui") and not t.get("evidence"):
+        out.append("a UI change needs browser evidence (shipwright task evidence PATH --note TEXT)")
     if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         out.append("no independent review recorded (shipwright task review)")
     return out

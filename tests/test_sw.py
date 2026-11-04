@@ -287,3 +287,45 @@ def test_task_cli_flow(tmp_path):
     assert run("review", "--verdict", "findings").returncode == 1
     assert run("review", "--verdict", "pass").returncode == 0
     assert run("done").returncode == 0
+
+
+def test_ui_task_needs_evidence():
+    t = _ok_task()
+    t["ui"] = True
+    assert any("evidence" in x for x in taskstate.unmet(t))
+    t["evidence"] = [{"path": "a.png"}]
+    assert taskstate.unmet(t) == []
+
+
+def test_pr_refuses_until_done_named_and_ticket_titled(tmp_path):
+    t = _ok_task()
+    calls = []
+
+    def fake(cmd, **k):
+        calls.append(cmd[:3])
+        return subprocess.CompletedProcess(cmd, 0, stdout="feat/x\n" if "rev-parse" in cmd else "https://pr/1", stderr="")
+
+    with pytest.raises(ValueError):
+        sw.open_draft_pr(t, tmp_path, "Pat", "PD-1: x", run=fake)  # not done
+    t["status"] = "done"
+    with pytest.raises(ValueError):
+        sw.open_draft_pr(t, tmp_path, "", "PD-1: x", run=fake)
+    with pytest.raises(ValueError):
+        sw.open_draft_pr(t, tmp_path, "Pat", "fix x", run=fake)
+    assert sw.open_draft_pr(t, tmp_path, "Pat", "PD-1: x", run=fake) == "https://pr/1"
+    assert ["gh", "pr", "create"] in calls and "--draft" in sw.open_draft_pr.__code__.co_consts
+
+
+def test_pr_refuses_protected_branch(tmp_path):
+    t = _ok_task()
+    t["status"] = "done"
+    fake = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")  # noqa: E731
+    with pytest.raises(ValueError):
+        sw.open_draft_pr(t, tmp_path, "Pat", "PD-1: x", run=fake)
+
+
+def test_session_start_reports_active_task(tmp_path):
+    ss = _load("session_start")
+    assert ss.decide({"cwd": str(tmp_path)}) is None
+    taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))
+    assert "PD-1" in ss.decide({"cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]

@@ -11,8 +11,8 @@ Run the phases in order and stop at each checkpoint for the human.
 2. **Bug? Triage first:** use the `triage` skill. Features skip to step 3.
 3. **Plan:** use the `plan` skill. Checkpoint: the human approves the criteria in their own words.
 4. **Implement:** use the `implement` skill (worktree, failing test first for bugs, gates, independent review).
-5. **UI change:** verify in a browser on staging with the repo's own browser-verify agent or `agent-browser`, in a session the human signed in to.
-6. **Hand-off:** summarise what changed, evidence (gate results, review notes, screenshots) and what was not checked. Open a draft PR only if the human asks.
+5. **UI change:** init the task with `--ui`; verify in a browser on staging (the repo's browser-verify agent or `agent-browser`, in a session the human signed in to) and record `shipwright task evidence SCREENSHOT --note ...`.
+6. **Hand-off:** summarise what changed, evidence and what was not checked. Only when the human asks, `shipwright task pr --by <their name> --title "KEY: ..."` opens a draft PR (task must be done).
 
 Rules that always hold: no merge, no deploy, no push to a protected branch, no credentials stored, approvals and answers are the
 human's own words. The guard, scope and finish hooks enforce the mechanical ones.
