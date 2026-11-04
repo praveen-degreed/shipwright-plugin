@@ -229,6 +229,7 @@ scope_hook = _load("scope")
 def _ok_task():
     t = taskstate.new_task("PD-1", "bug", ["src/*"], {"unit": "true"})
     t["triage"] = "r.json"
+    t["research"] = "n/a"
     t["criteria"] = {"text": "x", "approved_by": "Pat"}
     t["repro_test"] = "t.py"
     t["gates"] = {"unit": {"exit": 0}}
@@ -265,6 +266,7 @@ def test_finish_gate_allows_when_done(tmp_path):
 
 def test_scope_denies_outside_and_allows_inside(tmp_path):
     t = taskstate.new_task("PD-1", "feature", ["src/*"], {})
+    t["research"] = "n/a"
     t["criteria"] = {"text": "x", "approved_by": "Pat"}
     taskstate.save(tmp_path, t)
     ev = lambda p: {"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / p)}}  # noqa: E731
@@ -359,7 +361,7 @@ def test_prompt_hint(tmp_path):
     assert ph.decide({"prompt": "what is a ticket", "cwd": str(tmp_path)}) is None
     assert "AIDATASCI-5418" in ph.decide({"prompt": "fix AIDATASCI-5418", "cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
     taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))
-    assert "plan phase" in ph.decide({"prompt": "anything", "cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
+    assert "research phase" in ph.decide({"prompt": "anything", "cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
 
 
 def test_phase_walks_the_levels_with_the_right_trigger():
@@ -385,7 +387,7 @@ def test_post_task_hook_names_next_step(tmp_path):
     pt = _load("post_task")
     taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))
     out = pt.decide({"cwd": str(tmp_path), "tool_input": {"command": "shipwright task show"}})
-    assert "shipwright:plan" in out["hookSpecificOutput"]["additionalContext"]
+    assert "shipwright:research" in out["hookSpecificOutput"]["additionalContext"]
     assert pt.decide({"cwd": str(tmp_path), "tool_input": {"command": "ls"}}) is None
 
 
@@ -399,3 +401,51 @@ def test_task_triage_rejects_needs_data_and_wrong_ticket(tmp_path):
     assert run("triage", str(r)).returncode == 1
     r.write_text(json.dumps({"ticket": "PD-9", "verdict": "reproduced"}))
     assert run("triage", str(r)).returncode == 0
+
+
+def _research(tmp_path):
+    (tmp_path / "a.py").write_text("x\n")
+    good = {"ticket": "PD-1", "summary": "s", "current": [{"repo": "r", "path": "a.py", "line": 1, "what": "util"}],
+            "candidates": [
+                {"name": "ours", "kind": "existing", "fit": "f", "risks": "r", "validation": {"method": "code_read", "how_sure": 3}},
+                {"name": "lib", "kind": "open_source", "source": "https://x.dev", "license_or_price": "MIT", "version_or_release": "2.1 (2026-09)",
+                 "fit": "f", "risks": "r", "validation": {"method": "spike", "how_sure": 4}}],
+            "recommendation": {"choice": "lib", "reason": "why", "needs_human_approval": True}, "not_checked": ["perf"]}
+    return good, {"r": tmp_path}
+
+
+def test_research_good_report_passes(tmp_path):
+    good, roots = _research(tmp_path)
+    assert sw.lint_research(good, roots) == []
+
+
+def test_research_rejects_weak_reports(tmp_path):
+    good, roots = _research(tmp_path)
+    import copy
+    for mutate, needle in [
+        (lambda r: r.update(current=[]), "current"),
+        (lambda r: r["current"][0].update(path="nope.py"), "does not exist"),
+        (lambda r: r.update(candidates=r["candidates"][:1]), "at least two"),
+        (lambda r: r["candidates"][1].update(source="http://x"), "https"),
+        (lambda r: r["candidates"][1].pop("license_or_price"), "license"),
+        (lambda r: r["candidates"][1]["validation"].update(method="docs", how_sure=4), "docs alone"),
+        (lambda r: r["recommendation"].update(needs_human_approval=False), "approval"),
+        (lambda r: r["recommendation"].update(choice="zzz"), "name one"),
+        (lambda r: r["candidates"][1].update(kind="paid"), "cost_note"),
+        (lambda r: r.pop("not_checked"), "not checked"),
+    ]:
+        r = copy.deepcopy(good)
+        mutate(r)
+        assert any(needle in x for x in sw.lint_research(r, roots)), needle
+
+
+def test_feature_needs_research_before_plan_and_skip_is_human(tmp_path):
+    t = taskstate.new_task("PD-1", "feature", [], {})
+    assert taskstate.phase(t)[0] == "research"
+    ev = {"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / "src/a.py")}}
+    taskstate.save(tmp_path, t)
+    assert "research" in scope_hook.decide(ev)["hookSpecificOutput"]["permissionDecisionReason"]
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
+    assert run("skip-research").returncode == 1
+    assert run("skip-research", "--by", "Pat", "--reason", "tiny copy change").returncode == 0
+    assert taskstate.phase(taskstate.find_task(tmp_path)[1])[0] == "plan"

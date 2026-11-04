@@ -5,10 +5,10 @@ description: Turn a ticket (or an approved triage report) into a plan the human 
 
 # Plan
 
-Inputs: the ticket, and for a bug the accepted triage report (`~/.shipwright/triage/<key>/triage.md`).
+Inputs: the ticket; for a bug the accepted triage report (`~/.shipwright/triage/<key>/triage.md`); for a feature the research report (`shipwright:research`).
 
 1. **Zoom out first.** Name the user-visible goal, the other callers/consumers of what you will touch, and what must not change.
-2. **Alternatives Rule (features).** Give two or three real approaches with the trade-off of each and your recommendation.
+2. **Alternatives Rule (features).** Start from the research report's candidates and its recommendation; give two or three real approaches with the trade-off of each and your recommendation.
    A small bug fix with an accepted triage report skips this: the fix direction in the report is the plan.
 3. **Zero-Decision Rule.** Before showing the plan, resolve every open choice from the code or the repo's own rules. What the
    code cannot answer goes to the human as one batched list of questions. The plan you present has no "or we could" left in it.

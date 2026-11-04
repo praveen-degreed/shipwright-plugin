@@ -35,7 +35,7 @@ def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False) ->
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
-        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "evidence": [], "triage": "",
+        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "evidence": [], "triage": "", "research": "",
     }
 
 
@@ -46,6 +46,8 @@ def unmet(t: dict) -> list:
     out = []
     if t.get("kind") == "bug" and not t.get("triage"):
         out.append("a bug needs an accepted triage report (shipwright task triage REPORT.json)")
+    if t.get("kind") == "feature" and not t.get("research"):
+        out.append("a feature needs a research report, or the human's recorded decision to skip (shipwright task research REPORT.json)")
     c = t.get("criteria") or {}
     if not (c.get("text") and c.get("approved_by")):
         out.append("the criteria have not been approved by a named person (shipwright task approve)")
@@ -84,6 +86,8 @@ def phase_block(rel: str, t: dict):
         return None
     if t.get("kind") == "bug" and not t.get("triage"):
         return "triage phase: a bug is triaged before anything is edited (shipwright task triage REPORT.json)"
+    if t.get("kind") == "feature" and not t.get("research"):
+        return "research phase: a feature looks at what exists and at better options before it is planned (shipwright task research REPORT.json)"
     c = t.get("criteria") or {}
     if not (c.get("text") and c.get("approved_by")):
         return "plan phase: the criteria are not approved yet, so no files may be edited (shipwright task approve)"
@@ -101,6 +105,8 @@ def phase(t: dict) -> tuple:
     c = t.get("criteria") or {}
     if t.get("kind") == "bug" and not t.get("triage"):
         return "triage", "Use the shipwright:triage skill (agents rca, claim-verifier, reproducer; one batched Q&A with the human), then `shipwright task triage REPORT.json`."
+    if t.get("kind") == "feature" and not t.get("research"):
+        return "research", "Use the shipwright:research skill (researcher agent): what the code already offers, then open-source and paid options, validated; `shipwright research check`, then `shipwright task research REPORT.json`."
     if not (c.get("text") and c.get("approved_by")):
         return "plan", "Use the shipwright:plan skill; present the plan and criteria, stop for the human's approval, then `shipwright task approve --by NAME --criteria TEXT --scope GLOB`."
     if t.get("kind") == "bug" and not t.get("repro_test"):

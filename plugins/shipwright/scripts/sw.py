@@ -5,7 +5,8 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
-    shipwright task init [--ui]|triage|approve|repro-test|evidence|gates|review|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui]|research|skip-research|triage|approve|repro-test|evidence|gates|review|done|pr|show   per-worktree task state the hooks enforce
+    shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
     shipwright repos                              where the Degreed repos are on this machine
 
 State lives in $SHIPWRIGHT_HOME (default ~/.shipwright)."""
@@ -294,6 +295,69 @@ def lint_report(r: dict, roots: dict) -> list:
     return p
 
 
+KINDS = ("existing", "open_source", "paid", "build")
+
+
+def lint_research(r: dict, roots: dict) -> list:
+    """A feature research report: what the code already offers, outside options, how each was validated, a recommendation."""
+    p = []
+    if not isinstance(r, dict):
+        return ["the report must be a JSON object"]
+    for f in ("ticket", "summary"):
+        if not r.get(f):
+            p.append("missing %r" % f)
+    current = r.get("current") or []
+    if not current:
+        p.append("'current' is empty: say what the code already offers, with file and line, before looking outside")
+    for i, c in enumerate(current):
+        if not c.get("what"):
+            p.append("current %d has no 'what'" % i)
+        p += _check_ref(c, roots, "current %d" % i)
+    cands = r.get("candidates") or []
+    names = set()
+    if len(cands) < 2:
+        p.append("compare at least two candidates (existing code, open source, paid, or build)")
+    for i, c in enumerate(cands):
+        where = "candidate %d" % i
+        if not c.get("name"):
+            p.append("%s has no name" % where)
+        names.add(c.get("name"))
+        if c.get("kind") not in KINDS:
+            p.append("%s: kind must be one of %s" % (where, ", ".join(KINDS)))
+        if c.get("kind") in ("open_source", "paid"):
+            if not str(c.get("source", "")).startswith("https://"):
+                p.append("%s: needs an https source (docs, registry or vendor page)" % where)
+            if not c.get("license_or_price"):
+                p.append("%s: needs the license (open source) or the price (paid), as the source states it" % where)
+            if not c.get("version_or_release"):
+                p.append("%s: needs the version or last release date" % where)
+        for f in ("fit", "risks"):
+            if not c.get(f):
+                p.append("%s: missing %r" % (where, f))
+        v = c.get("validation") or {}
+        if v.get("method") not in ("docs", "spike", "trial", "code_read"):
+            p.append("%s: validation.method must be docs, spike, trial or code_read" % where)
+        if not isinstance(v.get("how_sure"), int) or not 1 <= v["how_sure"] <= 5:
+            p.append("%s: validation.how_sure must be 1 to 5" % where)
+        elif v["how_sure"] >= 3 and v.get("method") == "docs" and v["how_sure"] > 3:
+            p.append("%s: reading docs alone cannot be above 3; run a spike or trial" % where)
+    rec = r.get("recommendation") or {}
+    if rec.get("choice") not in names:
+        p.append("recommendation.choice must name one of the candidates")
+    if not rec.get("reason"):
+        p.append("recommendation has no reason")
+    chosen = next((c for c in cands if c.get("name") == rec.get("choice")), {})
+    if chosen.get("kind") in ("open_source", "paid") and rec.get("needs_human_approval") is not True:
+        p.append("a new dependency or paid service must set recommendation.needs_human_approval to true")
+    if chosen.get("kind") == "paid" and not rec.get("cost_note"):
+        p.append("a paid option needs a cost_note (what it costs and who would pay)")
+    if isinstance(chosen.get("validation", {}).get("how_sure"), int) and chosen["validation"]["how_sure"] < 3 and not rec.get("unvalidated_flag"):
+        p.append("the recommended option is validated below level 3; validate it or set unvalidated_flag")
+    if not r.get("not_checked"):
+        p.append("list what was not checked (even if short)")
+    return p
+
+
 def render_report_md(r: dict) -> str:
     def lst(items):
         return "\n".join("- " + i for i in items) or "- none"
@@ -453,6 +517,19 @@ def _task_cmd(a: list) -> int:
         scope = [x for i, x in enumerate(a) if i and a[i - 1] == "--scope"]
         if scope:
             t["scope"] = scope
+    elif sub == "research" and len(a) >= 3:
+        try:
+            rep = json.loads(Path(a[2]).read_text())
+        except (OSError, ValueError) as e:
+            raise ValueError("not a readable research report: %s" % e)
+        if rep.get("ticket") != t["ticket"]:
+            raise ValueError("the report is for %s, not this task (%s)" % (rep.get("ticket"), t["ticket"]))
+        t["research"] = str(Path(a[2]).resolve())
+    elif sub == "skip-research":
+        by, why = _arg(a, "--by"), _arg(a, "--reason")
+        if not by or not why:
+            raise ValueError("skipping research is the human's call: --by NAME --reason TEXT")
+        t["research"] = "skipped by %s: %s" % (by, why)
     elif sub == "triage" and len(a) >= 3:
         try:
             rep = json.loads(Path(a[2]).read_text())
@@ -575,6 +652,24 @@ def main(argv: list) -> int:
             md = report_path.with_suffix(".md")
             md.write_text(render_report_md(report))
             print("accepted: %s -> %s (%s confidence); written %s" % (report["ticket"], report["verdict"], report.get("confidence", "low"), md))
+            return 0
+        if a[:2] == ["research", "check"] and len(a) >= 3:
+            rp = Path(a[2])
+            try:
+                rep = json.loads(rp.read_text())
+            except (OSError, ValueError) as e:
+                print("not a valid research report: %s" % e, file=sys.stderr)
+                return 1
+            roots = {k: v for k, v in (x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--root" and "=" in x)}
+            for name, path in find_repos().items():
+                roots.setdefault(name, path)
+            problems = lint_research(rep, roots)
+            if problems:
+                print("the research report is not ready:", file=sys.stderr)
+                for x in problems:
+                    print("  - " + x, file=sys.stderr)
+                return 1
+            print("accepted: %s -> recommends %s (%d candidates)" % (rep["ticket"], rep["recommendation"]["choice"], len(rep["candidates"])))
             return 0
         if a[:2] == ["profile", "add"] and len(a) >= 3:
             add_profile(a[2], _arg(a, "--url", ""), _arg(a, "--user", ""), _arg(a, "--org", ""), _arg(a, "--session", ""), _arg(a, "--note", ""), "--default" in a)
