@@ -1,4 +1,8 @@
-# Shipwright plugin: design (v0.1 draft, for approval)
+# Shipwright plugin: design (v0.2)
+
+> **Decision (2026-11-04): the plugin is self-contained.** The Python engine in `praveen-degreed/shipwright` is frozen.
+> Everything below that said "engine" or "CLI" means the plugin's own stdlib script (`scripts/sw.py`, command `shipwright`).
+> Approved: keep the `Co-Authored-By` trailer and PR footer; personal plugin first, then managed settings.
 
 ## Goal
 Use Claude Code as normal, with a harness around it that takes a ticket or request to a **reviewed draft PR with
@@ -20,7 +24,7 @@ protected branch, and a PR is a draft a human opens.
 | Context hook (SessionStart) | Tells the session which repo, task, worktree, plan and criteria are active | to build |
 | `ship` skill + `ship-*` skills | The workflow below, one skill per phase so context stays small | placeholder |
 | Subagents | `rca` (read-only, cited), `claim-verifier` (refutes the RCA), `reproducer` (browser on staging, read-only), `independent-reviewer` (fresh context, evidence required) | to build |
-| `shipwright` CLI (engine repo) | `learn` (knowledge pack), `triage` (report schema, verdicts, Jira CLI intake), `gate-check`, `verify`, `review-branch`, `browser-check`, `pr`, policy, budgets, evidence | mostly built; `triage`, `gate-check`, `verify`, `pr` to add |
+| `shipwright` command (plugin script) | `triage start|check` (Jira CLI intake, report checker), `profile`, `repos` | **built, tested**; `gate-check`, `verify`, `pr` to add as plugin scripts |
 
 ## Workflow (checkpoints in bold)
 1. **Intake.** The ticket comes from the **Jira CLI** (the Go `jira` command; installed and logged in on this machine) when it is
@@ -81,6 +85,6 @@ Merging, deploying, production data, a shared multi-user control plane, a bundle
 ## Decisions needed
 1. **Commit attribution:** keep the `Co-Authored-By` trailer and PR footer (recommended: honest and auditable), or use the team marketplace's "AI initiated:" format?
 2. **Enforcement:** personal plugin first, then managed settings for the team?
-3. **Engine location:** keep the engine in `praveen-degreed/shipwright` and have the plugin call it (recommended), or fold it into this repo?
+3. ~~Engine location~~ **Decided: no engine.** The plugin is self-contained; the Python engine is frozen.
 4. **Staging reproduction:** read-only by default, with your approval for any write. Which staging org and test user should it use (the earlier test account on `degreedstg`)?
 5. **Jira:** use the Go `jira` CLI first and fall back to the Atlassian MCP. Is any ticket field or board convention I should know (bug issue type name, steps-to-reproduce field)?

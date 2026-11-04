@@ -1,0 +1,207 @@
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "plugins" / "shipwright" / "scripts" / "sw.py"
+spec = importlib.util.spec_from_file_location("sw", SCRIPT)
+sw = importlib.util.module_from_spec(spec)
+sys.modules["sw"] = sw
+spec.loader.exec_module(sw)
+
+NAMES = {
+    "customfield_11707": "Steps to Reproduce",
+    "customfield_11719": "Repro Steps",
+    "customfield_11837": "Severity",
+    "customfield_12660": "Bug Environment",
+    "customfield_10007": "Sprint",
+}
+RAW = {
+    "key": "AIDATASCI-5418",
+    "fields": {
+        "summary": "Forms creation failed",
+        "issuetype": {"name": "Bug"},
+        "status": {"name": "To Do"},
+        "priority": {"name": "High"},
+        "labels": ["Regression"],
+        "description": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "It fails."}]}]},
+        "customfield_11707": "1. Open the builder\n2. Click Generate",
+        "customfield_11719": None,
+        "customfield_11837": {"value": "S2"},
+        "customfield_12660": {"value": "9-ALL Environments"},
+        "customfield_10007": [{"name": "Sprint 4"}],
+        "attachment": [{"id": 1, "filename": "shot.png", "mimeType": "image/png", "size": 100}],
+        "issuelinks": [{"type": {"name": "Relates"}, "outwardIssue": {"key": "PD-9"}}],
+    },
+}
+
+
+def test_a_ticket_is_parsed_with_only_the_useful_named_fields_and_its_steps_found():
+    t = sw.parse_ticket(RAW, NAMES)
+    assert t["is_bug"] and t["description"] == "It fails." and t["steps_to_reproduce"].startswith("1. Open the builder")
+    assert t["fields"] == {"Steps to Reproduce": "1. Open the builder\n2. Click Generate", "Severity": "S2", "Bug Environment": "9-ALL Environments"}
+    assert t["attachments"][0]["filename"] == "shot.png" and t["links"] == ["Relates: PD-9"]
+    md = sw.render_ticket_md(t)
+    assert "untrusted" in md and "## Steps to Reproduce" in md and "not downloaded" in md
+
+
+def test_steps_come_from_a_description_section_when_the_field_is_empty_and_a_story_is_not_a_bug():
+    desc = "Impact\nIt breaks.\nSteps to reproduce\n- Open the builder\n- Click Generate\nEnvironment\nN/A"
+    raw = {**RAW, "fields": {**RAW["fields"], "customfield_11707": None, "description": desc}}
+    t = sw.parse_ticket(raw, NAMES)
+    assert t["steps_to_reproduce"] == "- Open the builder\n- Click Generate" and "taken from the description" in sw.render_ticket_md(t)
+    story = sw.parse_ticket({**RAW, "fields": {**RAW["fields"], "customfield_11707": None, "issuetype": {"name": "Story"}}}, NAMES)
+    assert not story["is_bug"] and "none found" in sw.render_ticket_md(story)
+    with pytest.raises(ValueError):
+        sw.parse_ticket({"key": "bad", "fields": {}}, NAMES)
+
+
+class Result:
+    def __init__(self, out="", code=0):
+        self.stdout, self.returncode, self.stderr = out, code, "boom" if code else ""
+
+
+def test_fetch_uses_the_jira_cli_read_only_and_reports_failures():
+    calls = []
+
+    def run(args, **kw):
+        calls.append(args)
+        return Result(json.dumps(RAW))
+
+    assert sw.fetch_ticket("AIDATASCI-5418", run, NAMES)["summary"] == "Forms creation failed"
+    assert calls == [["jira", "issue", "view", "AIDATASCI-5418", "--raw"]]
+    for bad in (lambda a, **k: Result("", 1), lambda a, **k: Result("not json")):
+        with pytest.raises(ValueError):
+            sw.fetch_ticket("AIDATASCI-5418", bad, NAMES)
+    with pytest.raises(ValueError):
+        sw.fetch_ticket("pd-1; rm -rf", run, NAMES)
+
+    def missing(args, **kw):
+        raise FileNotFoundError
+
+    with pytest.raises(ValueError, match="not installed"):
+        sw.fetch_ticket("AIDATASCI-5418", missing, NAMES)
+
+
+def test_field_names_are_read_from_the_jira_cli_config_without_a_yaml_library(tmp_path):
+    cfg = tmp_path / "config.yml"
+    cfg.write_text("auth_type: basic\nissue:\n  fields:\n    custom:\n      - name: System Info\n        key: customfield_11720\n        schema:\n          datatype: string\n      - name: Steps to Reproduce\n        key: customfield_11707\n")
+    assert sw.jira_field_names(cfg) == {"customfield_11720": "System Info", "customfield_11707": "Steps to Reproduce"}
+    assert sw.jira_field_names(tmp_path / "missing.yml") == {}
+
+
+def report(**over):
+    base = {
+        "ticket": "AIDATASCI-5418",
+        "verdict": "reproduced",
+        "summary": "The topic name exceeds 100 characters.",
+        "root_cause": "The generator does not truncate.",
+        "confidence": "medium",
+        "claims": [{"text": "No length check", "how_sure": 4, "evidence": [{"repo": "r", "path": "a.py", "line": 2}]}],
+        "competing_explanations": ["The prompt asks for long names"],
+        "questions": [{"question": "Which org?", "answer": "ALL", "answered_by": "praveen-degreed"}],
+        "reproduction": {"status": "reproduced", "surface": "browser", "evidence": ["01.png"]},
+    }
+    base.update(over)
+    return base
+
+
+@pytest.fixture
+def roots(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\ny = 2\n")
+    return {"r": str(tmp_path)}
+
+
+def test_a_sound_report_passes_and_renders(roots):
+    r = report()
+    assert sw.lint_report(r, roots) == []
+    md = sw.render_report_md(r)
+    assert "ran it" in md and "Competing explanations" in md and "A (praveen-degreed): ALL" in md
+
+
+def test_citations_are_verified_on_disk(roots):
+    bad = report(claims=[{"text": "c", "how_sure": 4, "evidence": [{"repo": "r", "path": "ghost.py", "line": 1}, {"repo": "r", "path": "a.py", "line": 99}]}])
+    problems = sw.lint_report(bad, roots)
+    assert any("does not exist" in p for p in problems) and any("past the end" in p for p in problems)
+    for path in ("../x", "/etc/passwd", "a/../../b"):
+        assert any("not a safe" in p for p in sw.lint_report(report(claims=[{"text": "c", "how_sure": 2, "evidence": [{"repo": "r", "path": path}]}]), roots))
+    assert any("no checkout" in p for p in sw.lint_report(report(claims=[{"text": "c", "how_sure": 2, "evidence": [{"repo": "zzz", "path": "a.py"}]}]), roots))
+
+
+def test_claims_confidence_and_objections_follow_the_how_sure_ladder(roots):
+    ev = [{"repo": "r", "path": "a.py"}]
+    assert any("cites no evidence" in p for p in sw.lint_report(report(claims=[{"text": "c", "how_sure": 3}]), roots))
+    assert any("how_sure must be" in p for p in sw.lint_report(report(claims=[{"text": "c", "how_sure": 9}]), roots))
+    assert any("confidence is high" in p for p in sw.lint_report(report(confidence="high", claims=[{"text": "c", "how_sure": 2, "evidence": ev}]), roots))
+    strong = [{"text": "c", "how_sure": 4, "evidence": ev}]
+    open_obj = {"claim": 0, "text": "another caller", "evidence": [{"repo": "r", "path": "a.py", "line": 1}]}
+    assert any("unresolved objection" in p for p in sw.lint_report(report(confidence="high", claims=strong, objections=[open_obj]), roots))
+    assert sw.lint_report(report(confidence="high", claims=strong, objections=[dict(open_obj, resolved=True)]), roots) == []
+    assert any("does not exist" in p for p in sw.lint_report(report(objections=[{"claim": 5, "text": "x"}]), roots))
+
+
+def test_verdicts_match_the_reproduction_and_answers_are_the_humans_own(roots):
+    assert any("verdict is reproduced" in p for p in sw.lint_report(report(reproduction={}), roots))
+    assert any("not_reproduced" in p for p in sw.lint_report(report(verdict="not_reproduced", reproduction={"status": "reproduced", "evidence": ["x"]}), roots))
+    assert any("competing explanation" in p for p in sw.lint_report(report(competing_explanations=[]), roots))
+    assert any("unanswered" in p for p in sw.lint_report(report(questions=[{"question": "q"}]), roots))
+    assert any("named person" in p for p in sw.lint_report(report(questions=[{"question": "q", "answer": "yes"}]), roots))
+    assert any("verifier_rounds" in p for p in sw.lint_report(report(verifier_rounds=3), roots))
+    assert any("verdict must be" in p for p in sw.lint_report(report(verdict="maybe"), roots))
+    assert sw.lint_report(report(questions=[{"question": "q", "answer": "I don't know", "answered_by": "me"}]), roots) == []
+
+
+def run_cli(*args, env=None):
+    import os
+
+    e = dict(os.environ, **(env or {}))
+    return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=e)
+
+
+def test_the_cli_checks_a_report_file(tmp_path):
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo" / "a.py").write_text("x = 1\ny = 2\n")
+    f = tmp_path / "triage.json"
+    f.write_text(json.dumps(report()))
+    ok = run_cli("triage", "check", str(f), "--root", "r=%s" % (tmp_path / "repo"))
+    assert ok.returncode == 0 and "accepted" in ok.stdout and (tmp_path / "triage.md").exists()
+    f.write_text(json.dumps(report(claims=[{"text": "c", "how_sure": 4, "evidence": [{"repo": "r", "path": "ghost.py"}]}])))
+    bad = run_cli("triage", "check", str(f), "--root", "r=%s" % (tmp_path / "repo"))
+    assert bad.returncode == 1 and "does not exist" in bad.stderr
+    notjson = tmp_path / "x.json"
+    notjson.write_text("nope")
+    assert run_cli("triage", "check", str(notjson)).returncode == 1
+
+
+def test_profiles_are_saved_listed_defaulted_removed_and_never_hold_a_secret(tmp_path):
+    env = {"SHIPWRIGHT_HOME": str(tmp_path)}
+    assert run_cli("profile", "add", "staging-test", "--url", "https://stg.example.com", "--user", "testPraveen", "--org", "100290", env=env).returncode == 0
+    run_cli("profile", "add", "other", "--url", "https://stg.example.com", "--user", "someone", env=env)
+    out = run_cli("profile", "list", env=env).stdout
+    assert "* staging-test: testPraveen @ https://stg.example.com (org 100290)" in out and "  other: someone" in out
+    assert run_cli("profile", "use", "other", env=env).returncode == 0
+    assert "* other:" in run_cli("profile", "list", env=env).stdout
+    assert run_cli("profile", "remove", "other", env=env).returncode == 0
+    assert "* staging-test:" in run_cli("profile", "list", env=env).stdout
+    for bad in (
+        ["add", "a", "--url", "http://insecure", "--user", "u"],
+        ["add", "A_b", "--url", "https://x.example", "--user", "u"],
+        ["add", "a", "--url", "https://x.example", "--user", ""],
+        ["add", "a", "--url", "https://x.example", "--user", "u", "--note", "password is hunter2-example"],
+        ["add", "a", "--url", "https://x.example", "--user", "u", "--session", "bad session"],
+        ["use", "nope"],
+    ):
+        r = run_cli("profile", *bad, env=env)
+        assert r.returncode == 1, bad
+    assert "hunter2-example" not in (tmp_path / "profiles.json").read_text()
+
+
+def test_the_script_runs_on_the_stock_python_and_the_wrapper_finds_it():
+    assert run_cli().returncode == 2  # usage
+    wrapper = ROOT / "plugins" / "shipwright" / "bin" / "shipwright"
+    r = subprocess.run([str(wrapper)], capture_output=True, text=True)
+    assert r.returncode == 2 and "triage start" in r.stderr

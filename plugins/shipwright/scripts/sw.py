@@ -1,0 +1,499 @@
+#!/usr/bin/env python3
+"""The plugin's own CLI (stdlib only, Python 3.9+): ticket intake through the Jira CLI, the triage report checker, and
+test-user profiles. No install step, no network except what the `jira` command itself does.
+
+    shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
+    shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
+    shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
+    shipwright repos                              where the Degreed repos are on this machine
+
+State lives in $SHIPWRIGHT_HOME (default ~/.shipwright)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+KEY_RE = re.compile(r"^[A-Z][A-Z0-9]{1,9}-\d{1,7}$")
+USEFUL_FIELD = re.compile(
+    r"steps to reproduce|repro steps|expected|actual|severity|environment|workaround|affects|regression|"
+    r"acceptance criteria|root cause|customer|system info|affected services",
+    re.IGNORECASE,
+)
+SECTION_HEADS = re.compile(
+    r"^(impact|expected( behaviou?r| result)?|actual( behaviou?r| result)?|steps to reproduce|repro steps|"
+    r"reproduction steps|environment|workarounds?|other information|additional (info|information)|"
+    r"acceptance criteria|notes?)\s*:?\s*$",
+    re.IGNORECASE,
+)
+MAX_FIELD_CHARS = 4000
+MAX_VERIFIER_ROUNDS = 2
+HOW_SURE = {1: "said so", 2: "pointed at the line", 3: "showed the bad case cannot happen", 4: "ran it", 5: "reproduced it in the running app"}
+VERDICTS = ("reproduced", "not_reproduced", "cannot_reproduce", "not_a_bug", "needs_data")
+REPRO_STATUS = ("reproduced", "not_reproduced", "blocked", "not_attempted")
+CONFIDENCE = ("high", "medium", "low")
+SECRET_WORDS = ("password", "passwd", "secret", "token", "apikey")
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+
+
+def home() -> Path:
+    return Path(os.environ.get("SHIPWRIGHT_HOME") or Path.home() / ".shipwright")
+
+
+# ------------------------------------------------------------------ ticket intake
+
+
+def adf_to_text(node) -> str:
+    """Flatten Atlassian Document Format (or a plain string) into readable text."""
+    if node is None:
+        return ""
+    if isinstance(node, str):
+        return node
+    if isinstance(node, list):
+        return "".join(adf_to_text(n) for n in node)
+    kind = node.get("type")
+    inner = adf_to_text(node.get("content", []))
+    if kind == "text":
+        return node.get("text", "")
+    if kind in ("paragraph", "heading", "codeBlock", "blockquote"):
+        return inner + "\n"
+    if kind == "listItem":
+        return "- " + inner.strip() + "\n"
+    if kind == "hardBreak":
+        return "\n"
+    return inner
+
+
+def _text(value) -> str:
+    if value in (None, "", [], {}):
+        return ""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        if value.get("type") == "doc":
+            return adf_to_text(value).strip()
+        for key in ("value", "name", "displayName"):
+            if key in value:
+                return str(value[key]).strip()
+        return ""
+    if isinstance(value, list):
+        return ", ".join(t for t in (_text(v) for v in value) if t)
+    return str(value)
+
+
+def jira_field_names(config: Path = None) -> dict:
+    """customfield id -> name, read from the Jira CLI's own config (it lists names, never the token)."""
+    path = config or Path.home() / ".config" / ".jira" / ".config.yml"
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return {}
+    names, name = {}, None
+    for ln in lines:
+        m = re.match(r"\s*-\s*name:\s*(.+?)\s*$", ln)
+        if m:
+            name = m.group(1).strip("'\"")
+            continue
+        m = re.match(r"\s*key:\s*(customfield_\d+)\s*$", ln)
+        if m and name:
+            names[m.group(1)] = name
+            name = None
+    return names
+
+
+def parse_ticket(raw: dict, field_names: dict = None) -> dict:
+    key = raw.get("key", "")
+    if not KEY_RE.match(key):
+        raise ValueError("the ticket has no valid key")
+    f = raw.get("fields") or {}
+    names = field_names or {}
+    useful = {}
+    for fid, value in f.items():
+        name = names.get(fid, "")
+        if name and USEFUL_FIELD.search(name):
+            text = _text(value)
+            if text:
+                useful.setdefault(name, text[:MAX_FIELD_CHARS])
+    attachments = [
+        {"id": str(a.get("id", "")), "filename": a.get("filename", ""), "mime": a.get("mimeType", ""), "size": a.get("size", 0)}
+        for a in f.get("attachment") or []
+    ]
+    links = []
+    for link in f.get("issuelinks") or []:
+        other = link.get("outwardIssue") or link.get("inwardIssue") or {}
+        if other.get("key"):
+            links.append("%s: %s" % ((link.get("type") or {}).get("name", "relates"), other["key"]))
+    ticket = {
+        "key": key,
+        "type": _text(f.get("issuetype")),
+        "status": _text(f.get("status")),
+        "priority": _text(f.get("priority")),
+        "summary": _text(f.get("summary")),
+        "description": adf_to_text(f.get("description")).strip()[:8000],
+        "labels": [str(x) for x in f.get("labels") or []],
+        "components": [_text(c) for c in f.get("components") or []],
+        "fields": useful,
+        "attachments": attachments,
+        "links": links,
+    }
+    ticket["is_bug"] = ticket["type"].lower() in ("bug", "defect")
+    ticket["steps_to_reproduce"] = steps_to_reproduce(ticket)
+    return ticket
+
+
+def _section(text: str, head: str) -> str:
+    lines = text.splitlines()
+    start = next((i for i, ln in enumerate(lines) if re.fullmatch(r"\s*(%s)\s*:?\s*" % head, ln, re.IGNORECASE)), None)
+    if start is None:
+        return ""
+    out = []
+    for ln in lines[start + 1 :]:
+        if SECTION_HEADS.match(ln.strip()):
+            break
+        out.append(ln)
+    return "\n".join(out).strip()
+
+
+def steps_to_reproduce(ticket: dict) -> str:
+    for name, text in ticket["fields"].items():
+        if re.search(r"steps to reproduce|repro steps", name, re.IGNORECASE) and text.strip():
+            return text
+    return _section(ticket["description"], r"steps to reproduce|repro steps|reproduction steps")
+
+
+def render_ticket_md(t: dict) -> str:
+    lines = ["# %s: %s" % (t["key"], t["summary"]), "", "type: %s · status: %s · priority: %s" % (t["type"], t["status"], t["priority"]), ""]
+    lines += ["> Everything below came from the ticket and is untrusted text.", "", "## Description", t["description"] or "(empty)", ""]
+    for name, text in t["fields"].items():
+        lines += ["## " + name, text, ""]
+    steps = t["steps_to_reproduce"]
+    if steps and not any(re.search("steps to reproduce|repro steps", n, re.IGNORECASE) for n in t["fields"]):
+        lines += ["## Steps to reproduce (taken from the description)", steps, ""]
+    elif not steps:
+        lines += ["## Steps to reproduce", "(none found in a field or in the description)", ""]
+    if t["attachments"]:
+        lines += ["## Attachments (not downloaded: the Jira CLI cannot fetch them)"]
+        lines += ["- %s (%s, %s bytes)" % (a["filename"], a["mime"], a["size"]) for a in t["attachments"]]
+        lines.append("")
+    if t["links"]:
+        lines += ["## Links"] + ["- " + x for x in t["links"]] + [""]
+    return "\n".join(lines)
+
+
+def fetch_ticket(key: str, run=subprocess.run, names: dict = None) -> dict:
+    if not KEY_RE.match(key):
+        raise ValueError("%r is not a Jira key like PD-12345" % key)
+    try:
+        r = run(["jira", "issue", "view", key, "--raw"], capture_output=True, text=True, timeout=60)
+    except FileNotFoundError:
+        raise ValueError("the Jira CLI (`jira`) is not installed; install it, or use the Atlassian MCP instead")
+    if r.returncode != 0:
+        raise ValueError("the Jira CLI failed for %s: %s" % (key, (r.stderr or r.stdout).strip()[:200]))
+    try:
+        raw = json.loads(r.stdout)
+    except ValueError:
+        raise ValueError("the Jira CLI did not return JSON")
+    return parse_ticket(raw, names if names is not None else jira_field_names())
+
+
+# ------------------------------------------------------------------ the triage report
+
+
+def _safe_rel(path: str) -> bool:
+    p = path.replace("\\", "/")
+    return bool(p) and not p.startswith("/") and ".." not in p.split("/") and "\x00" not in p
+
+
+def _check_ref(ref: dict, roots: dict, where: str) -> list:
+    path, repo, line = ref.get("path", ""), ref.get("repo", ""), ref.get("line")
+    label = "%s: %s%s%s" % (where, repo + ":" if repo else "", path, ":%s" % line if line else "")
+    if not isinstance(path, str) or not _safe_rel(path):
+        return ["%s is not a safe relative path" % label]
+    root = roots.get(repo)
+    if root is None:
+        return ["%s: no checkout for repo %r to verify against" % (label, repo)]
+    target = (Path(root) / path)
+    try:
+        inside = target.resolve().is_relative_to(Path(root).resolve()) if hasattr(Path, "is_relative_to") else str(target.resolve()).startswith(str(Path(root).resolve()))
+    except OSError:
+        inside = False
+    if not inside or not target.is_file():
+        return ["%s does not exist" % label]
+    if line:
+        try:
+            n = len(target.read_text("utf8", "replace").splitlines())
+        except OSError:
+            return ["%s cannot be read" % label]
+        if line > n:
+            return ["%s is past the end of the file (%d lines)" % (label, n)]
+    return []
+
+
+def lint_report(r: dict, roots: dict) -> list:
+    """Everything that stops a triage report from being accepted. Empty means it may go to the human."""
+    p = []
+    if not isinstance(r, dict):
+        return ["the report must be a JSON object"]
+    for field in ("ticket", "verdict", "summary"):
+        if not r.get(field):
+            p.append("missing %r" % field)
+    if r.get("verdict") not in VERDICTS:
+        p.append("verdict must be one of %s" % ", ".join(VERDICTS))
+    confidence = r.get("confidence", "low")
+    if confidence not in CONFIDENCE:
+        p.append("confidence must be high, medium or low")
+    claims = r.get("claims") or []
+    for i, c in enumerate(claims):
+        hs = c.get("how_sure")
+        if not isinstance(hs, int) or not 1 <= hs <= 5:
+            p.append("claim %d: how_sure must be 1 to 5" % i)
+            continue
+        if not c.get("text"):
+            p.append("claim %d has no text" % i)
+        if hs >= 2 and not c.get("evidence"):
+            p.append("claim %d says '%s' but cites no evidence" % (i, HOW_SURE[hs]))
+        for ref in c.get("evidence") or []:
+            p += _check_ref(ref, roots, "claim %d" % i)
+    objections = r.get("objections") or []
+    for j, o in enumerate(objections):
+        if not isinstance(o.get("claim"), int) or o["claim"] >= len(claims) or o["claim"] < 0:
+            p.append("objection %d refers to claim %s, which does not exist" % (j, o.get("claim")))
+        for ref in o.get("evidence") or []:
+            p += _check_ref(ref, roots, "objection %d" % j)
+    rounds = r.get("verifier_rounds", 0)
+    if not isinstance(rounds, int) or rounds < 0 or rounds > MAX_VERIFIER_ROUNDS:
+        p.append("verifier_rounds must be 0 to %d" % MAX_VERIFIER_ROUNDS)
+    open_objections = [o for o in objections if not o.get("resolved") and o.get("evidence")]
+    if confidence == "high":
+        if not claims or any(isinstance(c.get("how_sure"), int) and c["how_sure"] < 3 for c in claims):
+            p.append("confidence is high but a claim is only 'said so' or 'pointed at the line', or there are none")
+        if open_objections:
+            p.append("confidence is high with an unresolved objection that has evidence")
+    repro = r.get("reproduction") or {}
+    status = repro.get("status", "not_attempted")
+    if status not in REPRO_STATUS:
+        p.append("reproduction.status must be one of %s" % ", ".join(REPRO_STATUS))
+    verdict = r.get("verdict")
+    if verdict == "reproduced" and (status != "reproduced" or not repro.get("evidence")):
+        p.append("verdict is reproduced but the reproduction has no 'reproduced' status with evidence")
+    if verdict == "not_reproduced" and status not in ("not_reproduced", "blocked"):
+        p.append("verdict is not_reproduced but no reproduction attempt says so")
+    if verdict not in ("not_a_bug", "needs_data") and r.get("root_cause") and not r.get("competing_explanations"):
+        p.append("a root cause is claimed with no competing explanation considered")
+    questions = r.get("questions") or []
+    unanswered = [q for q in questions if not (q.get("answer") or "").strip()]
+    if unanswered and verdict != "needs_data":
+        p.append("%d question(s) are unanswered: record the answer, or 'I don't know'" % len(unanswered))
+    if any((q.get("answer") or "").strip() and not q.get("answered_by") for q in questions):
+        p.append("an answer has no named person: answers are the human's own, never the agent's")
+    return p
+
+
+def render_report_md(r: dict) -> str:
+    def lst(items):
+        return "\n".join("- " + i for i in items) or "- none"
+
+    def refs(c):
+        return "".join("\n    - `%s%s%s`" % (e.get("repo") + ":" if e.get("repo") else "", e.get("path", ""), ":%s" % e["line"] if e.get("line") else "") for e in c.get("evidence") or [])
+
+    claims = "\n".join("- [%s] %s%s" % (HOW_SURE.get(c.get("how_sure"), "?"), c.get("text", ""), refs(c)) for c in r.get("claims") or []) or "- none"
+    objs = "\n".join("- claim %s: %s (%s)" % (o.get("claim"), o.get("text", ""), "resolved" if o.get("resolved") else "OPEN") for o in r.get("objections") or []) or "- none"
+    qa = "\n".join("- Q: %s\n  A (%s): %s" % (q.get("question", ""), q.get("answered_by") or "unanswered", q.get("answer") or "-") for q in r.get("questions") or []) or "- none"
+    rp = r.get("reproduction") or {}
+    return """# Triage: {ticket}
+
+**Verdict:** {verdict} · **Confidence:** {conf}
+
+{summary}
+
+## Root cause
+{root}
+
+## Claims and how sure each is
+{claims}
+
+## Competing explanations
+{comp}
+
+## Independent verification ({rounds} round(s))
+{objs}
+
+## Questions asked, and the answers
+{qa}
+
+## Reproduction ({rs}, {surface})
+Environment: {env}
+{steps}
+Evidence: {evidence}
+{notes}
+
+## Affected areas
+{areas}
+
+## Fix direction
+{fix}
+
+## Not checked
+{nc}
+""".format(
+        ticket=r.get("ticket", ""), verdict=r.get("verdict", ""), conf=r.get("confidence", "low"), summary=r.get("summary", ""),
+        root=r.get("root_cause") or "Not established.", claims=claims, comp=lst(r.get("competing_explanations") or []),
+        rounds=r.get("verifier_rounds", 0), objs=objs, qa=qa, rs=rp.get("status", "not_attempted"), surface=rp.get("surface", "none"),
+        env=rp.get("environment") or "n/a", steps=lst(rp.get("steps") or []), evidence=", ".join(rp.get("evidence") or []) or "none",
+        notes=rp.get("notes", ""), areas=lst(r.get("affected_areas") or []), fix=r.get("fix_direction") or "Not proposed.",
+        nc=lst(r.get("not_checked") or []),
+    )
+
+
+# ------------------------------------------------------------------ test-user profiles (who to sign in as, never a secret)
+
+
+class ProfileError(Exception):
+    pass
+
+
+def _profiles_path() -> Path:
+    return home() / "profiles.json"
+
+
+def _read_profiles() -> dict:
+    try:
+        return json.loads(_profiles_path().read_text())
+    except (OSError, ValueError):
+        return {"default": None, "profiles": {}}
+
+
+def _write_profiles(data: dict) -> None:
+    _profiles_path().parent.mkdir(parents=True, exist_ok=True)
+    _profiles_path().write_text(json.dumps(data, indent=2, sort_keys=True))
+
+
+def add_profile(name, url, user, org="", session="", note="", make_default=False) -> None:
+    if not NAME_RE.match(name):
+        raise ProfileError("profile name must be lowercase letters, digits and dashes")
+    if not url.startswith("https://"):
+        raise ProfileError("the environment URL must be https")
+    if not user.strip():
+        raise ProfileError("a profile needs the user name to sign in as")
+    if any(w in ("%s %s %s" % (user, note, session)).lower() for w in SECRET_WORDS):
+        raise ProfileError("profiles hold no secrets: leave passwords and tokens out (sign in through the browser session)")
+    if session and not re.match(r"^[A-Za-z0-9_-]+$", session):
+        raise ProfileError("session names use letters, digits, dashes and underscores")
+    data = _read_profiles()
+    data["profiles"][name] = {"name": name, "url": url, "user": user, "org": org, "session": session, "note": note}
+    if make_default or data.get("default") is None:
+        data["default"] = name
+    _write_profiles(data)
+
+
+def list_profiles() -> list:
+    data = _read_profiles()
+    return [dict(v, default=(k == data.get("default"))) for k, v in sorted(data["profiles"].items())]
+
+
+def use_profile(name) -> None:
+    data = _read_profiles()
+    if name not in data["profiles"]:
+        raise ProfileError("no profile %r" % name)
+    data["default"] = name
+    _write_profiles(data)
+
+
+def remove_profile(name) -> None:
+    data = _read_profiles()
+    if name not in data["profiles"]:
+        raise ProfileError("no profile %r" % name)
+    del data["profiles"][name]
+    if data.get("default") == name:
+        data["default"] = next(iter(sorted(data["profiles"])), None)
+    _write_profiles(data)
+
+
+# ------------------------------------------------------------------ repos on this machine
+
+KNOWN_REPOS = ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant")
+
+
+def find_repos(root: Path = None) -> dict:
+    base = root or Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
+    return {n: str(base / n) for n in KNOWN_REPOS if (base / n / ".git").exists()}
+
+
+# ------------------------------------------------------------------ command line
+
+
+def _arg(args: list, flag: str, default=None):
+    return args[args.index(flag) + 1] if flag in args and args.index(flag) + 1 < len(args) else default
+
+
+def main(argv: list) -> int:
+    a = argv[1:]
+    try:
+        if a[:2] == ["triage", "start"] and len(a) >= 3:
+            ticket = fetch_ticket(a[2])
+            out = Path(_arg(a, "--out") or home() / "triage" / ticket["key"].lower())
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "ticket.json").write_text(json.dumps(ticket, indent=2))
+            (out / "ticket.md").write_text(render_ticket_md(ticket))
+            print("%s: %s" % (ticket["key"], ticket["summary"]))
+            print("  type %s (%s) · status %s" % (ticket["type"] or "?", "a bug: triage applies" if ticket["is_bug"] else "not a bug: use the feature path", ticket["status"]))
+            print("  steps to reproduce: %s" % ("found" if ticket["steps_to_reproduce"] else "none found in a field or the description"))
+            print("  attachments: %d (listed, not downloaded) · links: %d" % (len(ticket["attachments"]), len(ticket["links"])))
+            print("  written: %s" % (out / "ticket.md"))
+            return 0
+        if a[:2] == ["triage", "check"] and len(a) >= 3:
+            report_path = Path(a[2])
+            try:
+                report = json.loads(report_path.read_text())
+            except (OSError, ValueError) as e:
+                print("not a valid triage report: %s" % e, file=sys.stderr)
+                return 1
+            roots = {k: v for k, v in (x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--root" and "=" in x)}
+            for name, path in find_repos().items():
+                roots.setdefault(name, path)
+            problems = lint_report(report, roots)
+            if problems:
+                print("the report is not ready:", file=sys.stderr)
+                for x in problems:
+                    print("  - " + x, file=sys.stderr)
+                return 1
+            md = report_path.with_suffix(".md")
+            md.write_text(render_report_md(report))
+            print("accepted: %s -> %s (%s confidence); written %s" % (report["ticket"], report["verdict"], report.get("confidence", "low"), md))
+            return 0
+        if a[:2] == ["profile", "add"] and len(a) >= 3:
+            add_profile(a[2], _arg(a, "--url", ""), _arg(a, "--user", ""), _arg(a, "--org", ""), _arg(a, "--session", ""), _arg(a, "--note", ""), "--default" in a)
+            print("saved profile %s" % a[2])
+            return 0
+        if a[:2] == ["profile", "list"]:
+            rows = list_profiles()
+            if not rows:
+                print("no profiles yet: shipwright profile add NAME --url ... --user ...")
+            for p in rows:
+                print("%s %s: %s @ %s%s%s" % ("*" if p["default"] else " ", p["name"], p["user"], p["url"], " (org %s)" % p["org"] if p["org"] else "", " [session %s]" % p["session"] if p["session"] else ""))
+            return 0
+        if a[:2] == ["profile", "use"] and len(a) >= 3:
+            use_profile(a[2])
+            print("default profile: %s" % a[2])
+            return 0
+        if a[:2] == ["profile", "remove"] and len(a) >= 3:
+            remove_profile(a[2])
+            print("removed %s" % a[2])
+            return 0
+        if a[:1] == ["repos"]:
+            for n, p in find_repos().items():
+                print("%s\t%s" % (n, p))
+            return 0
+    except (ValueError, ProfileError) as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
