@@ -18,7 +18,8 @@ Learnings from PStack and EGM mapped to layers (see docs/design.md). Status as o
 - [x] Phase order enforced by hooks (no edits before approval; bug test first) and ticket-key prompt hint
 - [x] Phase model: triage, plan, test-first, implement, verify-ui, review, finish, handoff; each hook (SessionStart, every prompt, after each task command, Stop) names the skill or agent for the current phase
 - [x] Research phase for features: researcher agent (repo first, then open-source and paid options, validated with a how-sure level), `research check` linter, new dependency or paid service needs human approval, skipping is the human's recorded call
-- [ ] Live run of the hooks inside a real Claude Code session with the plugin installed
+- [x] Live run 1 (scratch repo, claude -p): plugin loads, SessionStart fires, Claude auto-picks shipwright:ship, task init runs, research phase blocks edits, Claude stops and asks the human instead of skipping
+- [ ] Live run 2: the later phases (skip-research, approve, implement, gates, review, finish) with the human's own words
 - [ ] Repo layering: call each repo's own reviewers, test runners, browser-verify
 - [ ] Evaluate the reviewer and skills with `claude plugin eval`
 - [ ] Managed-settings pack + install guide
