@@ -334,6 +334,8 @@ def lint_research(r: dict, roots: dict) -> list:
         for f in ("fit", "risks"):
             if not c.get(f):
                 p.append("%s: missing %r" % (where, f))
+        if c.get("notes") and not Path(os.path.expanduser(str(c["notes"]))).is_file():
+            p.append("%s: notes file %s does not exist" % (where, c["notes"]))
         v = c.get("validation") or {}
         if v.get("method") not in ("docs", "spike", "trial", "code_read"):
             p.append("%s: validation.method must be docs, spike, trial or code_read" % where)

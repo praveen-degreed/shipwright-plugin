@@ -433,6 +433,7 @@ def test_research_rejects_weak_reports(tmp_path):
         (lambda r: r["recommendation"].update(choice="zzz"), "name one"),
         (lambda r: r["candidates"][1].update(kind="paid"), "cost_note"),
         (lambda r: r.pop("not_checked"), "not checked"),
+        (lambda r: r["candidates"][1].update(notes="/nope/n.md"), "notes file"),
     ]:
         r = copy.deepcopy(good)
         mutate(r)
