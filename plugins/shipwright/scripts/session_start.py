@@ -17,6 +17,9 @@ def decide(event: dict):
         return None
     ph, nxt = taskstate.phase(t)
     text = "Shipwright task %s (%s) is in the %s phase; scope %s. Next: %s" % (t.get("ticket"), t.get("kind"), ph, t.get("scope") or "not set yet", nxt)
+    tail = taskstate.handoff_tail(_root)
+    if tail:
+        text += "\nHandoff notes so far:\n" + tail
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
 
 

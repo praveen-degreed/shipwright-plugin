@@ -5,6 +5,9 @@ description: Take a ticket or request to a reviewed draft PR the Degreed way: in
 
 # Ship
 
+For a delivery that spans several repos, or when you want a coordinator that verifies workers and sends failures back as fix
+briefs, run the session as the chief instead: `claude --agent shipwright:chief`. This skill is the same flow driven by you in one repo.
+
 Run the phases in order and stop at each checkpoint for the human. The hooks enforce the order, but only once a task exists,
 so the task is created first.
 

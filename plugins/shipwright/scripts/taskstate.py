@@ -35,7 +35,7 @@ def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, re
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
-        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "evidence": [], "triage": "", "research": "", "research_needed": research_needed,
+        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "evidence": [], "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
     }
 
 
@@ -119,3 +119,24 @@ def phase(t: dict) -> tuple:
     if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         return "review", "Spawn the shipwright:independent-reviewer agent with the criteria and the diff; fix findings; `shipwright task review --verdict pass|findings_addressed`."
     return "finish", "Run `shipwright task done`."
+
+
+MAX_FIX_ROUNDS = 2
+
+
+def next_fix_round(t: dict, issue: str):
+    """Bound the verify-and-fix loop. Returns the round number, or None when the issue has used all its rounds."""
+    rounds = t.setdefault("fix_rounds", {})
+    n = rounds.get(issue, 0)
+    if n >= MAX_FIX_ROUNDS:
+        return None
+    rounds[issue] = n + 1
+    return n + 1
+
+
+def handoff_tail(root, lines: int = 12) -> str:
+    f = Path(root) / ".shipwright" / "handoff.md"
+    try:
+        return "\n".join(f.read_text().splitlines()[-lines:])
+    except OSError:
+        return ""

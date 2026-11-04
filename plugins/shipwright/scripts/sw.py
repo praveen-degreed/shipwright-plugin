@@ -5,8 +5,9 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
-    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
+    shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
     shipwright repos                              where the Degreed repos are on this machine
 
 State lives in $SHIPWRIGHT_HOME (default ~/.shipwright)."""
@@ -547,7 +548,37 @@ def _task_cmd(a: list) -> int:
     elif sub == "repro-test" and len(a) >= 3:
         if not (Path(root) / a[2]).exists():
             raise ValueError("no such test file: %s" % a[2])
+        cmd = _arg(a, "--run")
+        if cmd:
+            r = subprocess.run(cmd, shell=True, cwd=root, capture_output=True, text=True)
+            t["repro_exit"] = r.returncode
+            if r.returncode == 0:
+                ts.save(root, t)
+                raise ValueError("the test passes before any fix, so it does not show the bug: the diagnosis or the test is wrong; back to triage")
         t["repro_test"] = a[2]
+    elif sub == "fix-round":
+        issue = _arg(a, "--issue")
+        if not issue:
+            raise ValueError("fix-round needs --issue TEXT")
+        n = ts.next_fix_round(t, issue)
+        ts.save(root, t)
+        if n is None:
+            print("ESCALATE: %r has used all %d fix rounds. Stop and report to the human what still fails and why." % (issue, ts.MAX_FIX_ROUNDS), file=sys.stderr)
+            return 3
+        print("fix round %d of %d for %r" % (n, ts.MAX_FIX_ROUNDS, issue))
+        return 0
+    elif sub == "handoff":
+        note = _arg(a, "--note")
+        if not note:
+            raise ValueError("handoff needs --note TEXT")
+        import datetime
+
+        f = Path(root) / ".shipwright" / "handoff.md"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with f.open("a") as fh:
+            fh.write("- %s [%s] %s\n" % (datetime.date.today().isoformat(), ts.phase(t)[0], note))
+        print("noted")
+        return 0
     elif sub == "evidence" and len(a) >= 3:
         if not (Path(root) / a[2]).exists() and not Path(a[2]).exists():
             raise ValueError("no such evidence file: %s" % a[2])
@@ -616,6 +647,74 @@ def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main
         if r.returncode != 0:
             raise ValueError("%s failed: %s" % (cmd[0], (r.stderr or r.stdout).strip()[-300:]))
     return r.stdout.strip()
+
+
+def _delivery_file(key: str) -> Path:
+    return home() / "deliveries" / key.lower() / "delivery.json"
+
+
+def delivery_status(d: dict, find=None) -> list:
+    """One line per repo: its task phase (from the repo task's own state) and whether the delivery may finish."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import taskstate as ts
+
+    find = find or ts.find_task
+    rows = []
+    for r in d["repos"]:
+        _root, t = find(r["worktree"]) if r.get("worktree") else (None, None)
+        r["phase"] = "no task yet" if not t else ("done" if t.get("status") == "done" else ts.phase(t)[0])
+        rows.append(r)
+    return rows
+
+
+def delivery_ready_to_start(d: dict, rows: list) -> list:
+    """Repos whose predecessors are all done and that are not done themselves, in the declared order."""
+    done = {r["name"] for r in rows if r["phase"] == "done"}
+    return [r["name"] for r in rows if r["name"] not in done and all(x in done for x in r.get("after", []))]
+
+
+def _delivery_cmd(a: list) -> int:
+    sub = a[1] if len(a) > 1 else ""
+    if sub == "init" and len(a) >= 3:
+        key = a[2]
+        repos = []
+        for i, x in enumerate(a):
+            if i and a[i - 1] == "--repo":
+                name, _, rest = x.partition("=")
+                wt, _, after = rest.partition("@after:")
+                repos.append({"name": name, "worktree": wt, "after": [y for y in after.split(",") if y]})
+        if not repos:
+            raise ValueError("delivery init KEY --kind bug|feature --repo name=WORKTREE[@after:other,...] ...")
+        f = _delivery_file(key)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"ticket": key, "kind": _arg(a, "--kind", "feature"), "contract": "", "repos": repos}, indent=2))
+        print("delivery %s: %s" % (key, ", ".join(r["name"] for r in repos)))
+        return 0
+    if len(a) < 3 or not _delivery_file(a[2]).is_file():
+        print("no such delivery: shipwright delivery init KEY ...", file=sys.stderr)
+        return 1
+    f = _delivery_file(a[2])
+    d = json.loads(f.read_text())
+    if sub == "contract":
+        d["contract"] = _arg(a, "--text", d.get("contract", ""))
+        f.write_text(json.dumps(d, indent=2))
+        print(d["contract"] or "(no contract recorded)")
+        return 0
+    rows = delivery_status(d)
+    if sub == "status":
+        for r in rows:
+            print("%-22s %-14s %s" % (r["name"], r["phase"], "after " + ",".join(r["after"]) if r["after"] else ""))
+        print("next to start: %s" % (", ".join(delivery_ready_to_start(d, rows)) or "none"))
+        return 0
+    if sub == "done":
+        left = [r["name"] for r in rows if r["phase"] != "done"]
+        if left:
+            print("not done: %s" % ", ".join(left), file=sys.stderr)
+            return 1
+        print("every repo task is done")
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
 
 
 def _arg(args: list, flag: str, default=None):
@@ -696,6 +795,8 @@ def main(argv: list) -> int:
             return 0
         if a[:1] == ["task"]:
             return _task_cmd(a)
+        if a[:1] == ["delivery"]:
+            return _delivery_cmd(a)
         if a[:1] == ["repos"]:
             for n, p in find_repos().items():
                 print("%s\t%s" % (n, p))

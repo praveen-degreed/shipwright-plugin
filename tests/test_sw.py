@@ -461,3 +461,52 @@ def test_needs_research_flips_it_on_mid_task(tmp_path):
     assert "phase: plan" in run("show").stdout
     run("needs-research")
     assert "phase: research" in run("show").stdout
+
+
+def _cli(tmp_path, *a, env=None):
+    e = dict(os.environ, SHIPWRIGHT_HOME=str(tmp_path / "home"))
+    return subprocess.run([sys.executable, str(SCRIPT), *a], cwd=tmp_path, capture_output=True, text=True, env=e)
+
+
+def test_fix_rounds_are_bounded(tmp_path):
+    _cli(tmp_path, "task", "init", "PD-3", "--kind", "feature")
+    assert _cli(tmp_path, "task", "fix-round", "--issue", "x").returncode == 0
+    assert _cli(tmp_path, "task", "fix-round", "--issue", "x").returncode == 0
+    r = _cli(tmp_path, "task", "fix-round", "--issue", "x")
+    assert r.returncode == 3 and "ESCALATE" in r.stderr
+    assert _cli(tmp_path, "task", "fix-round", "--issue", "other").returncode == 0  # separate budget
+
+
+def test_red_gate_rejects_a_test_that_already_passes(tmp_path):
+    _cli(tmp_path, "task", "init", "PD-4", "--kind", "bug")
+    (tmp_path / "t.py").write_text("")
+    r = _cli(tmp_path, "task", "repro-test", "t.py", "--run", "true")
+    assert r.returncode == 1 and "passes before any fix" in r.stderr
+    assert not taskstate.find_task(tmp_path)[1]["repro_test"]
+    assert _cli(tmp_path, "task", "repro-test", "t.py", "--run", "false").returncode == 0
+    assert taskstate.find_task(tmp_path)[1]["repro_test"] == "t.py"
+
+
+def test_handoff_is_written_and_shown_at_session_start(tmp_path):
+    _cli(tmp_path, "task", "init", "PD-5", "--kind", "feature")
+    assert _cli(tmp_path, "task", "handoff", "--note", "contract fixed").returncode == 0
+    out = _load("session_start").decide({"cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
+    assert "contract fixed" in out
+
+
+def test_delivery_orders_repos_and_finishes_only_when_all_done(tmp_path):
+    a, b = tmp_path / "net", tmp_path / "ui"
+    for d, kind in ((a, "feature"), (b, "feature")):
+        d.mkdir()
+        subprocess.run([sys.executable, str(SCRIPT), "task", "init", "PD-6", "--kind", kind], cwd=d, capture_output=True)
+    assert _cli(tmp_path, "delivery", "init", "PD-6", "--kind", "feature", "--repo", "net=%s" % a, "--repo", "ui=%s@after:net" % b).returncode == 0
+    st = _cli(tmp_path, "delivery", "status", "PD-6").stdout
+    assert "next to start: net" in st and "plan" in st
+    assert _cli(tmp_path, "delivery", "done", "PD-6").returncode == 1
+    for d in (a, b):
+        root, t = taskstate.find_task(d)
+        t["status"] = "done"
+        taskstate.save(root, t)
+    assert "next to start: none" in _cli(tmp_path, "delivery", "status", "PD-6").stdout
+    assert _cli(tmp_path, "delivery", "done", "PD-6").returncode == 0
+    assert _cli(tmp_path, "delivery", "contract", "PD-6", "--text", "POST /x returns 201").returncode == 0
