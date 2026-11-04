@@ -510,3 +510,26 @@ def test_delivery_orders_repos_and_finishes_only_when_all_done(tmp_path):
     assert "next to start: none" in _cli(tmp_path, "delivery", "status", "PD-6").stdout
     assert _cli(tmp_path, "delivery", "done", "PD-6").returncode == 0
     assert _cli(tmp_path, "delivery", "contract", "PD-6", "--text", "POST /x returns 201").returncode == 0
+
+
+def test_lessons_saved_listed_and_shown_at_session_start(tmp_path):
+    assert _cli(tmp_path, "lesson", "add", "--text", "prod checks need the exit node", "--source", "task PD-1", "--by", "Pat").returncode == 0
+    assert "exit node" in _cli(tmp_path, "lesson", "list").stdout
+    assert _cli(tmp_path, "lesson", "add", "--text", "x").returncode == 1  # needs a source
+    assert _cli(tmp_path, "lesson", "add", "--text", "the password is hunter2", "--source", "s").returncode == 1
+    assert _cli(tmp_path, "lesson", "add", "--text", "a" * 301, "--source", "s").returncode == 1
+    _cli(tmp_path, "task", "init", "PD-7", "--kind", "feature")
+    os.environ["SHIPWRIGHT_HOME"] = str(tmp_path / "home")
+    try:
+        out = _load("session_start").decide({"cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
+    finally:
+        os.environ.pop("SHIPWRIGHT_HOME")
+    assert "exit node" in out and "told by Pat" in out
+
+
+def test_agents_carry_the_verification_rules():
+    a = ROOT / "plugins" / "shipwright" / "agents"
+    assert "VERDICT: broken" in (a / "interrogator.md").read_text()
+    assert "model: sonnet" in (a / "interrogator.md").read_text() and "model: opus" in (a / "independent-reviewer.md").read_text()
+    for f in ("independent-reviewer.md", "interrogator.md", "chief.md"):
+        assert "positive" in (a / f).read_text(), f

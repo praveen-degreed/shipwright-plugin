@@ -7,6 +7,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
+    shipwright lesson add|list                    short lessons from failures and corrections, read at session start
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
     shipwright repos                              where the Degreed repos are on this machine
 
@@ -649,6 +650,34 @@ def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main
     return r.stdout.strip()
 
 
+def _lessons_file() -> Path:
+    return home() / "lessons.md"
+
+
+def add_lesson(text: str, source: str, by: str = "") -> None:
+    """A short lesson from a failure, a regression, a dismissed finding or a human correction. Never a secret."""
+    import datetime
+
+    text, source = " ".join(text.split()), " ".join(source.split())
+    if not text or not source:
+        raise ValueError("a lesson needs --text and --source (where it came from: a task, a PR, the human's correction)")
+    if len(text) > 300:
+        raise ValueError("keep a lesson under 300 characters: it is read at the start of every session")
+    if any(w in (text + " " + source).lower() for w in SECRET_WORDS):
+        raise ValueError("lessons hold no secrets or credentials")
+    f = _lessons_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with f.open("a") as fh:
+        fh.write("- %s (%s%s) %s\n" % (datetime.date.today().isoformat(), source, ", told by " + by if by else "", text))
+
+
+def read_lessons(limit: int = 15) -> list:
+    try:
+        return _lessons_file().read_text().splitlines()[-limit:]
+    except OSError:
+        return []
+
+
 def _delivery_file(key: str) -> Path:
     return home() / "deliveries" / key.lower() / "delivery.json"
 
@@ -795,6 +824,13 @@ def main(argv: list) -> int:
             return 0
         if a[:1] == ["task"]:
             return _task_cmd(a)
+        if a[:2] == ["lesson", "add"]:
+            add_lesson(_arg(a, "--text", ""), _arg(a, "--source", ""), _arg(a, "--by", ""))
+            print("lesson saved")
+            return 0
+        if a[:2] == ["lesson", "list"]:
+            print("\n".join(read_lessons(int(_arg(a, "--limit", "15")))) or "no lessons yet")
+            return 0
         if a[:1] == ["delivery"]:
             return _delivery_cmd(a)
         if a[:1] == ["repos"]:

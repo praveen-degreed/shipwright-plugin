@@ -20,7 +20,9 @@ Learnings from PStack and EGM mapped to layers (see docs/design.md). Status as o
 - [x] Research phase for features: researcher agent (repo first, then open-source and paid options, validated with a how-sure level), `research check` linter, new dependency or paid service needs human approval, skipping is the human's recorded call
 - [x] Live run 1 (scratch repo, claude -p): plugin loads, SessionStart fires, Claude auto-picks shipwright:ship, task init runs, research phase blocks edits, Claude stops and asks the human instead of skipping
 - [x] Chief agent (coordinates and verifies, never implements), implementer agent, bounded verify-and-fix loop (`task fix-round`, 2 rounds then escalate), handoff file shown at session start, red gate (`repro-test --run` must fail), cross-repo delivery record (`delivery init|status|contract|done`)
-- [ ] Verification checklist and mixed-model review in the reviewer
+- [x] Verification checklist, prove-a-positive, real-artifact and root-cause principles in the reviewer and chief; `interrogator` agent (different model, keeps only proven findings); red gate for features in the implement skill; lessons file (`lesson add|list`, shown at session start)
+- [ ] Driver ideas from neo: state-change notifications, one Slack thread per task, previous-message capture, execution-time rechecks, keep raw stream-json per run, keep unknown events
+- [ ] Watches: scheduled read-only investigations with keyed findings, post-deploy monitoring (later)
 - [ ] Thin driver (`driver/`, same repo) with Slack/Jira checkpoints for unattended runs
 - [ ] Live run of the chief on a real ticket
 - [ ] Live run 2: the later phases (skip-research, approve, implement, gates, review, finish) with the human's own words
