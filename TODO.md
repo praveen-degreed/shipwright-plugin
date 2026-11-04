@@ -15,6 +15,7 @@ Learnings from PStack and EGM mapped to layers (see docs/design.md). Status as o
 - [x] Independent reviewer subagent: fresh context, sees diff + criteria only (EGM goldfish)
 - [x] SessionStart context hook (reports the active task and what is still needed)
 - [x] UI evidence (`task init --ui`, `task evidence`) and `task pr` (draft only, needs done task, named human, ticket-keyed title, non-protected branch)
+- [x] Phase order enforced by hooks (no edits before approval; bug test first) and ticket-key prompt hint
 - [ ] Live run of the hooks inside a real Claude Code session with the plugin installed
 - [ ] Repo layering: call each repo's own reviewers, test runners, browser-verify
 - [ ] Evaluate the reviewer and skills with `claude plugin eval`

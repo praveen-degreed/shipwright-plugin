@@ -14,9 +14,10 @@ Inputs: the ticket, and for a bug the accepted triage report (`~/.shipwright/tri
    code cannot answer goes to the human as one batched list of questions. The plan you present has no "or we could" left in it.
 4. **Plan content:** files/areas in scope (becomes the scope hook's globs), the tests that will prove it (for a bug, the failing
    test comes first), risks, and the exact acceptance criteria as checkable sentences.
-5. **Stop for approval.** The human approves the criteria in their own words. Only then run
-   `shipwright task init KEY --kind bug|feature --scope GLOB... --gate name=command...` in the worktree, and
-   `shipwright task approve --by <their name> --criteria "<their words>"`. Never approve on their behalf; if they changed
-   the criteria, record their version.
+5. **Start the task before planning:** in the worktree run `shipwright task init KEY --kind bug|feature --gate name=command...`
+   (add `--ui` for a UI change). Until the criteria are approved the scope hook refuses every file edit, which is the plan phase.
+6. **Stop for approval.** The human approves the criteria in their own words. Then run
+   `shipwright task approve --by <their name> --criteria "<their words>" --scope GLOB...` (the scope is the files from step 4).
+   Never approve on their behalf; if they changed the criteria, record their version.
 
 The repo's own `CLAUDE.md`, skills and reviewers win over anything here.

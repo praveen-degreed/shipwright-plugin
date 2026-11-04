@@ -5,7 +5,7 @@ description: Implement an approved plan in an isolated worktree with a failing t
 
 # Implement
 
-Precondition: `shipwright task show` reports approved criteria. If not, go back to the plan skill.
+Precondition: `shipwright task show` reports approved criteria (until then the hooks refuse edits). If not, go back to the plan skill.
 
 1. **Worktree:** one per task, from the repo's base commit (`git worktree add`), never on `main`.
 2. **Bug: failing test first.** Write the test that shows the bug, run it, see it fail for the reason in the triage report, then

@@ -17,14 +17,19 @@ def decide(event: dict):
     if not path:
         return None
     root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
-    if not t or t.get("status") != "active" or not t.get("scope"):
+    if not t or t.get("status") != "active":
         return None
     try:
         rel = os.path.relpath(os.path.realpath(path), str(root))
     except ValueError:
         return None
+    phase = taskstate.phase_block(rel, t)
     if rel.startswith(".."):
         reason = "%s is outside the task's worktree" % path
+    elif phase:
+        reason = phase
+    elif not t.get("scope"):
+        return None
     elif taskstate.in_scope(rel, t["scope"]):
         return None
     else:

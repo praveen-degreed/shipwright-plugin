@@ -450,6 +450,9 @@ def _task_cmd(a: list) -> int:
         if not by or not text:
             raise ValueError("approve needs --by NAME (the human) and --criteria TEXT (their words)")
         t["criteria"] = {"text": text, "approved_by": by}
+        scope = [x for i, x in enumerate(a) if i and a[i - 1] == "--scope"]
+        if scope:
+            t["scope"] = scope
     elif sub == "repro-test" and len(a) >= 3:
         if not (Path(root) / a[2]).exists():
             raise ValueError("no such test file: %s" % a[2])

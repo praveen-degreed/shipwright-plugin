@@ -66,3 +66,23 @@ def in_scope(rel: str, scope: list) -> bool:
     if not scope or rel.startswith(".shipwright/"):
         return True
     return any(fnmatch.fnmatch(rel, g) or rel.startswith(g.rstrip("*").rstrip("/") + "/") for g in scope)
+
+
+TEST_PATH = ("test", "tests", "spec", "__tests__", ".spec.", ".test.", "_test.", "Tests/", ".Tests/")
+
+
+def is_test_path(rel: str) -> bool:
+    low = rel.lower()
+    return any(m.lower() in low for m in TEST_PATH)
+
+
+def phase_block(rel: str, t: dict):
+    """The order of work, enforced: nothing is edited before the criteria are approved, and a bug's first edit is its failing test."""
+    if rel.startswith(".shipwright/"):
+        return None
+    c = t.get("criteria") or {}
+    if not (c.get("text") and c.get("approved_by")):
+        return "plan phase: the criteria are not approved yet, so no files may be edited (shipwright task approve)"
+    if t.get("kind") == "bug" and not t.get("repro_test") and not is_test_path(rel):
+        return "bug: write and record the failing test first (shipwright task repro-test); only test files may be edited until then"
+    return None

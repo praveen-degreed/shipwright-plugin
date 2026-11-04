@@ -263,7 +263,9 @@ def test_finish_gate_allows_when_done(tmp_path):
 
 
 def test_scope_denies_outside_and_allows_inside(tmp_path):
-    taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", ["src/*"], {}))
+    t = taskstate.new_task("PD-1", "feature", ["src/*"], {})
+    t["criteria"] = {"text": "x", "approved_by": "Pat"}
+    taskstate.save(tmp_path, t)
     ev = lambda p: {"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / p)}}  # noqa: E731
     assert scope_hook.decide(ev("src/a.py")) is None
     assert scope_hook.decide(ev(".shipwright/task.json")) is None
@@ -329,3 +331,26 @@ def test_session_start_reports_active_task(tmp_path):
     assert ss.decide({"cwd": str(tmp_path)}) is None
     taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))
     assert "PD-1" in ss.decide({"cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
+
+
+def test_edits_refused_until_criteria_approved_then_bug_tests_first(tmp_path):
+    t = taskstate.new_task("PD-1", "bug", [], {})
+    taskstate.save(tmp_path, t)
+    ev = lambda p: {"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / p)}}  # noqa: E731
+    assert scope_hook.decide(ev("src/a.py")) is not None  # plan phase
+    assert scope_hook.decide(ev(".shipwright/notes.md")) is None
+    t["criteria"] = {"text": "x", "approved_by": "Pat"}
+    taskstate.save(tmp_path, t)
+    assert scope_hook.decide(ev("src/a.py")) is not None  # bug: test first
+    assert scope_hook.decide(ev("src/a.spec.ts")) is None
+    t["repro_test"] = "src/a.spec.ts"
+    taskstate.save(tmp_path, t)
+    assert scope_hook.decide(ev("src/a.py")) is None
+
+
+def test_prompt_hint(tmp_path):
+    ph = _load("prompt_hint")
+    assert ph.decide({"prompt": "what is a ticket", "cwd": str(tmp_path)}) is None
+    assert "AIDATASCI-5418" in ph.decide({"prompt": "fix AIDATASCI-5418", "cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
+    taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))
+    assert ph.decide({"prompt": "fix PD-1", "cwd": str(tmp_path)}) is None
