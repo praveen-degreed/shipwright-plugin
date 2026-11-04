@@ -5,9 +5,9 @@ description: Turn a ticket (or an approved triage report) into a plan the human 
 
 # Plan
 
-Inputs: the ticket; for a bug the accepted triage report (`~/.shipwright/triage/<key>/triage.md`); for a feature the research report (`shipwright:research`).
+Inputs: the ticket; for a bug the accepted triage report (`~/.shipwright/triage/<key>/triage.md`); for a new idea the research report (`shipwright:research`); a routine feature needs neither.
 
-1. **Zoom out first.** Name the user-visible goal, the other callers/consumers of what you will touch, and what must not change.
+1. **Zoom out first, cheaply.** Read the repo's CLAUDE.md and only the files and direct callers the change touches (grep, not a repo sweep). Name the user-visible goal, the other callers/consumers of what you will touch, and what must not change.
 2. **Alternatives Rule (features).** Start from the research report's candidates and its recommendation; give two or three real approaches with the trade-off of each and your recommendation.
    A small bug fix with an accepted triage report skips this: the fix direction in the report is the plan.
 3. **Zero-Decision Rule.** Before showing the plan, resolve every open choice from the code or the repo's own rules. What the

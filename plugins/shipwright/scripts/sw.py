@@ -5,7 +5,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
-    shipwright task init [--ui]|research|skip-research|triage|approve|repro-test|evidence|gates|review|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|done|pr|show   per-worktree task state the hooks enforce
     shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
     shipwright repos                              where the Degreed repos are on this machine
 
@@ -504,7 +504,7 @@ def _task_cmd(a: list) -> int:
             raise ValueError("--kind is bug or feature")
         scope = [x for i, x in enumerate(a) if i and a[i - 1] == "--scope"]
         gates = dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--gate" and "=" in x)
-        ts.save(Path.cwd(), ts.new_task(a[2], kind, scope, gates, "--ui" in a))
+        ts.save(Path.cwd(), ts.new_task(a[2], kind, scope, gates, "--ui" in a, "--research" in a))
         print("task %s (%s) started in %s; scope %s; gates %s" % (a[2], kind, Path.cwd(), scope or "any", sorted(gates) or "none"))
         return 0
     root, t = ts.find_task(Path.cwd())
@@ -527,6 +527,8 @@ def _task_cmd(a: list) -> int:
         if rep.get("ticket") != t["ticket"]:
             raise ValueError("the report is for %s, not this task (%s)" % (rep.get("ticket"), t["ticket"]))
         t["research"] = str(Path(a[2]).resolve())
+    elif sub == "needs-research":
+        t["research_needed"] = True
     elif sub == "skip-research":
         by, why = _arg(a, "--by"), _arg(a, "--reason")
         if not by or not why:

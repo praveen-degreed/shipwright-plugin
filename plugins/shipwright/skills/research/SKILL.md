@@ -3,11 +3,16 @@ name: research
 description: Research phase for a new feature before planning: what the current code already offers, then better open-source or paid options, validated, with a recommendation the plan will include. Use for any feature, or when the user asks what exists or what library or tool to use.
 ---
 
-# Research (features)
+# Research (new ideas only)
 
-Bugs go through triage instead. For a feature, before anyone plans:
+Use this only when the ticket introduces a new capability or idea, a new dependency or paid service, or the human asks what is
+available or what is best. A routine feature or change skips it (no `--research` flag): do not run it and do not explore the
+whole codebase. Bugs go through triage instead. If you realise mid-task that a real choice of tool or library is needed, run
+`shipwright task needs-research` and then follow the steps below.
 
-1. Create the task in the worktree: `shipwright task init KEY --kind feature` (add `--ui` for a UI change). Edits stay refused until research is recorded.
+Before anyone plans:
+
+1. Create the task in the worktree: `shipwright task init KEY --kind feature --research` (add `--ui` for a UI change). Edits stay refused until research is recorded.
 2. **Repo first:** spawn the `researcher` agent with the ticket, the repo paths and the output path
    `~/.shipwright/research/<key>.json`. It records what the code already offers and names the questions that need outside sources
    (is there a library for X, what does Y cost, is Z maintained).

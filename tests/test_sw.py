@@ -361,7 +361,7 @@ def test_prompt_hint(tmp_path):
     assert ph.decide({"prompt": "what is a ticket", "cwd": str(tmp_path)}) is None
     assert "AIDATASCI-5418" in ph.decide({"prompt": "fix AIDATASCI-5418", "cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
     taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))
-    assert "research phase" in ph.decide({"prompt": "anything", "cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
+    assert "plan phase" in ph.decide({"prompt": "anything", "cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
 
 
 def test_phase_walks_the_levels_with_the_right_trigger():
@@ -387,7 +387,7 @@ def test_post_task_hook_names_next_step(tmp_path):
     pt = _load("post_task")
     taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))
     out = pt.decide({"cwd": str(tmp_path), "tool_input": {"command": "shipwright task show"}})
-    assert "shipwright:research" in out["hookSpecificOutput"]["additionalContext"]
+    assert "shipwright:plan" in out["hookSpecificOutput"]["additionalContext"]
     assert pt.decide({"cwd": str(tmp_path), "tool_input": {"command": "ls"}}) is None
 
 
@@ -440,13 +440,24 @@ def test_research_rejects_weak_reports(tmp_path):
         assert any(needle in x for x in sw.lint_research(r, roots)), needle
 
 
-def test_feature_needs_research_before_plan_and_skip_is_human(tmp_path):
+def test_research_is_opt_in(tmp_path):
     t = taskstate.new_task("PD-1", "feature", [], {})
+    assert taskstate.phase(t)[0] == "plan"  # routine feature: no research
+    assert not any("research" in x for x in taskstate.unmet(t))
+    t = taskstate.new_task("PD-1", "feature", [], {}, research_needed=True)
     assert taskstate.phase(t)[0] == "research"
     ev = {"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / "src/a.py")}}
     taskstate.save(tmp_path, t)
     assert "research" in scope_hook.decide(ev)["hookSpecificOutput"]["permissionDecisionReason"]
     run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
     assert run("skip-research").returncode == 1
-    assert run("skip-research", "--by", "Pat", "--reason", "tiny copy change").returncode == 0
+    assert run("skip-research", "--by", "Pat", "--reason", "tiny").returncode == 0
     assert taskstate.phase(taskstate.find_task(tmp_path)[1])[0] == "plan"
+
+
+def test_needs_research_flips_it_on_mid_task(tmp_path):
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
+    run("init", "PD-2", "--kind", "feature")
+    assert "phase: plan" in run("show").stdout
+    run("needs-research")
+    assert "phase: research" in run("show").stdout
