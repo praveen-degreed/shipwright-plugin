@@ -205,3 +205,85 @@ def test_the_script_runs_on_the_stock_python_and_the_wrapper_finds_it():
     wrapper = ROOT / "plugins" / "shipwright" / "bin" / "shipwright"
     r = subprocess.run([str(wrapper)], capture_output=True, text=True)
     assert r.returncode == 2 and "triage start" in r.stderr
+
+
+# ---- task state and hooks
+import os  # noqa: E402
+
+PLUG = ROOT / "plugins" / "shipwright" / "scripts"
+
+
+def _load(name):
+    sp = importlib.util.spec_from_file_location(name, PLUG / (name + ".py"))
+    m = importlib.util.module_from_spec(sp)
+    sys.path.insert(0, str(PLUG))
+    sp.loader.exec_module(m)
+    return m
+
+
+taskstate = _load("taskstate")
+finish_gate = _load("finish_gate")
+scope_hook = _load("scope")
+
+
+def _ok_task():
+    t = taskstate.new_task("PD-1", "bug", ["src/*"], {"unit": "true"})
+    t["criteria"] = {"text": "x", "approved_by": "Pat"}
+    t["repro_test"] = "t.py"
+    t["gates"] = {"unit": {"exit": 0}}
+    t["review"] = {"verdict": "pass"}
+    return t
+
+
+def test_unmet_lists_everything_then_clears():
+    t = taskstate.new_task("PD-1", "bug", [], {"unit": "true"})
+    assert len(taskstate.unmet(t)) == 4
+    assert taskstate.unmet(_ok_task()) == []
+
+
+def test_failed_gate_and_open_review_block():
+    t = _ok_task()
+    t["gates"]["unit"]["exit"] = 1
+    t["review"] = {"verdict": "findings"}
+    assert len(taskstate.unmet(t)) == 2
+
+
+def test_finish_gate_blocks_once_and_loop_guard_allows(tmp_path):
+    taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))
+    assert finish_gate.decide({"cwd": str(tmp_path)})["decision"] == "block"
+    assert finish_gate.decide({"cwd": str(tmp_path), "stop_hook_active": True}) is None
+    assert finish_gate.decide({"cwd": str(tmp_path / "..")}) is None
+
+
+def test_finish_gate_allows_when_done(tmp_path):
+    t = _ok_task()
+    t["status"] = "done"
+    taskstate.save(tmp_path, t)
+    assert finish_gate.decide({"cwd": str(tmp_path)}) is None
+
+
+def test_scope_denies_outside_and_allows_inside(tmp_path):
+    taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", ["src/*"], {}))
+    ev = lambda p: {"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / p)}}  # noqa: E731
+    assert scope_hook.decide(ev("src/a.py")) is None
+    assert scope_hook.decide(ev(".shipwright/task.json")) is None
+    assert scope_hook.decide(ev("other/a.py"))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert scope_hook.decide({"cwd": str(tmp_path), "tool_input": {"file_path": "/etc/hosts"}})["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_no_task_means_silent(tmp_path):
+    assert scope_hook.decide({"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / "a")}}) is None
+
+
+def test_task_cli_flow(tmp_path):
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
+    assert run("init", "PD-9", "--kind", "bug", "--scope", "src/*", "--gate", "ok=true").returncode == 0
+    assert run("approve", "--by", "Pat").returncode == 1  # needs the human's words
+    assert run("approve", "--by", "Pat", "--criteria", "quiz saves").returncode == 0
+    (tmp_path / "t.py").write_text("")
+    assert run("repro-test", "t.py").returncode == 0
+    assert run("done").returncode == 1  # gates and review missing
+    assert "ok: pass" in run("gates").stdout
+    assert run("review", "--verdict", "findings").returncode == 1
+    assert run("review", "--verdict", "pass").returncode == 0
+    assert run("done").returncode == 0

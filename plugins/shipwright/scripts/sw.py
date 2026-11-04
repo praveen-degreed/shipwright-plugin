@@ -5,6 +5,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
+    shipwright task init|approve|repro-test|gates|review|show|done   per-worktree task state the hooks enforce
     shipwright repos                              where the Degreed repos are on this machine
 
 State lives in $SHIPWRIGHT_HOME (default ~/.shipwright)."""
@@ -426,6 +427,62 @@ def find_repos(root: Path = None) -> dict:
 # ------------------------------------------------------------------ command line
 
 
+def _task_cmd(a: list) -> int:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import taskstate as ts
+
+    sub = a[1] if len(a) > 1 else ""
+    if sub == "init" and len(a) >= 3:
+        kind = _arg(a, "--kind", "feature")
+        if kind not in ("bug", "feature"):
+            raise ValueError("--kind is bug or feature")
+        scope = [x for i, x in enumerate(a) if i and a[i - 1] == "--scope"]
+        gates = dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--gate" and "=" in x)
+        ts.save(Path.cwd(), ts.new_task(a[2], kind, scope, gates))
+        print("task %s (%s) started in %s; scope %s; gates %s" % (a[2], kind, Path.cwd(), scope or "any", sorted(gates) or "none"))
+        return 0
+    root, t = ts.find_task(Path.cwd())
+    if not t:
+        print("no task here: shipwright task init KEY --kind bug|feature", file=sys.stderr)
+        return 1
+    if sub == "approve":
+        by, text = _arg(a, "--by"), _arg(a, "--criteria")
+        if not by or not text:
+            raise ValueError("approve needs --by NAME (the human) and --criteria TEXT (their words)")
+        t["criteria"] = {"text": text, "approved_by": by}
+    elif sub == "repro-test" and len(a) >= 3:
+        if not (Path(root) / a[2]).exists():
+            raise ValueError("no such test file: %s" % a[2])
+        t["repro_test"] = a[2]
+    elif sub == "gates":
+        import time
+
+        for name, cmd in t.get("gate_cmds", {}).items():
+            r = subprocess.run(cmd, shell=True, cwd=root, capture_output=True, text=True)
+            t["gates"][name] = {"cmd": cmd, "exit": r.returncode, "at": int(time.time()), "tail": (r.stdout + r.stderr)[-400:]}
+            print("%s: %s" % (name, "pass" if r.returncode == 0 else "FAIL (exit %d)" % r.returncode))
+    elif sub == "review":
+        v = _arg(a, "--verdict")
+        if v not in ("pass", "findings_addressed"):
+            raise ValueError("--verdict pass|findings_addressed (a review with open findings is not done)")
+        t["review"] = {"verdict": v, "file": _arg(a, "--file", "")}
+    elif sub == "done":
+        left = ts.unmet(t)
+        if left:
+            print("not done:\n- " + "\n- ".join(left), file=sys.stderr)
+            return 1
+        t["status"] = "done"
+    elif sub != "show":
+        print(__doc__, file=sys.stderr)
+        return 2
+    ts.save(root, t)
+    left = ts.unmet(t)
+    print("%s [%s] %s" % (t["ticket"], t["status"], "ready to finish" if not left and t["status"] == "active" else ""))
+    for x in left:
+        print("  - " + x)
+    return 0
+
+
 def _arg(args: list, flag: str, default=None):
     return args[args.index(flag) + 1] if flag in args and args.index(flag) + 1 < len(args) else default
 
@@ -484,6 +541,8 @@ def main(argv: list) -> int:
             remove_profile(a[2])
             print("removed %s" % a[2])
             return 0
+        if a[:1] == ["task"]:
+            return _task_cmd(a)
         if a[:1] == ["repos"]:
             for n, p in find_repos().items():
                 print("%s\t%s" % (n, p))
