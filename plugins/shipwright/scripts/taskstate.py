@@ -35,7 +35,7 @@ def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False) ->
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
-        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "evidence": [],
+        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "evidence": [], "triage": "",
     }
 
 
@@ -44,6 +44,8 @@ def unmet(t: dict) -> list:
     if t.get("status") != "active":
         return []
     out = []
+    if t.get("kind") == "bug" and not t.get("triage"):
+        out.append("a bug needs an accepted triage report (shipwright task triage REPORT.json)")
     c = t.get("criteria") or {}
     if not (c.get("text") and c.get("approved_by")):
         out.append("the criteria have not been approved by a named person (shipwright task approve)")
@@ -80,9 +82,34 @@ def phase_block(rel: str, t: dict):
     """The order of work, enforced: nothing is edited before the criteria are approved, and a bug's first edit is its failing test."""
     if rel.startswith(".shipwright/"):
         return None
+    if t.get("kind") == "bug" and not t.get("triage"):
+        return "triage phase: a bug is triaged before anything is edited (shipwright task triage REPORT.json)"
     c = t.get("criteria") or {}
     if not (c.get("text") and c.get("approved_by")):
         return "plan phase: the criteria are not approved yet, so no files may be edited (shipwright task approve)"
     if t.get("kind") == "bug" and not t.get("repro_test") and not is_test_path(rel):
         return "bug: write and record the failing test first (shipwright task repro-test); only test files may be edited until then"
     return None
+
+
+def phase(t: dict) -> tuple:
+    """(phase, what to trigger next). The one place that says which skill, agent or command belongs to each level."""
+    if t.get("status") == "done":
+        return "handoff", "Summarise for the human. Open a draft PR only if they ask: `shipwright task pr --by NAME --title \"KEY: ...\"`."
+    if t.get("status") != "active":
+        return "closed", ""
+    c = t.get("criteria") or {}
+    if t.get("kind") == "bug" and not t.get("triage"):
+        return "triage", "Use the shipwright:triage skill (agents rca, claim-verifier, reproducer; one batched Q&A with the human), then `shipwright task triage REPORT.json`."
+    if not (c.get("text") and c.get("approved_by")):
+        return "plan", "Use the shipwright:plan skill; present the plan and criteria, stop for the human's approval, then `shipwright task approve --by NAME --criteria TEXT --scope GLOB`."
+    if t.get("kind") == "bug" and not t.get("repro_test"):
+        return "test-first", "Use the shipwright:implement skill step 2: write the failing test, watch it fail, `shipwright task repro-test PATH`."
+    gates = t.get("gates") or {}
+    if any((gates.get(g) or {}).get("exit") != 0 for g in t.get("required_gates", [])):
+        return "implement", "Use the shipwright:implement skill and the repo's own experts; then `shipwright task gates` until every gate passes."
+    if t.get("ui") and not t.get("evidence"):
+        return "verify-ui", "Verify in a browser on staging (the repo's browser-verify agent or agent-browser, in a session the human signed in to), then `shipwright task evidence SHOT --note TEXT`."
+    if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+        return "review", "Spawn the shipwright:independent-reviewer agent with the criteria and the diff; fix findings; `shipwright task review --verdict pass|findings_addressed`."
+    return "finish", "Run `shipwright task done`."

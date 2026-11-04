@@ -15,10 +15,8 @@ def decide(event: dict):
     _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
     if not t or t.get("status") != "active":
         return None
-    left = taskstate.unmet(t)
-    text = "Shipwright task %s (%s) is active; scope %s. %s" % (
-        t.get("ticket"), t.get("kind"), t.get("scope") or "any",
-        "Still needed: " + "; ".join(left) if left else "All gates are met: run `shipwright task done`.")
+    ph, nxt = taskstate.phase(t)
+    text = "Shipwright task %s (%s) is in the %s phase; scope %s. Next: %s" % (t.get("ticket"), t.get("kind"), ph, t.get("scope") or "not set yet", nxt)
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
 
 

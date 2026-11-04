@@ -228,6 +228,7 @@ scope_hook = _load("scope")
 
 def _ok_task():
     t = taskstate.new_task("PD-1", "bug", ["src/*"], {"unit": "true"})
+    t["triage"] = "r.json"
     t["criteria"] = {"text": "x", "approved_by": "Pat"}
     t["repro_test"] = "t.py"
     t["gates"] = {"unit": {"exit": 0}}
@@ -237,7 +238,7 @@ def _ok_task():
 
 def test_unmet_lists_everything_then_clears():
     t = taskstate.new_task("PD-1", "bug", [], {"unit": "true"})
-    assert len(taskstate.unmet(t)) == 4
+    assert len(taskstate.unmet(t)) == 5
     assert taskstate.unmet(_ok_task()) == []
 
 
@@ -280,6 +281,8 @@ def test_no_task_means_silent(tmp_path):
 def test_task_cli_flow(tmp_path):
     run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
     assert run("init", "PD-9", "--kind", "bug", "--scope", "src/*", "--gate", "ok=true").returncode == 0
+    (tmp_path / "r.json").write_text(json.dumps({"ticket": "PD-9", "verdict": "reproduced"}))
+    assert run("triage", "r.json").returncode == 0
     assert run("approve", "--by", "Pat").returncode == 1  # needs the human's words
     assert run("approve", "--by", "Pat", "--criteria", "quiz saves").returncode == 0
     (tmp_path / "t.py").write_text("")
@@ -337,6 +340,9 @@ def test_edits_refused_until_criteria_approved_then_bug_tests_first(tmp_path):
     t = taskstate.new_task("PD-1", "bug", [], {})
     taskstate.save(tmp_path, t)
     ev = lambda p: {"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / p)}}  # noqa: E731
+    assert "triage" in scope_hook.decide(ev("src/a.py"))["hookSpecificOutput"]["permissionDecisionReason"]
+    t["triage"] = "r.json"
+    taskstate.save(tmp_path, t)
     assert scope_hook.decide(ev("src/a.py")) is not None  # plan phase
     assert scope_hook.decide(ev(".shipwright/notes.md")) is None
     t["criteria"] = {"text": "x", "approved_by": "Pat"}
@@ -353,4 +359,43 @@ def test_prompt_hint(tmp_path):
     assert ph.decide({"prompt": "what is a ticket", "cwd": str(tmp_path)}) is None
     assert "AIDATASCI-5418" in ph.decide({"prompt": "fix AIDATASCI-5418", "cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
     taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))
-    assert ph.decide({"prompt": "fix PD-1", "cwd": str(tmp_path)}) is None
+    assert "plan phase" in ph.decide({"prompt": "anything", "cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
+
+
+def test_phase_walks_the_levels_with_the_right_trigger():
+    t = taskstate.new_task("PD-1", "bug", [], {"unit": "true"}, ui=True)
+    seen = []
+    def step(**kw):
+        for k, v in kw.items():
+            t[k] = v
+        seen.append(taskstate.phase(t))
+    step()
+    step(triage="r.json")
+    step(criteria={"text": "x", "approved_by": "Pat"})
+    step(repro_test="t.py")
+    step(gates={"unit": {"exit": 0}})
+    step(evidence=[{"path": "a.png"}])
+    step(review={"verdict": "pass"})
+    step(status="done")
+    assert [p for p, _ in seen] == ["triage", "plan", "test-first", "implement", "verify-ui", "review", "finish", "handoff"]
+    assert "shipwright:triage" in seen[0][1] and "independent-reviewer" in seen[5][1] and "shipwright:plan" in seen[1][1]
+
+
+def test_post_task_hook_names_next_step(tmp_path):
+    pt = _load("post_task")
+    taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))
+    out = pt.decide({"cwd": str(tmp_path), "tool_input": {"command": "shipwright task show"}})
+    assert "shipwright:plan" in out["hookSpecificOutput"]["additionalContext"]
+    assert pt.decide({"cwd": str(tmp_path), "tool_input": {"command": "ls"}}) is None
+
+
+def test_task_triage_rejects_needs_data_and_wrong_ticket(tmp_path):
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
+    run("init", "PD-9", "--kind", "bug")
+    r = tmp_path / "r.json"
+    r.write_text(json.dumps({"ticket": "PD-9", "verdict": "needs_data"}))
+    assert run("triage", str(r)).returncode == 1
+    r.write_text(json.dumps({"ticket": "PD-1", "verdict": "reproduced"}))
+    assert run("triage", str(r)).returncode == 1
+    r.write_text(json.dumps({"ticket": "PD-9", "verdict": "reproduced"}))
+    assert run("triage", str(r)).returncode == 0

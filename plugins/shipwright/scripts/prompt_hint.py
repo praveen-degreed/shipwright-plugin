@@ -15,11 +15,12 @@ KEY = re.compile(r"\b[A-Z][A-Z0-9]{1,9}-\d{1,7}\b")
 
 
 def decide(event: dict):
-    m = KEY.search(event.get("prompt") or "")
-    if not m:
-        return None
     _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
     if t and t.get("status") == "active":
+        ph, nxt = taskstate.phase(t)
+        return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "Shipwright %s is in the %s phase. Next: %s" % (t["ticket"], ph, nxt)}}
+    m = KEY.search(event.get("prompt") or "")
+    if not m:
         return None
     text = ("The prompt mentions ticket %s and there is no active Shipwright task. If the user wants it worked on (not just a question), "
             "use the shipwright:ship skill: triage first for a bug, then plan, and run `shipwright task init %s --kind bug|feature` "

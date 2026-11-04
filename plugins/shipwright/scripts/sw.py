@@ -5,7 +5,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
-    shipwright task init [--ui]|approve|repro-test|evidence|gates|review|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui]|triage|approve|repro-test|evidence|gates|review|done|pr|show   per-worktree task state the hooks enforce
     shipwright repos                              where the Degreed repos are on this machine
 
 State lives in $SHIPWRIGHT_HOME (default ~/.shipwright)."""
@@ -453,6 +453,16 @@ def _task_cmd(a: list) -> int:
         scope = [x for i, x in enumerate(a) if i and a[i - 1] == "--scope"]
         if scope:
             t["scope"] = scope
+    elif sub == "triage" and len(a) >= 3:
+        try:
+            rep = json.loads(Path(a[2]).read_text())
+        except (OSError, ValueError) as e:
+            raise ValueError("not a readable triage report: %s" % e)
+        if rep.get("ticket") != t["ticket"] or not rep.get("verdict"):
+            raise ValueError("the report is for %s with verdict %r, not this task (%s)" % (rep.get("ticket"), rep.get("verdict"), t["ticket"]))
+        if rep["verdict"] == "needs_data":
+            raise ValueError("verdict is needs_data: answer the open questions and reproduce first")
+        t["triage"] = str(Path(a[2]).resolve())
     elif sub == "repro-test" and len(a) >= 3:
         if not (Path(root) / a[2]).exists():
             raise ValueError("no such test file: %s" % a[2])
@@ -487,7 +497,10 @@ def _task_cmd(a: list) -> int:
         return 2
     ts.save(root, t)
     left = ts.unmet(t)
-    print("%s [%s] %s" % (t["ticket"], t["status"], "ready to finish" if not left and t["status"] == "active" else ""))
+    ph, nxt = ts.phase(t)
+    print("%s [%s] phase: %s" % (t["ticket"], t["status"], ph))
+    if nxt:
+        print("  next: " + nxt)
     for x in left:
         print("  - " + x)
     return 0

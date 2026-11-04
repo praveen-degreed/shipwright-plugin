@@ -22,7 +22,8 @@ def decide(event: dict):
     reasons = taskstate.unmet(t)
     if not reasons:
         return None
-    return {"decision": "block", "reason": "Shipwright task %s is not finished:\n- %s\nFix these, or tell the human what is blocking." % (t.get("ticket", "?"), "\n- ".join(reasons))}
+    ph, nxt = taskstate.phase(t)
+    return {"decision": "block", "reason": "Shipwright task %s is not finished (phase: %s):\n- %s\nNext: %s\nOr tell the human what is blocking." % (t.get("ticket", "?"), ph, "\n- ".join(reasons), nxt)}
 
 
 def main() -> int:
