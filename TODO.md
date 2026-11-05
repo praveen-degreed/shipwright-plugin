@@ -46,7 +46,7 @@ Learnings from PStack and EGM mapped to layers (see docs/design.md). Status as o
 
 ## Autonomous engineering agent: layered skills and agents (planned 2026-11-05)
 Aim: pick up any work item, understand it with repo knowledge, find surfaces and work items, answer open questions from code (ask the human once for the rest), plan per work item (FE, backend, tests), build, verify with proof, review, check blast radius and regressions, fix, update the PR, stop.
-- [ ] Research first: which existing skills, agents and tools fit our codebases best for each layer (so we reuse, not rebuild); record in docs/research-layers.md
+- [x] Research first: which existing skills, agents and tools fit our codebases best for each layer; recorded in docs/research-layers.md with a consolidated adopt/adapt/build table. Open: Figma plan and rate limit, pixel tolerance, legal reads (Serena GPL, Taskmaster), vendor data decisions
 - [ ] `understand` skill + `repo-mapper` agent: cited per-repo knowledge pack (architecture, conventions, owners)
 - [ ] `surface-map` skill: which FE, API, DB and test surfaces a ticket touches, each cited
 - [ ] `decompose` skill: work items with dependencies; what exists vs new
