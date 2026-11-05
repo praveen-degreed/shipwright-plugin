@@ -475,7 +475,8 @@
    "why": "declare versions in Directory.Packages.props (Central Package Management)",
    "source": {
     "path": "CLAUDE.md",
-    "line": 57
+    "line": 57,
+    "quote": "Version="
    }
   },
   {
@@ -492,7 +493,8 @@
    "why": "new async methods take a last CancellationToken parameter",
    "source": {
     "path": "trunk/CLAUDE.md",
-    "line": 29
+    "line": 29,
+    "quote": "CancellationToken"
    }
   },
   {
@@ -504,7 +506,8 @@
    "why": "list the columns in every insert",
    "source": {
     "path": "trunk/Degreed.SqlDb/CLAUDE.md",
-    "line": 143
+    "line": 145,
+    "quote": "naked"
    }
   },
   {
@@ -516,7 +519,8 @@
    "why": "no TBL_ or SP_ prefixes",
    "source": {
     "path": "trunk/Degreed.SqlDb/CLAUDE.md",
-    "line": 143
+    "line": 144,
+    "quote": "TBL_"
    }
   }
  ],

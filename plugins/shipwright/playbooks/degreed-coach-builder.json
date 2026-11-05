@@ -382,7 +382,8 @@
    "why": "use the log_* helpers",
    "source": {
     "path": "CLAUDE.md",
-    "line": 177
+    "line": 177,
+    "quote": "print()"
    }
   },
   {
@@ -400,7 +401,8 @@
    "why": "every endpoint is async def",
    "source": {
     "path": "CLAUDE.md",
-    "line": 117
+    "line": 117,
+    "quote": "async def"
    }
   },
   {
@@ -417,7 +419,8 @@
    "why": "every endpoint carries @tracer.wrap",
    "source": {
     "path": "CLAUDE.md",
-    "line": 118
+    "line": 118,
+    "quote": "tracer.wrap"
    }
   }
  ],

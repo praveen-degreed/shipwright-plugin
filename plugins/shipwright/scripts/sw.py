@@ -526,6 +526,10 @@ def lint_playbook(pb: dict, root) -> list:
             p.append("%s cites no source rule" % w)
         else:
             p += _check_ref({"repo": repo, "path": src["path"], "line": src.get("line")}, roots, w)
+            if not src.get("quote"):
+                p.append("%s: the cited rule needs a `quote` (a few words that appear at the cited line)" % w)
+            elif src.get("line") and not _symbol_near(root, src["path"], src["line"], src["quote"], span=1):
+                p.append("%s: the quote %r is not at %s:%s (the line moved, or the rule is not there)" % (w, src["quote"], src["path"], src["line"]))
     le = pb.get("local_env")
     if le is not None:
         for k in ("provider", "source", "up", "needs", "cautions"):

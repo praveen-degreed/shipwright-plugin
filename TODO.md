@@ -18,6 +18,8 @@
 - [ ] Pull more from EGM and PStack: EGM review stages and brainstorm/draft/resolve; PStack `in-your-own-words`, `correct`/`reflect`, `show-me-your-work`
 - [ ] Cleanup candidates (see the plugin audit): merge `delivery` into `epic`, drop the two per-turn hooks, trim `chief.md`, split `sw.py`, drop the `profile` commands
 
+- [ ] From the ai_native deep read, candidates to adopt (internal repo, read 2026-11-05): an Existing Pattern Inventory step in surface-map; the Cross-Project Dependency Impact Matrix and Database Migration Risk checklist in blast-radius and sql-build; a User Directive Conflict Gate; multi-model scoring of plan alternatives
+
 ## Done
 Terminal entry point (mention Shipwright with a ticket or request; tested live in a plain session). Driver ships inside the plugin (`shipwright-driver`).
 Guard, scope and finish hooks; phase model and task state; triage (rca, claim-verifier, reproducer, checked report); research (opt-in, checked report); understand and surface-map (cited packs, surfaces, work

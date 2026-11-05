@@ -5,7 +5,7 @@ the agents' front matter, and the skill and command lists. **Not read:** the bod
 
 ## What ai_native is
 The shared Claude Code configuration for the **Maestro** platform, in two personas (a Developer builds features across the repos; an Experience Builder creates and tests Maestro experiences). It holds:
-- **55 skills**: per-stack skills (.NET, frontend, coach-builder, assistant, data science, Flutter, design system), a feature-builder pipeline (intake, research, ADR, implement, review, SDD, test, deploy, monitor), about 20 live test skills for Maestro experiences
+- **52 skills** (the directory listing also holds an index, a README and a shared folder): per-stack skills (.NET, frontend, coach-builder, assistant, data science, Flutter, design system), a feature-builder pipeline (intake, research, ADR, implement, review, SDD, test, deploy, monitor), about 20 live test skills for Maestro experiences
   (coach chat and voice, forms, roleplay, skill check-in, guided conversations, Ask Maestro, assistant), PR-environment deploys, Datadog monitoring, `local-stack`, `onboarding`.
 - **7 agents** (conductor, researcher, implementer, reviewer, critic, doc, triage), **9 commands** (`/build-feature`, `/onboard`, `/test-and-fix`, ...), **5 hooks**, one **rules file** (the pipeline, 644 lines), `scripts/wt.sh` for task worktrees across repos, and test harnesses under `tools/`.
 - Domain material: CONTEXT.md (cross-repo architecture), GLOSSARY.md, ADRs, plans and build trackers in `docs/`.
@@ -53,3 +53,38 @@ Do not run them as two competing pipelines. Use Shipwright as the process and en
 
 ## Caveats
 Everything above about ai_native's skills beyond their descriptions is unread. The hook finding applies to this machine's Claude Code; a version that exports those variables would change it. Neither tool has delivered a real ticket with a real approver.
+
+
+---
+
+# Second pass: a deeper read (same day)
+
+Read this time: the inventory and size of all 52 skills, the section structure of the four pipeline skills (`feature-builder` 906 lines, `feature-approaches` 1,228, `feature-research` 1,202, `feature-review` 650), the conductor agent, the self-enforcement section, `phase-verify.sh`, and the hooks. **Still not read:** about 40 other skills in detail, the test-tool code under `tools/`, and the onboarding body.
+
+## Size and shape
+- 52 skills, **17,057 lines** in total. The four pipeline skills alone are about 4,000 lines of prose, loaded into the model's context when used. There are 7 agents, 9 commands and one 644-line rules file.
+- The conductor (Sonnet) runs nine phases (intake, research, ADR, multi-approach implementation, review, SDD on Confluence, test skill generation, deploy, live test, Datadog) and **spawns a critic after every phase** before it shows a checkpoint. ADR scoring uses a multi-model tool (`mcp__pal__*`); cross-session learning uses `claude-mem`.
+
+## What it claims versus what holds
+- It says the pipeline is "self-enforcing ... enforced by hooks and `phase-verify.sh`". The hooks do not run their checks under Claude Code's real protocol (tested, first section). `phase-verify.sh` is a real script that checks the build tracker's claims (research has five or more sources, PRs exist, branch naming, deploy smoke test, test pass rate), but the agent runs it by its own instruction ("refuse to advance if exit != 0"): an honour system, and it reads the tracker, not the code.
+
+## Defects found in the content (verified)
+1. **Stale framework version.** "Angular 20" is hard-coded in 7 places across 6 skills (`feature-approaches`, `feature-review` x3, `feature-research`, `feature-document`, `feature-builder`). fe-workspace is on `@angular/core` **22.1.0**. `feature-review` uses that number as its compliance baseline.
+2. **Examples that contradict the repo's own standard.** `skills/shared/a11y-patterns.md` and `feature-approaches` show `*ngIf` and `*ngFor`. fe-workspace's standard (`kb/repo-instructions/standards/angular.md`, line 98 on main) says to use native control flow instead; 1,008 template files use `@if`, only 5 still use `*ngIf`. An implementer following those examples produces non-compliant code.
+3. Facts are repeated in many long prompts instead of being read from the repo, which is how they go stale.
+
+## Worth adopting (read and judged useful)
+- **Existing Pattern Inventory** ("mandatory before any architecture proposal"): list similar features and decide reuse versus new. Maps to Shipwright's surface-map, which records existing versus new surfaces but does not ask for similar features.
+- **Cross-Project Dependency Impact Matrix** and **Database Migration Risk Detection** in research: checklists Shipwright's blast-radius and `sql-build` skills only partly cover.
+- **"Hallucination prevention" verification** in research and the **critic after every phase** (adversarial review each time): strong, but costly.
+- **User Directive Conflict Gate** (never derive a requirement that contradicts a verbatim user directive) and **Intake Modes** (greenfield versus continuation).
+- Multi-model scoring of options through a tool, which Shipwright does not do.
+
+## What this changed in Shipwright
+- fe-workspace's conformance rules now include `no-legacy-structural-directives` (cited to `angular.md:98`), so Shipwright catches `*ngIf`, `*ngFor` and `*ngSwitch` that an ai_native example would introduce.
+- **A weakness in Shipwright's own citations, found while doing it:** my first citation said line 97 because I read an older branch; on `main` the rule is on line 98. The checker only proved a line existed. Conformance rules now carry a `quote` that the checker must find at the cited line, and all 16 existing rules were re-verified against `origin/main`.
+
+## What to tell the ai_native owner
+1. The hooks read environment variables Claude Code does not set; read the JSON on stdin instead (a few lines with `jq`), and re-test with the destructive examples above.
+2. Replace the hard-coded "Angular 20" with a read from the repo, and update the `*ngIf` and `*ngFor` examples to native control flow.
+3. Consider splitting the 900 to 1,200 line pipeline skills so less prompt is loaded per phase.

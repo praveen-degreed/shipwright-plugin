@@ -425,7 +425,8 @@
    "why": "use class/style bindings",
    "source": {
     "path": "kb/repo-instructions/standards/angular.md",
-    "line": 34
+    "line": 35,
+    "quote": "ngClass"
    }
   },
   {
@@ -440,7 +441,8 @@
    "why": "standalone is the default in Angular 22",
    "source": {
     "path": "kb/repo-instructions/standards/angular.md",
-    "line": 13
+    "line": 13,
+    "quote": "standalone: true"
    }
   },
   {
@@ -452,7 +454,8 @@
    "why": "specs must not use schema escapes or 'as any'",
    "source": {
     "path": "kb/repo-instructions/standards/testing.md",
-    "line": 37
+    "line": 37,
+    "quote": "NO_ERRORS_SCHEMA"
    }
   },
   {
@@ -465,7 +468,8 @@
    "why": "fix the accessibility issue, do not silence it",
    "source": {
     "path": "CLAUDE.md",
-    "line": 71
+    "line": 72,
+    "quote": "eslint-disable"
    }
   },
   {
@@ -481,7 +485,24 @@
    "why": "sanitize with SanitizationService.sanitizeRichHtml()",
    "source": {
     "path": "kb/repo-instructions/standards/security.md",
-    "line": 7
+    "line": 6,
+    "quote": "bypassSecurityTrust"
+   }
+  },
+  {
+   "name": "no-legacy-structural-directives",
+   "files": [
+    ".html"
+   ],
+   "exclude": [
+    ".spec."
+   ],
+   "forbid": "\\*ng(If|For|Switch)\\b",
+   "why": "use native control flow (@if, @for, @switch)",
+   "source": {
+    "path": "kb/repo-instructions/standards/angular.md",
+    "line": 98,
+    "quote": "native control flow"
    }
   }
  ],

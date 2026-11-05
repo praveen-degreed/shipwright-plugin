@@ -932,6 +932,7 @@ def _rule(repo_name, name):
     ("fe-workspace", "no-explicit-standalone-true", "a.component.ts", "@Component({ standalone: true })\n", "@Component({})\n"),
     ("fe-workspace", "no-test-schema-escapes", "a.component.spec.ts", "x as any\n", "x as Foo\n"),
     ("fe-workspace", "no-a11y-eslint-disable", "a.component.html", "<!-- eslint-disable @angular-eslint/template/alt-text -->\n", "<img alt='x'>\n"),
+    ("fe-workspace", "no-legacy-structural-directives", "a.component.html", '<div *ngIf="x"></div>\n', "@if (x) { <div></div> }\n"),
     ("fe-workspace", "no-unsanitized-html", "a.component.ts", "el.innerHTML = x\n", "el.textContent = x\n"),
     ("Degreed", "no-inline-package-version", "X/X.csproj", '<PackageReference Include="A" Version="1.0" />\n', '<PackageReference Include="A" />\n'),
     ("Degreed", "async-needs-cancellation-token", "Svc.cs", "public async Task Save(int id)\n", "public async Task Save(int id, CancellationToken cancellationToken = default)\n"),
@@ -1441,3 +1442,23 @@ def test_coach_builder_playbook_points_at_the_maestro_experience_test_skills_wit
     bad = {"repo": "r", "base_branch": "main", "gates": [{"name": "g", "cmd": "true", "source": {"path": "README.md", "line": 1}}], "acceptance_tools": [{"name": "x"}]}
     assert any("acceptance_tools 0 needs" in p for p in sw.lint_playbook(bad, ROOT))
     assert "acceptance_tools" in (ROOT / "plugins" / "shipwright" / "agents" / "chief.md").read_text()
+
+
+def test_conformance_rules_must_quote_the_cited_line(tmp_path):
+    (tmp_path / "RULES.md").write_text("intro\n- Never use print() in a service\nend\n")
+    base = {"repo": "r", "base_branch": "main", "gates": [{"name": "g", "cmd": "true", "source": {"path": "RULES.md", "line": 1}}],
+            "conformance": [{"name": "no-print", "files": [".py"], "forbid": r"print\(", "source": {"path": "RULES.md", "line": 2, "quote": "print()"}}]}
+    assert sw.lint_playbook(base, tmp_path) == []
+    base["conformance"][0]["source"]["line"] = 3  # the rule moved by one: still within the line window of the quote check
+    assert sw.lint_playbook(base, tmp_path) == []
+    base["conformance"][0]["source"]["quote"] = "tracer.wrap"  # a rule that is not there
+    assert any("is not at RULES.md" in p for p in sw.lint_playbook(base, tmp_path))
+    del base["conformance"][0]["source"]["quote"]
+    assert any("needs a `quote`" in p for p in sw.lint_playbook(base, tmp_path))
+
+
+def test_every_shipped_conformance_rule_carries_its_quote():
+    base = ROOT / "plugins" / "shipwright" / "playbooks"
+    for r in ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant"):
+        for c in json.loads((base / ("%s.json" % r)).read_text())["conformance"]:
+            assert c["source"].get("quote"), (r, c["name"])
