@@ -1284,7 +1284,9 @@ def test_ship_skill_is_the_entry_point_and_loads_the_chiefs_playbook():
     assert "../../agents/chief.md" in skill and (base / "agents" / "chief.md").exists()
     assert "epic, story, task, bug" in skill and "Ask the human in chat" in skill and "shipwright triage start" in skill
     chief = (base / "agents" / "chief.md").read_text()
-    assert "Interactive" in chief and "shipwright-driver epic run" in chief
+    assert "Interactive" in chief and "shipwright:epic" in chief
+    epic = (base / "skills" / "epic" / "SKILL.md").read_text()  # program mode moved out of the chief's prompt, loaded only for an epic
+    assert "shipwright-driver epic run" in epic and "shipwright epic approve" in epic and "Never approve an epic's scope" in epic
 
 
 # ---- change-scoped gates (a baseline that is red must not make every gate red)
@@ -1441,7 +1443,10 @@ def test_coach_builder_playbook_points_at_the_maestro_experience_test_skills_wit
     assert json.loads((base / "degreed-assistant.json").read_text())["acceptance_tools"][0]["name"] == "test-degreed-assistant"
     bad = {"repo": "r", "base_branch": "main", "gates": [{"name": "g", "cmd": "true", "source": {"path": "README.md", "line": 1}}], "acceptance_tools": [{"name": "x"}]}
     assert any("acceptance_tools 0 needs" in p for p in sw.lint_playbook(bad, ROOT))
-    assert "acceptance_tools" in (ROOT / "plugins" / "shipwright" / "agents" / "chief.md").read_text()
+    base_dir = ROOT / "plugins" / "shipwright"
+    assert "shipwright:local-verify" in (base_dir / "agents" / "chief.md").read_text()  # the details moved into a skill loaded on demand
+    lv = (base_dir / "skills" / "local-verify" / "SKILL.md").read_text()
+    assert "acceptance_tools" in lv and "never use a token" in lv and "SHARED" in lv and "shipwright stack up --approved-by" in lv
 
 
 def test_conformance_rules_must_quote_the_cited_line(tmp_path):
