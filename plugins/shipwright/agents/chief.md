@@ -84,6 +84,9 @@ the failing test first, the gates, every criterion verified with real requests o
    environment (local, staging or a PR preview; never production) and which test user the verification will use, and whether the
    browser session is signed in. The human signs in to the browser session or arranges the access themselves; you never store a
    password, token or cookie anywhere. Record it with `shipwright task access --by NAME --env URL --profile NAME`.
+   If the repo's playbook has a `local_env` entry (`shipwright playbook show`), you may offer the human a local full stack instead of starting single services by hand: it needs
+   installs and credentials only they have, so ask first and never use a token or an `az` login without their say. Tell them it uses the SHARED remote Dev or Staging database (read-only
+   verification unless they allow writes), that cookies are per host (one browser session per stack), and that work must be committed locally first (nothing pushed). Record the stack URL with `task access`.
    Backend-only change (`verify: api`): spawn `api-verifier`: every criterion checked with a real request, local or staging.
    A UI change that also needs a backend change is `full-stack`, which needs both running together: that setup is not built yet, so
    say so and ask the human how to run it.

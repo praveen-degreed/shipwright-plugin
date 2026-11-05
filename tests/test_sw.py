@@ -1322,3 +1322,15 @@ def test_playbooks_do_not_gate_on_a_red_baseline():
     assert "{changed:" in cb["unit-tests"]["cmd"] and cb["unit-tests"].get("auto") is True and cb["pre-commit"].get("auto") is False
     da = {g["name"]: g for g in json.loads((base / "degreed-assistant.json").read_text())["gates"]}
     assert "{changed:" in da["lint"]["cmd"] and "{changed:" in da["test"]["cmd"]
+
+
+def test_playbooks_describe_the_optional_local_stack_provider_without_credentials():
+    base = ROOT / "plugins" / "shipwright" / "playbooks"
+    for r in ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant"):
+        le = json.loads((base / ("%s.json" % r)).read_text())["local_env"]
+        assert le["provider"] == "local-stack" and le["source"].startswith("https://") and le["needs"] and le["cautions"], r
+        assert any("shared remote" in c for c in le["cautions"]) and any("cookies are per host" in c for c in le["cautions"])
+    pb = {"repo": "r", "base_branch": "main", "gates": [{"name": "g", "cmd": "true", "source": {"path": "README.md", "line": 1}}], "local_env": {"provider": "x"}}
+    (ROOT / "README.md").exists()
+    assert any("local_env needs" in p for p in sw.lint_playbook(pb, ROOT))
+    assert "local_env" in (ROOT / "plugins" / "shipwright" / "agents" / "chief.md").read_text()

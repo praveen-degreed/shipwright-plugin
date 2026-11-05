@@ -525,6 +525,15 @@ def lint_playbook(pb: dict, root) -> list:
             p.append("%s cites no source rule" % w)
         else:
             p += _check_ref({"repo": repo, "path": src["path"], "line": src.get("line")}, roots, w)
+    le = pb.get("local_env")
+    if le is not None:
+        for k in ("provider", "source", "up", "needs", "cautions"):
+            if not le.get(k):
+                p.append("local_env needs %r" % k)
+        if le.get("source") and not str(le["source"]).startswith("https://"):
+            p.append("local_env.source must start with an https URL")
+        if any(w in json.dumps(le).lower() for w in ("ghp_", "xoxb-", "password=", "token=")):
+            p.append("local_env must not carry a credential")
     if not pb.get("gates"):
         p.append("no gates: a playbook with nothing to run locally is not useful (say why in ci_only)")
     bv = pb.get("browser_verify") or {}

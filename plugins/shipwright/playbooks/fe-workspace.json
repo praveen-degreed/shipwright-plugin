@@ -502,5 +502,28 @@
    "what": "why each project is affected (blast radius, static reachability only)",
    "inferred": true
   }
- ]
+ ],
+ "local_env": {
+  "provider": "local-stack",
+  "source": "https://github.com/dfranklin07/ai_native/pull/42 (.claude/skills/local-stack/SKILL.md, read 2026-11-05, not run)",
+  "up": "python3 -I tools/local-stack/stack.py up <task> [--dotnet <ref>] [--fe <ref>] [--py <ref>] [--db dev|staging]",
+  "status": "python3 -I tools/local-stack/stack.py ls --json",
+  "url": "https://localhost:<44300 + 10*slot> (the .NET LXP serves the built frontend); Python on <8000 + 10*slot>",
+  "needs": [
+   "dotnet 8 SDK",
+   "pwsh",
+   "Docker",
+   "fnm and Node 26.1.0",
+   "az login",
+   "a classic GitHub PAT with read:packages and Degreed SSO in the repo .env",
+   "Azure OpenAI keys in the repo .env for a chat turn"
+  ],
+  "cautions": [
+   "the stack uses the shared remote Dev or Staging database: a write by verification affects everyone, so verification is read-only unless the human allows writes",
+   "cookies are per host, not per port: use a separate browser session per stack",
+   "a stack checks out refs: work must be committed locally (nothing pushed) before `up`, or point at a running service with --py-url",
+   "processes die with the session; `start <name>` brings a stack back",
+   "voice speech end to end is NOT verified by its author; a text chat turn is"
+  ]
+ }
 }
