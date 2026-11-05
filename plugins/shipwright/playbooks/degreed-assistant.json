@@ -375,5 +375,14 @@
    "voice speech end to end is NOT verified by its author; a text chat turn is"
   ],
   "shipwright_command": "not available: degreed-assistant is only an external URL layer in local-stack"
- }
+ },
+ "acceptance_tools": [
+  {
+   "name": "test-degreed-assistant",
+   "kind": "skill",
+   "use_when": "a change to the Degreed Assistant quick-actions flow (through the .NET /api/assistant/* surface)",
+   "needs": "a running stack or deployed environment",
+   "source": "https://github.com/dfranklin07/ai_native/tree/main/.claude/skills/test-degreed-assistant (descriptions read 2026-11-05; not run)"
+  }
+ ]
 }

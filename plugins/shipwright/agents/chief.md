@@ -88,6 +88,9 @@ the failing test first, the gates, every criterion verified with real requests o
    installs and credentials only they have, so ask first and never use a token or an `az` login without their say. Tell them it uses the SHARED remote Dev or Staging database (read-only
    verification unless they allow writes), that cookies are per host (one browser session per stack), and that work must be committed locally first (nothing pushed). Then run `shipwright stack up --approved-by NAME` in the task's worktree: it needs the work committed locally (nothing pushed), starts the stack with the task's branch and records the stack URL as the task's access.
    `shipwright stack status`, `down NAME` and `rm NAME --yes` manage it.
+   `shipwright playbook show` also lists `acceptance_tools`: the Maestro team's own experience test skills (from the ai_native repo), such as test-coach-chat. When a criterion is about a Maestro experience
+   and a stack is up, have the verifier use the matching skill instead of improvising requests; its result is the evidence for `task criteria-check`. They are third-party skills not run by Shipwright's tests: read
+   one before first use, and note their own limits (for example that voice speech is not verified).
    Backend-only change (`verify: api`): spawn `api-verifier`: every criterion checked with a real request, local or staging.
    A UI change that also needs a backend change is `full-stack`, which needs both running together: that setup is not built yet, so
    say so and ask the human how to run it.

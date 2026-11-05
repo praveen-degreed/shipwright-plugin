@@ -1430,3 +1430,14 @@ def test_stack_rm_needs_yes_and_a_missing_checkout_is_explained(tmp_path, monkey
     assert run("stack", "where").stdout.strip() == str(sd)
     r = run("stack", "ls", SHIPWRIGHT_LOCAL_STACK=str(tmp_path / "nowhere"), HOME=str(tmp_path / "nohome"))
     assert r.returncode == 1 and "no local-stack checkout found" in r.stderr
+
+
+def test_coach_builder_playbook_points_at_the_maestro_experience_test_skills_without_running_them():
+    base = ROOT / "plugins" / "shipwright" / "playbooks"
+    cb = json.loads((base / "degreed-coach-builder.json").read_text())["acceptance_tools"]
+    assert {"test-coach-chat", "test-roleplay-e2e", "test-skill-check-in", "test-guided-conversation", "test-forms"} <= {a["name"] for a in cb}
+    assert all(a["source"].startswith("https://") and "not run" in a["source"] and a["needs"] for a in cb)
+    assert json.loads((base / "degreed-assistant.json").read_text())["acceptance_tools"][0]["name"] == "test-degreed-assistant"
+    bad = {"repo": "r", "base_branch": "main", "gates": [{"name": "g", "cmd": "true", "source": {"path": "README.md", "line": 1}}], "acceptance_tools": [{"name": "x"}]}
+    assert any("acceptance_tools 0 needs" in p for p in sw.lint_playbook(bad, ROOT))
+    assert "acceptance_tools" in (ROOT / "plugins" / "shipwright" / "agents" / "chief.md").read_text()

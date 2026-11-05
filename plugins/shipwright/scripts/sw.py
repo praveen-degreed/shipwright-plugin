@@ -535,6 +535,9 @@ def lint_playbook(pb: dict, root) -> list:
             p.append("local_env.source must start with an https URL")
         if any(w in json.dumps(le).lower() for w in ("ghp_", "xoxb-", "password=", "token=")):
             p.append("local_env must not carry a credential")
+    for i, at in enumerate(pb.get("acceptance_tools") or []):
+        if not (at.get("name") and at.get("use_when") and at.get("needs") and str(at.get("source", "")).startswith("https://")):
+            p.append("acceptance_tools %d needs name, use_when, needs and an https source" % i)
     if not pb.get("gates"):
         p.append("no gates: a playbook with nothing to run locally is not useful (say why in ci_only)")
     bv = pb.get("browser_verify") or {}
@@ -1755,7 +1758,7 @@ def main(argv: list) -> int:
                 print("no playbook for this repo", file=sys.stderr)
                 return 1
             print("%s (base %s; PR title %s)" % (pb["repo"], pb["base_branch"], pb.get("pr_title_pattern") or "no rule"))
-            for k in PLAYBOOK_LISTS + ("impact", "conformance"):
+            for k in PLAYBOOK_LISTS + ("impact", "conformance", "acceptance_tools"):
                 for it in pb.get(k, []):
                     print("  [%s] %s%s" % (k, it.get("name") or it.get("rule"), ": " + it["cmd"] if it.get("cmd") else (" - " + it["rule"] if it.get("name") and it.get("rule") else "")))
             return 0
