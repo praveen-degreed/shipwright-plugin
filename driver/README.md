@@ -18,6 +18,8 @@ python3 driver/swdriver.py stop RUN_ID
   command on stdin (a Slack or Jira poster plugs in there).
 - `SHIPWRIGHT_APPROVERS="Name1,Name2"` limits who may answer a checkpoint.
 ## Slack bridge (`driver/slack_bridge.py`)
+Create the app from `driver/slack-app-manifest.yaml` (api.slack.com/apps, Create New App, From a manifest), install it to the
+workspace, invite the bot to one test channel (`/invite @Shipwright`), and copy the Bot User OAuth Token (starts `xoxb-`).
 Polls the Slack Web API (no websocket, no public URL). Needs a bot token you create (`chat:write`, `channels:history`; add
 `groups:history` for a private channel) and these environment variables:
 `SLACK_BOT_TOKEN`, `SHIPWRIGHT_SLACK_CHANNEL`, `SHIPWRIGHT_SLACK_APPROVERS="U123=Praveen,U456=Madhuri"`, `SHIPWRIGHT_SLACK_CWD`.
