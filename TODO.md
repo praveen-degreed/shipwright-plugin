@@ -31,7 +31,7 @@ Learnings from PStack and EGM mapped to layers (see docs/design.md). Status as o
 - [ ] UI detection beyond fe-workspace (only fe-workspace has `ui_paths`; the other repos have no UI)
 - [x] Engineering-head routing: `triage start` prints a route by ticket type (bug: triage, story/task: deliver, epic: program); epic mode: `epic init|status|approve|next|set` (children and blockers from Jira, human approves scope), `swdriver epic run` (each approved child as its own chief session, dependency order, concurrency and budget limits). Not yet run live on a real epic
 - [ ] Create the Slack app and bot token, run the bridge against real Slack
-- [ ] Jira listener (label triggers a run, comments as checkpoints)
+- [x] Jira listener (`driver/jira_listener.py`): label starts a run, one run per ticket, checkpoints as comments, only a later approver comment answers, fails closed. Tested against a fake Jira CLI only
 - [ ] Always-on host, scoped tokens, per-run sandbox, managed settings
 - [ ] Live run of the chief on a real ticket
 - [ ] Live run 2: the later phases (skip-research, approve, implement, gates, review, finish) with the human's own words
@@ -79,3 +79,4 @@ Aim: pick up any work item, understand it with repo knowledge, find surfaces and
 - [x] Integration test: one task walks every phase through the real CLI
 - [ ] Needs the human: Figma plan/rate limit and pixel tolerance; Slack app token; approver list; a real ticket per repo to score; legal reads; install the Anthropic LSP plugins
 - [ ] Cannot be enforced by a checker: completeness of a knowledge pack, truth of free-text invariants, quality of an agent's judgement (needs scored runs)
+- [x] Live run 2 (real chief, clone of degreed-assistant with playbook, $0.96, 20 turns): task init loaded playbook gates incl. conformance, repo-mapper pack checked, surfaces recorded, stopped at a questions checkpoint. Found and fixed: `task init --help` created a task keyed `--help`; `surface check` used the clean clone while `task surfaces` used the worktree

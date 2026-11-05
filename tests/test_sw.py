@@ -1161,3 +1161,24 @@ def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
     assert run("done").returncode == 0 and phase() == "handoff"
     t = taskstate.find_task(repo)[1]
     assert t["status"] == "done" and t["access"]["confirmed_by"] == "Pat" and t["criteria"]["approved_by"] == "Pat"
+
+
+def test_task_init_refuses_a_flag_as_the_ticket_key(tmp_path):
+    for bad in (["task", "init", "--help"], ["task", "init", "-h"], ["task", "init"], ["task", "init", "notakey"]):
+        r = _cli(tmp_path, *bad)
+        assert r.returncode != 0 and "KEY is a ticket key" in r.stderr
+    assert taskstate.find_task(tmp_path) == (None, None)  # nothing was created
+    assert _cli(tmp_path, "task", "init", "SCRATCH-1", "--kind", "feature").returncode == 0
+
+
+def test_surface_check_uses_the_current_worktree_for_its_own_repo(tmp_path):
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=wt)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/degreed/degreed-assistant.git"], cwd=wt)
+    (wt / "backend").mkdir()
+    (wt / "backend" / "only_here.py").write_text("x = 1\n")  # exists only in the worktree, not in the clean clone
+    f = wt / "s.json"
+    f.write_text(json.dumps({"ticket": "PD-1", "summary": "s", "surfaces": [{"layer": "api", "repo": "degreed-assistant", "path": "backend/only_here.py", "change": "modify", "why": "w", "cite": {"path": "backend/only_here.py", "line": 1}}]}))
+    r = _cli(wt, "surface", "check", str(f))
+    assert r.returncode == 0, r.stderr

@@ -964,6 +964,10 @@ def _task_cmd(a: list) -> int:
     import taskstate as ts
 
     sub = a[1] if len(a) > 1 else ""
+    if sub == "init" and (len(a) < 3 or not KEY_RE.match(a[2])):
+        print("usage: shipwright task init KEY --kind bug|feature [--verify ui|api|full-stack|none] [--research] [--gate name=cmd ...]\n"
+              "KEY is a ticket key like PD-12345 (a flag such as --help is not a key, and nothing was created)", file=sys.stderr)
+        return 2 if len(a) >= 3 and a[2].startswith("-") else 1
     if sub == "init" and len(a) >= 3:
         kind = _arg(a, "--kind", "feature")
         if kind not in ("bug", "feature"):
@@ -1342,6 +1346,11 @@ def read_lessons(limit: int = 15) -> list:
         return []
 
 
+def _git_toplevel(d) -> Path:
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=d, capture_output=True, text=True)
+    return Path(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
+
+
 def _delivery_file(key: str) -> Path:
     return home() / "deliveries" / key.lower() / "delivery.json"
 
@@ -1513,6 +1522,10 @@ def main(argv: list) -> int:
                 print("not readable: %s" % e, file=sys.stderr)
                 return 1
             roots = {k: v for k, v in (x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--root" and "=" in x)}
+            here = _git_toplevel(Path.cwd())
+            own = (playbook_for(here) or {}).get("repo") if here else None
+            if own:
+                roots.setdefault(own, str(here))  # a task's own repo is checked against its own worktree, like `task surfaces`
             for name, path in find_repos().items():
                 roots.setdefault(name, path)
             if a[0] == "pack":

@@ -32,4 +32,14 @@ python3 driver/slack_bridge.py poll loop --every 15
 - Fails closed: no approvers, no token or no channel means it does nothing. Other users, bots and older messages never answer or start anything.
 - Not tested against real Slack yet (the tests use a fake Slack API).
 
-- Not yet: Jira listener (they would call `start` and `answer`), always-on hosting, per-run sandbox.
+## Jira listener (`driver/jira_listener.py`)
+Uses the Jira CLI you already have (no extra token). Environment: `SHIPWRIGHT_JIRA_APPROVERS="Display Name=Short,..."`, `SHIPWRIGHT_JIRA_PROJECT`, optional `SHIPWRIGHT_JIRA_LABEL` (default `shipwright`), `SHIPWRIGHT_JIRA_CWD`.
+```
+export SHIPWRIGHT_NOTIFY_CMD="python3 $PWD/driver/jira_listener.py notify"
+python3 driver/jira_listener.py poll loop --every 60
+```
+- An open ticket with the label whose reporter or assignee is an approver starts a run; the bridge comments `[shipwright <run>] Started`.
+- A checkpoint is posted as a comment starting `[shipwright <run>]`. Only an approver's comment created after it, and not starting with `[shipwright`, counts as the answer, recorded verbatim under their short name.
+- Fails closed: no approvers or no project means it does nothing. Tested against a fake Jira CLI only.
+
+- Not yet: an always-on host, per-run sandbox, scoped tokens (they would call `start` and `answer`), always-on hosting, per-run sandbox.
