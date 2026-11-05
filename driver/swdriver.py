@@ -6,6 +6,7 @@ files, enforces limits, tells people when something changed, and records their a
 
     swdriver.py start "TASK TEXT" [--cwd DIR] [--foreground] [--max-budget-usd N] [--max-turns N] [--timeout-min N]
     swdriver.py answer RUN_ID --by NAME --text "..."      resume a run waiting on a human
+    swdriver.py tail RUN_ID [--follow]      readable live view of everything the run does
     swdriver.py status [RUN_ID]    swdriver.py list    swdriver.py stop RUN_ID    swdriver.py watch --once
 
 State lives in $SHIPWRIGHT_HOME/runs/<id>/ (default ~/.shipwright): meta.json, raw.jsonl (untouched CLI output), events.jsonl,
@@ -223,6 +224,56 @@ def watch_once(stale_min: int = 20) -> list:
     return flagged
 
 
+def render_event(line: str) -> list:
+    """One raw stream-json line as human-readable lines: what the chief says, which tools it calls, and what came back."""
+    try:
+        e = json.loads(line)
+    except ValueError:
+        return ["?  " + line.strip()[:200]] if line.strip() else []
+    out = []
+    t = e.get("type")
+    if t == "system" and e.get("subtype") == "init":
+        out.append("== session %s started ==" % e.get("session_id", ""))
+    elif t == "assistant":
+        for c in (e.get("message") or {}).get("content", []):
+            if c.get("type") == "text" and c.get("text", "").strip():
+                out.append("CHIEF  " + " ".join(c["text"].split())[:600])
+            elif c.get("type") == "tool_use":
+                i = c.get("input") or {}
+                what = i.get("subagent_type") or i.get("command") or i.get("file_path") or i.get("pattern") or i.get("description") or ""
+                who = "  (subagent)" if e.get("parent_tool_use_id") else ""
+                out.append("TOOL%s  %s %s" % (who, c.get("name"), " ".join(str(what).split())[:200]))
+    elif t == "user":
+        for c in (e.get("message") or {}).get("content", []):
+            if isinstance(c, dict) and c.get("type") == "tool_result":
+                body = c.get("content")
+                body = " ".join(str(b.get("text", b) if isinstance(b, dict) else b) for b in body) if isinstance(body, list) else str(body)
+                out.append("   ->  " + " ".join(body.split())[:240])
+    elif t == "result":
+        out.append("== %s  turns %s  cost $%s ==" % (e.get("subtype"), e.get("num_turns"), e.get("total_cost_usd")))
+    return out
+
+
+def tail(run_id: str, follow: bool = False, out=print, sleep=time.sleep) -> None:
+    raw = runs_dir() / load(run_id)["id"] / "raw.jsonl"
+    pos = 0
+    while True:
+        if raw.exists():
+            with raw.open() as f:
+                f.seek(pos)
+                for line in f:
+                    if not line.endswith("\n"):
+                        break  # a partial line: wait for the rest
+                    pos += len(line.encode())
+                    for r in render_event(line):
+                        out(r)
+        if not follow or load(run_id)["status"] not in ("queued", "running"):
+            if follow and raw.exists() and raw.stat().st_size > pos:
+                continue
+            return
+        sleep(1)
+
+
 def _line(run: dict) -> str:
     cp = run.get("checkpoint") or {}
     return "%-22s %-15s $%-6.2f %s" % (run["id"], run["status"], run["cost_usd"], ("[%s] %s" % (cp.get("kind"), cp.get("title"))) if cp else run["prompt"][:60].replace("\n", " "))
@@ -254,6 +305,9 @@ def main(argv: list) -> int:
                 r = _read(d)
                 if r:
                     print(_line(r))
+            return 0
+        if a[:1] == ["tail"] and len(a) >= 2:
+            tail(a[1], follow="--follow" in a)
             return 0
         if a[:1] == ["stop"] and len(a) >= 2:
             print(_line(stop(a[1])))

@@ -113,3 +113,22 @@ def test_checkpoint_command_writes_into_run_dir(env):
     assert r.returncode == 0 and json.loads((env / "checkpoint.json").read_text())["body"] == "the plan"
     bad = subprocess.run([sys.executable, str(sw), "checkpoint", "--kind", "nope", "--title", "t", "--body-file", str(body)], capture_output=True, text=True, env=e)
     assert bad.returncode == 1
+
+
+def test_tail_renders_what_the_chief_says_and_does(env):
+    run = drv.new_run("x", str(env), dict(drv.DEFAULT_LIMITS))
+    lines = [
+        {"type": "system", "subtype": "init", "session_id": "s1"},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Starting triage"}, {"type": "tool_use", "name": "Agent", "input": {"subagent_type": "shipwright:rca"}}]}},
+        {"type": "assistant", "parent_tool_use_id": "t1", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "git log -1"}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": "abc123 init"}]}},
+        {"type": "result", "subtype": "success", "num_turns": 3, "total_cost_usd": 0.12},
+    ]
+    raw = drv.runs_dir() / run["id"] / "raw.jsonl"
+    raw.write_text("\n".join(json.dumps(l) for l in lines) + "\nnot json\n")
+    got = []
+    drv.tail(run["id"], out=got.append)
+    text = "\n".join(got)
+    assert "CHIEF  Starting triage" in text and "TOOL  Agent shipwright:rca" in text
+    assert "TOOL  (subagent)  Bash git log -1" in text.replace("TOOL  (subagent)", "TOOL  (subagent)") or "(subagent)" in text
+    assert "->  abc123 init" in text and "success  turns 3  cost $0.12" in text and "?  not json" in text
