@@ -23,7 +23,9 @@ Learnings from PStack and EGM mapped to layers (see docs/design.md). Status as o
 - [x] Verification checklist, prove-a-positive, real-artifact and root-cause principles in the reviewer and chief; `interrogator` agent (different model, keeps only proven findings); red gate for features in the implement skill; lessons file (`lesson add|list`, shown at session start)
 - [ ] Driver ideas from neo: state-change notifications, one Slack thread per task, previous-message capture, execution-time rechecks, keep raw stream-json per run, keep unknown events
 - [ ] Watches: scheduled read-only investigations with keyed findings, post-deploy monitoring (later)
-- [ ] Thin driver (`driver/`, same repo) with Slack/Jira checkpoints for unattended runs
+- [x] Driver v1 (`driver/swdriver.py`): start/answer/list/stop/watch, per-run files with raw output kept, budget/turn/time limits, status-change notifications (log + `SHIPWRIGHT_NOTIFY_CMD`), approver list, answers recorded verbatim with name; `shipwright checkpoint` stops a headless chief at a decision. Live-tested once on a scratch repo (plan checkpoint, $0.12)
+- [ ] Slack and Jira listeners that call the driver (trigger, one thread per task, authorized replies)
+- [ ] Always-on host, scoped tokens, per-run sandbox, managed settings
 - [ ] Live run of the chief on a real ticket
 - [ ] Live run 2: the later phases (skip-research, approve, implement, gates, review, finish) with the human's own words
 - [x] Repo playbooks for fe-workspace, Degreed, degreed-coach-builder, degreed-assistant (gates, experts, rules, never, PR title rule, each cited to a file and line; `playbook check` verifies citations on disk and warns when a gate is not near its cited line; `task init` loads safe gates; `task pr` enforces the PR title rule). Drafted by read-only agents from each repo's own files; humans should review them.

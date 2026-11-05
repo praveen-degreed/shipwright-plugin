@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""Shipwright driver: starts the chief headless, stops at checkpoints, resumes when a named human answers.
+
+Stdlib only. It has no engineering logic: the phases, hooks and checks live in the plugin. It only starts runs, keeps their
+files, enforces limits, tells people when something changed, and records their answers verbatim with their name.
+
+    swdriver.py start "TASK TEXT" [--cwd DIR] [--foreground] [--max-budget-usd N] [--max-turns N] [--timeout-min N]
+    swdriver.py answer RUN_ID --by NAME --text "..."      resume a run waiting on a human
+    swdriver.py status [RUN_ID]    swdriver.py list    swdriver.py stop RUN_ID    swdriver.py watch --once
+
+State lives in $SHIPWRIGHT_HOME/runs/<id>/ (default ~/.shipwright): meta.json, raw.jsonl (untouched CLI output), events.jsonl,
+stderr.log, answers.jsonl, checkpoints/. Notifications go to notifications.log and, if set, to $SHIPWRIGHT_NOTIFY_CMD (text on stdin).
+Who may answer: $SHIPWRIGHT_APPROVERS (comma-separated names); unset means anyone named."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+PLUGIN = Path(__file__).resolve().parent.parent / "plugins" / "shipwright"
+ALLOWED_TOOLS = "Agent,Read,Grep,Glob,Write,Bash(shipwright:*),Bash(git:*),Bash(ls:*),Bash(mkdir:*),Bash(cat:*),Bash(python3:*)"
+DEFAULT_LIMITS = {"max_budget_usd": 10.0, "max_turns": 80, "timeout_min": 45}
+HEADLESS = (
+    "This is a non-interactive run. When you reach a checkpoint (your questions, the plan, a PR request, or you are blocked) "
+    "write the full text to a file and run `shipwright checkpoint --kind questions|plan|pr|blocked --title \"...\" --body-file FILE`, "
+    "then stop. Never answer a checkpoint yourself."
+)
+
+
+def home() -> Path:
+    return Path(os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright"))
+
+
+def runs_dir() -> Path:
+    return home() / "runs"
+
+
+def _read(path: Path, default=None):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def save_meta(run: dict) -> None:
+    d = runs_dir() / run["id"]
+    d.mkdir(parents=True, exist_ok=True)
+    run["updated"] = int(time.time())
+    tmp = d / "meta.json.tmp"
+    tmp.write_text(json.dumps(run, indent=2))
+    os.replace(tmp, d / "meta.json")  # readers never see a half-written file
+
+
+def load(run_id: str) -> dict:
+    run = _read(runs_dir() / run_id / "meta.json")
+    if not run:
+        raise ValueError("no such run: %s" % run_id)
+    return run
+
+
+def notify(run: dict, text: str) -> None:
+    """Tell people when the status changes, not on every poll. Same status twice stays quiet."""
+    if run.get("notified") == run["status"]:
+        return
+    run["notified"] = run["status"]
+    line = "[%s] %s: %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), run["id"], text)
+    with (home() / "notifications.log").open("a") as f:
+        f.write(line + "\n")
+    cmd = os.environ.get("SHIPWRIGHT_NOTIFY_CMD")
+    if cmd:
+        try:
+            subprocess.run(cmd, shell=True, input=line, text=True, timeout=30, capture_output=True)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def new_run(prompt: str, cwd: str, limits: dict) -> dict:
+    run = {"id": time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4], "prompt": prompt, "cwd": cwd, "status": "queued",
+           "session_id": "", "started": int(time.time()), "limits": limits, "cost_usd": 0.0, "answers": 0, "checkpoint": None, "pid": None}
+    (home()).mkdir(parents=True, exist_ok=True)
+    save_meta(run)
+    return run
+
+
+def _launch(run: dict, prompt: str) -> dict:
+    """One headless pass: run the chief until it exits, then decide what state the run is in."""
+    d = runs_dir() / run["id"]
+    claude = os.environ.get("SHIPWRIGHT_CLAUDE", "claude")
+    lim = run["limits"]
+    cmd = [claude, "-p", prompt, "--agent", "shipwright:chief", "--plugin-dir", str(PLUGIN), "--output-format", "stream-json", "--verbose",
+           "--max-turns", str(lim["max_turns"]), "--max-budget-usd", str(lim["max_budget_usd"]), "--allowedTools", ALLOWED_TOOLS]
+    if run["session_id"]:
+        cmd += ["--resume", run["session_id"]]
+    env = dict(os.environ, SHIPWRIGHT_RUN_DIR=str(d), PATH=str(PLUGIN / "bin") + os.pathsep + os.environ.get("PATH", ""))
+    (d / "checkpoint.json").unlink(missing_ok=True)
+    launched = time.time()
+    run["status"], run["checkpoint"] = "running", None
+    save_meta(run)
+    result = None
+    with (d / "raw.jsonl").open("a") as raw, (d / "events.jsonl").open("a") as ev, (d / "stderr.log").open("a") as err:
+        proc = subprocess.Popen(cmd, cwd=run["cwd"], env=env, stdout=subprocess.PIPE, stderr=err, text=True)
+        run["pid"] = proc.pid
+        save_meta(run)
+        deadline = launched + lim["timeout_min"] * 60
+        timed_out = False
+        for line in proc.stdout:
+            raw.write(line)
+            raw.flush()
+            try:
+                e = json.loads(line)
+            except ValueError:
+                ev.write(json.dumps({"type": "unparsed", "raw": line[:500]}) + "\n")  # keep what we did not understand
+                continue
+            if e.get("session_id") and not run["session_id"]:
+                run["session_id"] = e["session_id"]
+            if e.get("type") == "result":
+                result = e
+                run["cost_usd"] = round(run["cost_usd"] + float(e.get("total_cost_usd") or 0), 4)
+            ev.write(json.dumps({"type": e.get("type"), "subtype": e.get("subtype")}) + "\n")
+            if time.time() > deadline:
+                timed_out = True
+                proc.kill()
+                break
+        proc.wait()
+    cp = _read(d / "checkpoint.json")
+    if cp:
+        n = len(list((d / "checkpoints").glob("*.json"))) + 1 if (d / "checkpoints").exists() else 1
+        (d / "checkpoints").mkdir(exist_ok=True)
+        (d / "checkpoint.json").rename(d / "checkpoints" / ("%03d.json" % n))
+        run["status"], run["checkpoint"] = "awaiting_human", cp
+        notify(run, "needs a human (%s): %s" % (cp.get("kind"), cp.get("title")))
+    elif timed_out:
+        run["status"] = "failed"
+        notify(run, "stopped: exceeded %d minutes" % lim["timeout_min"])
+    elif result and result.get("subtype") == "success" and not result.get("is_error"):
+        run["status"] = "done"
+        notify(run, "finished (cost $%.2f)" % run["cost_usd"])
+    else:
+        why = (result or {}).get("subtype") or "the process ended without a result"
+        run["status"] = "failed"
+        notify(run, "failed: %s" % why)
+    save_meta(run)
+    return run
+
+
+def start(task: str, cwd: str = None, limits: dict = None, foreground: bool = True) -> dict:
+    run = new_run(task, str(Path(cwd or os.getcwd()).resolve()), dict(DEFAULT_LIMITS, **(limits or {})))
+    if not foreground:
+        subprocess.Popen([sys.executable, __file__, "_run", run["id"]], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return run
+    return _launch(run, task + "\n\n" + HEADLESS)
+
+
+def answer(run_id: str, by: str, text: str, foreground: bool = True) -> dict:
+    run = load(run_id)
+    approvers = [x.strip() for x in os.environ.get("SHIPWRIGHT_APPROVERS", "").split(",") if x.strip()]
+    if not by or not text.strip():
+        raise ValueError("an answer needs --by NAME (the person) and --text (their words)")
+    if approvers and by not in approvers:
+        raise ValueError("%s is not an approver for this system" % by)
+    if run["status"] != "awaiting_human":
+        raise ValueError("run %s is %s, not waiting for an answer" % (run_id, run["status"]))
+    with (runs_dir() / run_id / "answers.jsonl").open("a") as f:  # verbatim, with who and when
+        f.write(json.dumps({"by": by, "at": int(time.time()), "checkpoint": run["checkpoint"], "text": text}) + "\n")
+    run["answers"] += 1
+    prompt = ("The human %s answered your checkpoint \"%s\". Their words, verbatim, between the markers:\n<<<\n%s\n>>>\n"
+              "Record it as theirs, named %s. Then continue.\n\n%s" % (by, (run["checkpoint"] or {}).get("title", ""), text, by, HEADLESS))
+    if not foreground:
+        save_meta(run)
+        subprocess.Popen([sys.executable, __file__, "_resume", run_id, prompt], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return run
+    return _launch(run, prompt)
+
+
+def stop(run_id: str) -> dict:
+    run = load(run_id)
+    if run.get("pid"):
+        try:
+            os.kill(run["pid"], signal.SIGTERM)
+        except OSError:
+            pass
+    run["status"] = "stopped"
+    notify(run, "stopped by a person")
+    save_meta(run)
+    return run
+
+
+def _alive(pid) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except (OSError, TypeError):
+        return False
+
+
+def watch_once(stale_min: int = 20) -> list:
+    """Find runs marked running whose process died or went silent, so nothing stalls unseen."""
+    flagged = []
+    for d in sorted(runs_dir().glob("*/meta.json")) if runs_dir().exists() else []:
+        run = _read(d)
+        if not run or run["status"] != "running":
+            continue
+        silent = time.time() - run["updated"] > stale_min * 60
+        if not _alive(run.get("pid")):
+            run["status"] = "failed"
+            notify(run, "failed: the process died")
+        elif silent:
+            run["status"] = "failed"
+            notify(run, "stalled: no progress for %d minutes" % stale_min)
+        else:
+            continue
+        save_meta(run)
+        flagged.append(run["id"])
+    return flagged
+
+
+def _line(run: dict) -> str:
+    cp = run.get("checkpoint") or {}
+    return "%-22s %-15s $%-6.2f %s" % (run["id"], run["status"], run["cost_usd"], ("[%s] %s" % (cp.get("kind"), cp.get("title"))) if cp else run["prompt"][:60].replace("\n", " "))
+
+
+def main(argv: list) -> int:
+    a = argv[1:]
+
+    def opt(flag, default=None, cast=str):
+        return cast(a[a.index(flag) + 1]) if flag in a and a.index(flag) + 1 < len(a) else default
+
+    try:
+        if a[:1] == ["start"] and len(a) >= 2:
+            lim = {k: v for k, v in (("max_budget_usd", opt("--max-budget-usd", None, float)), ("max_turns", opt("--max-turns", None, int)),
+                                     ("timeout_min", opt("--timeout-min", None, int))) if v is not None}
+            run = start(a[1], opt("--cwd"), lim, foreground="--foreground" in a or "--background" not in a)
+            print(_line(run))
+            return 0
+        if a[:1] == ["answer"] and len(a) >= 2:
+            print(_line(answer(a[1], opt("--by", ""), opt("--text", ""), foreground="--background" not in a)))
+            return 0
+        if a[:1] == ["status"]:
+            runs = [load(a[1])] if len(a) > 1 else []
+            for run in runs:
+                print(json.dumps({k: run[k] for k in ("id", "status", "cost_usd", "answers", "checkpoint", "session_id")}, indent=2))
+            return 0
+        if a[:1] == ["list"]:
+            for d in sorted(runs_dir().glob("*/meta.json")) if runs_dir().exists() else []:
+                r = _read(d)
+                if r:
+                    print(_line(r))
+            return 0
+        if a[:1] == ["stop"] and len(a) >= 2:
+            print(_line(stop(a[1])))
+            return 0
+        if a[:1] == ["watch"]:
+            print("flagged: %s" % (", ".join(watch_once()) or "none"))
+            return 0
+        if a[:1] == ["_run"] and len(a) >= 2:
+            run = load(a[1])
+            _launch(run, run["prompt"] + "\n\n" + HEADLESS)
+            return 0
+        if a[:1] == ["_resume"] and len(a) >= 3:
+            _launch(load(a[1]), a[2])
+            return 0
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

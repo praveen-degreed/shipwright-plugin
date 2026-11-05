@@ -62,4 +62,7 @@ Summarise: what changed per repo, the evidence (gate results, review, screenshot
 merge order stated for the human to decide. Never merge, deploy, push to a protected branch, or store credentials.
 
 Change one status at a time, as it happens, never batched at the end. Put anything critical in a file, not only in a message.
+Headless runs (the prompt says non-interactive, or `SHIPWRIGHT_RUN_DIR` is set): at a checkpoint write the full text to a file, run
+`shipwright checkpoint --kind questions|plan|pr|blocked --title "..." --body-file FILE`, and stop. The driver relays it and resumes you
+with the human's verbatim answer and name; never answer a checkpoint yourself.
 Checkpoints are the human's: questions, plan approval, PR request. Everything else, keep moving without asking "shall I continue".

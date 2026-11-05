@@ -7,6 +7,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
+    shipwright checkpoint --kind K --title T --body-file F   hand a decision to the human (driver runs: the run stops here)
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
@@ -917,6 +918,20 @@ def main(argv: list) -> int:
             return 0
         if a[:1] == ["task"]:
             return _task_cmd(a)
+        if a[:1] == ["checkpoint"]:
+            kind, title = _arg(a, "--kind"), _arg(a, "--title")
+            body_file = _arg(a, "--body-file")
+            if kind not in ("questions", "plan", "pr", "blocked") or not title or not body_file:
+                raise ValueError("checkpoint --kind questions|plan|pr|blocked --title TEXT --body-file FILE")
+            body = Path(body_file).read_text()
+            run_dir = os.environ.get("SHIPWRIGHT_RUN_DIR")
+            if not run_dir:
+                print(body)
+                print("\n(no driver run: the checkpoint above is for the human in this session)")
+                return 0
+            Path(run_dir, "checkpoint.json").write_text(json.dumps({"kind": kind, "title": title, "body": body, "at": int(__import__("time").time())}, indent=2))
+            print("checkpoint written; stop now and wait for the human")
+            return 0
         if a[:2] == ["playbook", "check"] and len(a) >= 3:
             try:
                 pb = json.loads(Path(a[2]).read_text())

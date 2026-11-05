@@ -1,0 +1,115 @@
+import importlib.util
+import json
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("swdriver", ROOT / "driver" / "swdriver.py")
+drv = importlib.util.module_from_spec(spec)
+sys.modules["swdriver"] = drv
+spec.loader.exec_module(drv)
+
+FAKE = """#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+mode = os.environ.get("FAKE_MODE", "checkpoint")
+resumed = "--resume" in args
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "sess-1"}))
+print("not json at all")
+if mode == "checkpoint" and not resumed:
+    open(os.path.join(os.environ["SHIPWRIGHT_RUN_DIR"], "checkpoint.json"), "w").write(json.dumps({"kind": "questions", "title": "3 questions", "body": "q"}))
+if mode == "fail":
+    print(json.dumps({"type": "result", "subtype": "error_max_turns", "is_error": True, "total_cost_usd": 0.5}))
+else:
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.25}))
+open(os.environ["SHIPWRIGHT_RUN_DIR"] + "/args.txt", "w").write(" ".join(args))
+"""
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    fake = tmp_path / "claude"
+    fake.write_text(FAKE)
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("SHIPWRIGHT_CLAUDE", str(fake))
+    monkeypatch.delenv("SHIPWRIGHT_APPROVERS", raising=False)
+    monkeypatch.delenv("SHIPWRIGHT_NOTIFY_CMD", raising=False)
+    return tmp_path
+
+
+def test_run_stops_at_checkpoint_and_notifies_once(env):
+    run = drv.start("fix PD-1", cwd=str(env))
+    assert run["status"] == "awaiting_human" and run["checkpoint"]["title"] == "3 questions"
+    assert run["session_id"] == "sess-1"
+    d = drv.runs_dir() / run["id"]
+    assert "not json at all" in (d / "raw.jsonl").read_text()  # raw output kept untouched
+    assert any('"unparsed"' in l for l in (d / "events.jsonl").read_text().splitlines())  # unknown input kept, not dropped
+    log = (drv.home() / "notifications.log").read_text()
+    assert log.count("needs a human") == 1
+    drv.notify(run, "again")  # same status twice stays quiet
+    assert (drv.home() / "notifications.log").read_text().count(run["id"]) == 1
+    assert "--max-budget-usd 10.0" in (d / "args.txt").read_text() and "--resume" not in (d / "args.txt").read_text()
+
+
+def test_answer_resumes_with_verbatim_text_and_name(env):
+    run = drv.start("fix PD-1", cwd=str(env))
+    done = drv.answer(run["id"], "Praveen", "skip research: it's a one-liner")
+    assert done["status"] == "done" and done["answers"] == 1 and done["cost_usd"] == 0.5
+    d = drv.runs_dir() / run["id"]
+    rec = json.loads((d / "answers.jsonl").read_text().splitlines()[0])
+    assert rec["by"] == "Praveen" and rec["text"] == "skip research: it's a one-liner"
+    args = (d / "args.txt").read_text()
+    assert "--resume sess-1" in args and "skip research: it's a one-liner" in args and "Praveen" in args
+
+
+def test_answer_refused_for_wrong_state_unnamed_or_unauthorized(env, monkeypatch):
+    run = drv.start("x", cwd=str(env))
+    with pytest.raises(ValueError):
+        drv.answer(run["id"], "", "yes")
+    monkeypatch.setenv("SHIPWRIGHT_APPROVERS", "Praveen,Madhuri")
+    with pytest.raises(ValueError, match="not an approver"):
+        drv.answer(run["id"], "Mallory", "approved")
+    drv.answer(run["id"], "Madhuri", "ok")
+    with pytest.raises(ValueError, match="not waiting"):
+        drv.answer(run["id"], "Madhuri", "again")
+
+
+def test_failure_is_reported_and_costs_recorded(env, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "fail")
+    run = drv.start("x", cwd=str(env))
+    assert run["status"] == "failed" and run["cost_usd"] == 0.5
+    assert "failed: error_max_turns" in (drv.home() / "notifications.log").read_text()
+
+
+def test_watch_flags_dead_process_and_stop(env):
+    run = drv.new_run("x", str(env), dict(drv.DEFAULT_LIMITS))
+    run["status"], run["pid"] = "running", 99999999
+    drv.save_meta(run)
+    assert drv.watch_once() == [run["id"]]
+    assert drv.load(run["id"])["status"] == "failed"
+    run2 = drv.new_run("y", str(env), dict(drv.DEFAULT_LIMITS))
+    assert drv.stop(run2["id"])["status"] == "stopped"
+
+
+def test_notify_command_receives_text(env, monkeypatch):
+    out = env / "got.txt"
+    monkeypatch.setenv("SHIPWRIGHT_NOTIFY_CMD", "cat > %s" % out)
+    drv.start("x", cwd=str(env))
+    assert "needs a human" in out.read_text()
+
+
+def test_checkpoint_command_writes_into_run_dir(env):
+    body = env / "b.md"
+    body.write_text("the plan")
+    sw = ROOT / "plugins" / "shipwright" / "scripts" / "sw.py"
+    e = dict(os.environ, SHIPWRIGHT_RUN_DIR=str(env))
+    r = subprocess.run([sys.executable, str(sw), "checkpoint", "--kind", "plan", "--title", "Plan ready", "--body-file", str(body)], capture_output=True, text=True, env=e)
+    assert r.returncode == 0 and json.loads((env / "checkpoint.json").read_text())["body"] == "the plan"
+    bad = subprocess.run([sys.executable, str(sw), "checkpoint", "--kind", "nope", "--title", "t", "--body-file", str(body)], capture_output=True, text=True, env=e)
+    assert bad.returncode == 1
