@@ -24,7 +24,9 @@ Learnings from PStack and EGM mapped to layers (see docs/design.md). Status as o
 - [ ] Driver ideas from neo: state-change notifications, one Slack thread per task, previous-message capture, execution-time rechecks, keep raw stream-json per run, keep unknown events
 - [ ] Watches: scheduled read-only investigations with keyed findings, post-deploy monitoring (later)
 - [x] Driver v1 (`driver/swdriver.py`): start/answer/list/stop/watch, per-run files with raw output kept, budget/turn/time limits, status-change notifications (log + `SHIPWRIGHT_NOTIFY_CMD`), approver list, answers recorded verbatim with name; `shipwright checkpoint` stops a headless chief at a decision. Live-tested once on a scratch repo (plan checkpoint, $0.12)
-- [ ] Slack and Jira listeners that call the driver (trigger, one thread per task, authorized replies)
+- [x] Slack bridge (`driver/slack_bridge.py`): `ship ...` message starts a run, one thread per task, checkpoint posted in the thread, only a later approver reply answers, fails closed. Tested against a fake Slack API only
+- [ ] Create the Slack app and bot token, run the bridge against real Slack
+- [ ] Jira listener (label triggers a run, comments as checkpoints)
 - [ ] Always-on host, scoped tokens, per-run sandbox, managed settings
 - [ ] Live run of the chief on a real ticket
 - [ ] Live run 2: the later phases (skip-research, approve, implement, gates, review, finish) with the human's own words

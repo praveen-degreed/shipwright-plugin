@@ -149,8 +149,11 @@ def _launch(run: dict, prompt: str) -> dict:
     return run
 
 
-def start(task: str, cwd: str = None, limits: dict = None, foreground: bool = True) -> dict:
+def start(task: str, cwd: str = None, limits: dict = None, foreground: bool = True, extra: dict = None) -> dict:
     run = new_run(task, str(Path(cwd or os.getcwd()).resolve()), dict(DEFAULT_LIMITS, **(limits or {})))
+    if extra:
+        run.update(extra)
+        save_meta(run)
     if not foreground:
         subprocess.Popen([sys.executable, __file__, "_run", run["id"]], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return run

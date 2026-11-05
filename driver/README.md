@@ -17,4 +17,17 @@ python3 driver/swdriver.py stop RUN_ID
 - Notifications fire on status changes only. They go to `notifications.log` and, if `SHIPWRIGHT_NOTIFY_CMD` is set, to that
   command on stdin (a Slack or Jira poster plugs in there).
 - `SHIPWRIGHT_APPROVERS="Name1,Name2"` limits who may answer a checkpoint.
-- Not yet: Slack/Jira listeners (they would call `start` and `answer`), always-on hosting, per-run sandbox.
+## Slack bridge (`driver/slack_bridge.py`)
+Polls the Slack Web API (no websocket, no public URL). Needs a bot token you create (`chat:write`, `channels:history`; add
+`groups:history` for a private channel) and these environment variables:
+`SLACK_BOT_TOKEN`, `SHIPWRIGHT_SLACK_CHANNEL`, `SHIPWRIGHT_SLACK_APPROVERS="U123=Praveen,U456=Madhuri"`, `SHIPWRIGHT_SLACK_CWD`.
+```
+export SHIPWRIGHT_NOTIFY_CMD="python3 $PWD/driver/slack_bridge.py notify"   # status changes go to the run's thread
+python3 driver/slack_bridge.py poll loop --every 15
+```
+- An approver's message starting with `ship ` starts a run; that message becomes the run's thread.
+- The checkpoint is posted in the thread. Only an approver's reply posted AFTER it counts as the answer, recorded verbatim under their name.
+- Fails closed: no approvers, no token or no channel means it does nothing. Other users, bots and older messages never answer or start anything.
+- Not tested against real Slack yet (the tests use a fake Slack API).
+
+- Not yet: Jira listener (they would call `start` and `answer`), always-on hosting, per-run sandbox.
