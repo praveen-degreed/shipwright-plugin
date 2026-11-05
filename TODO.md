@@ -19,6 +19,7 @@
 - [ ] Cleanup candidates (see the plugin audit): merge `delivery` into `epic`, drop the two per-turn hooks, trim `chief.md`, split `sw.py`, drop the `profile` commands
 
 ## Done
+Terminal entry point (mention Shipwright with a ticket or request; tested live in a plain session). Driver ships inside the plugin (`shipwright-driver`).
 Guard, scope and finish hooks; phase model and task state; triage (rca, claim-verifier, reproducer, checked report); research (opt-in, checked report); understand and surface-map (cited packs, surfaces, work
 items, open questions); plan with EGM standards and a fresh-context plan-reviewer; access phase; layer build skills and test-author; red gate; gates with cited conformance rules; api, browser and design verification;
 ux-critic; blast radius and drift check; independent-reviewer and interrogator; risk tier; PR creation and evidence update; guard for every merge/close/ready path; repo playbooks (four repos); engineering-head

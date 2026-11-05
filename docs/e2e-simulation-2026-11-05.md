@@ -74,3 +74,11 @@ it verified all of loading, success, connection refused, and an API that accepts
 3. Cost about $5.44 for a two-repo change with every agent running (cumulative session cost).
 
 **Not shown:** a real repo with a playbook, a real Figma file, a real approver; the layer skills for the Degreed repos.
+
+---
+
+# Terminal trigger, tested live (same day)
+
+In a plain `claude -p` session with the plugin loaded (no `--agent`, no slash command), the prompt "Use shipwright to deliver SCRATCH-7: add a farewell() function to app.py that returns 'bye'." produced: the `shipwright:ship` skill invoked first, the chief playbook
+(`agents/chief.md`) read, `shipwright triage start` run, and a stop at the first human checkpoint with a question in chat (the Jira CLI could not read the made-up key, so it treated the prompt as the description, proposed the `small` tier without setting it, and asked
+for the name to record for approvals). 5 turns, about $0.10. This is the intended terminal experience: mention Shipwright with a ticket or request and the full delivery starts in the same session.
