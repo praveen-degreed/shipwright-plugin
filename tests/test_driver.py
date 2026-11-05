@@ -132,3 +132,25 @@ def test_tail_renders_what_the_chief_says_and_does(env):
     assert "CHIEF  Starting triage" in text and "TOOL  Agent shipwright:rca" in text
     assert "TOOL  (subagent)  Bash git log -1" in text.replace("TOOL  (subagent)", "TOOL  (subagent)") or "(subagent)" in text
     assert "->  abc123 init" in text and "success  turns 3  cost $0.12" in text and "?  not json" in text
+
+
+def test_epic_run_starts_ready_children_within_limits(env, monkeypatch):
+    f = drv.home() / "epics" / "pd-1" / "epic.json"
+    f.parent.mkdir(parents=True)
+    kid = lambda k, after=(), ok=True: {"key": k, "state": "planned", "blocked_by": list(after), "approved": ok, "summary": k, "run_id": ""}  # noqa: E731
+    f.write_text(json.dumps({"key": "PD-1", "summary": "the epic", "children": [kid("PD-2"), kid("PD-3", ["PD-2"]), kid("PD-4"), kid("PD-5", ok=False)]}))
+    monkeypatch.setattr(drv, "start", lambda task, cwd, limits, foreground: {"id": "run-" + task.split()[1]})
+    e = drv.epic_step("PD-1", str(env), parallel=1, max_budget_usd=100)
+    assert e["_started"] == ["PD-2"]  # one at a time; PD-3 waits for PD-2, PD-5 was never approved
+    e = drv.epic_step("PD-1", str(env), parallel=1, max_budget_usd=100)
+    assert e["_started"] == []  # PD-2 is still running (no meta file means it keeps its state)
+    saved = json.loads(f.read_text())
+    saved["children"][0]["state"], saved["children"][0]["run_id"] = "done", ""
+    f.write_text(json.dumps(saved))
+    e = drv.epic_step("PD-1", str(env), parallel=5, max_budget_usd=100)
+    assert sorted(e["_started"]) == ["PD-3", "PD-4"]
+    saved = json.loads(f.read_text())
+    for c in saved["children"]:
+        c["cost_usd"] = 60
+    f.write_text(json.dumps(saved))
+    assert drv.epic_step("PD-1", str(env), parallel=5, max_budget_usd=100)["_started"] == []  # budget spent: nothing new starts

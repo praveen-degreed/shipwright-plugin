@@ -6,6 +6,7 @@ files, enforces limits, tells people when something changed, and records their a
 
     swdriver.py start "TASK TEXT" [--cwd DIR] [--foreground] [--max-budget-usd N] [--max-turns N] [--timeout-min N]
     swdriver.py answer RUN_ID --by NAME --text "..."      resume a run waiting on a human
+    swdriver.py epic run EPIC_KEY [--parallel N] [--max-budget-usd N] [--cwd DIR]   start every ready approved child (call again to advance)
     swdriver.py tail RUN_ID [--follow]      readable live view of everything the run does
     swdriver.py status [RUN_ID]    swdriver.py list    swdriver.py stop RUN_ID    swdriver.py watch --once
 
@@ -274,6 +275,44 @@ def tail(run_id: str, follow: bool = False, out=print, sleep=time.sleep) -> None
         sleep(1)
 
 
+def epic_sync(key: str) -> dict:
+    """Bring each child's state in line with its driver run (done, waiting for a human, failed)."""
+    f = home() / "epics" / key.lower() / "epic.json"
+    epic = _read(f)
+    if not epic:
+        raise ValueError("no epic record: shipwright epic init %s" % key)
+    for c in epic["children"]:
+        if c.get("run_id"):
+            run = _read(runs_dir() / c["run_id"] / "meta.json")
+            if run:
+                c["state"] = {"done": "done", "awaiting_human": "awaiting_human", "running": "running", "queued": "running",
+                              "failed": "blocked", "stopped": "blocked"}.get(run["status"], c["state"])
+                c["cost_usd"] = run.get("cost_usd", 0)
+    f.write_text(json.dumps(epic, indent=2))
+    return epic
+
+
+def epic_step(key: str, cwd: str, parallel: int, max_budget_usd: float, limits: dict = None) -> dict:
+    """One pass of the program loop: sync, then start ready children up to the concurrency and budget limits. Nothing is merged."""
+    epic = epic_sync(key)
+    spent = sum(c.get("cost_usd", 0) for c in epic["children"])
+    running = [c for c in epic["children"] if c["state"] in ("running", "awaiting_human")]
+    by = {c["key"]: c for c in epic["children"]}
+    started = []
+    for c in epic["children"]:
+        ready = c.get("approved") and c["state"] == "planned" and all(by[b]["state"] == "done" for b in c["blocked_by"] if b in by)
+        if not ready or len(running) + len(started) >= parallel or spent >= max_budget_usd:
+            continue
+        run = start("Deliver %s (a child of epic %s: %s). Follow the delivery flow for this ticket. The epic context is in ~/.shipwright/epics/%s/epic.json."
+                    % (c["key"], key, epic["summary"], key.lower()), cwd, limits, foreground=False)
+        c["state"], c["run_id"] = "running", run["id"]
+        started.append(c["key"])
+    f = home() / "epics" / key.lower() / "epic.json"
+    f.write_text(json.dumps(epic, indent=2))
+    epic["_started"], epic["_spent"] = started, round(spent, 2)
+    return epic
+
+
 def _line(run: dict) -> str:
     cp = run.get("checkpoint") or {}
     return "%-22s %-15s $%-6.2f %s" % (run["id"], run["status"], run["cost_usd"], ("[%s] %s" % (cp.get("kind"), cp.get("title"))) if cp else run["prompt"][:60].replace("\n", " "))
@@ -308,6 +347,13 @@ def main(argv: list) -> int:
             return 0
         if a[:1] == ["tail"] and len(a) >= 2:
             tail(a[1], follow="--follow" in a)
+            return 0
+        if a[:2] == ["epic", "run"] and len(a) >= 3:
+            par, budget = opt("--parallel", 2, int), opt("--max-budget-usd", 100.0, float)
+            e = epic_step(a[2], opt("--cwd", os.getcwd()), par, budget)
+            print("started: %s · spent $%s of $%s" % (", ".join(e["_started"]) or "nothing", e["_spent"], budget))
+            for c in e["children"]:
+                print("  %-12s %-15s %s" % (c["key"], c["state"], c.get("run_id", "")))
             return 0
         if a[:1] == ["stop"] and len(a) >= 2:
             print(_line(stop(a[1])))

@@ -680,3 +680,57 @@ def test_playbooks_set_the_verification_mode_per_repo():
     modes = {r: _j.loads((ROOT / "plugins" / "shipwright" / "playbooks" / ("%s.json" % r)).read_text())["verify_mode"]
              for r in ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant")}
     assert modes == {"fe-workspace": "ui", "Degreed": "api", "degreed-coach-builder": "api", "degreed-assistant": "api"}
+
+
+# ---- engineering-head routing and epics
+def test_route_by_ticket_type():
+    assert sw.route_for({"type": "Bug"})["route"] == "triage"
+    assert sw.route_for({"type": "Epic"})["route"] == "program"
+    for t in ("Story", "Task", "Sub-task", ""):
+        assert sw.route_for({"type": t})["route"] == "deliver"
+
+
+def _fake_jira(children, links):
+    def run(cmd, **k):
+        if cmd[:3] == ["jira", "issue", "list"]:
+            out = "\n".join("\t".join([key, "Story", "", "To Do", "", "title of " + key]) for key in children)
+            return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+        key = cmd[3]
+        raw = {"key": key, "fields": {"issuelinks": [{"type": {"name": "Blocks", "inward": "is blocked by", "outward": "blocks"}, "inwardIssue": {"key": b}} for b in links.get(key, [])]}}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(raw), stderr="")
+    return run
+
+
+def test_children_and_blockers_are_read_from_jira():
+    kids = sw.fetch_children("PD-1", run=_fake_jira(["PD-2", "PD-3", "PD-4"], {"PD-3": ["PD-2"], "PD-4": ["PD-9"]}))
+    assert [k["key"] for k in kids] == ["PD-2", "PD-3", "PD-4"]
+    assert kids[1]["blocked_by"] == ["PD-2"] and kids[2]["blocked_by"] == ["PD-9"] and kids[0]["summary"] == "title of PD-2"
+
+
+def test_epic_ready_respects_approval_and_blockers():
+    epic = {"children": [
+        {"key": "PD-2", "state": "planned", "blocked_by": [], "approved": True},
+        {"key": "PD-3", "state": "planned", "blocked_by": ["PD-2"], "approved": True},
+        {"key": "PD-4", "state": "planned", "blocked_by": [], "approved": False},   # not approved by a human
+        {"key": "PD-5", "state": "planned", "blocked_by": ["PD-99"], "approved": True},  # blocker outside the epic is the human's concern
+    ]}
+    assert sw.epic_ready(epic) == ["PD-2", "PD-5"]
+    epic["children"][0]["state"] = "done"
+    assert sw.epic_ready(epic) == ["PD-3", "PD-5"]
+
+
+def test_epic_commands_need_a_named_human_to_approve_scope(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    f = sw.epic_file("PD-1")
+    f.parent.mkdir(parents=True)
+    f.write_text(json.dumps({"key": "PD-1", "summary": "e", "approved_by": "", "children": [
+        {"key": "PD-2", "state": "planned", "blocked_by": [], "summary": "a", "run_id": "", "pr": ""},
+        {"key": "PD-3", "state": "planned", "blocked_by": ["PD-2"], "summary": "b", "run_id": "", "pr": ""}]}))
+    run = lambda *a: _cli(tmp_path, "epic", *a)  # noqa: E731
+    assert run("approve", "PD-1", "--include", "all").returncode == 1  # no name
+    assert run("next", "PD-1").stdout.strip() == "none ready"  # nothing is approved yet
+    assert run("approve", "PD-1", "--by", "Pat", "--include", "all").returncode == 0
+    assert run("next", "PD-1").stdout.strip() == "PD-2"
+    assert run("set", "PD-1", "PD-2", "--state", "done").returncode == 0
+    assert run("next", "PD-1").stdout.strip() == "PD-3"
+    assert run("set", "PD-1", "PD-9", "--state", "done").returncode == 1

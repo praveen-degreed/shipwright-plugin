@@ -29,6 +29,7 @@ Learnings from PStack and EGM mapped to layers (see docs/design.md). Status as o
 - [x] Verification mode per repo (playbook `verify_mode`: fe-workspace ui, the three backend repos api); `access` phase before building (environment, test user, signed-in session; no credentials stored, never production); `api-verifier` agent for backend changes; `skip-verify` is the human's recorded call. Not yet run live
 - [ ] Full-stack setup (frontend and backend running together) for UI changes that need a backend change: not built; the chief asks the human how to run it
 - [ ] UI detection beyond fe-workspace (only fe-workspace has `ui_paths`; the other repos have no UI)
+- [x] Engineering-head routing: `triage start` prints a route by ticket type (bug: triage, story/task: deliver, epic: program); epic mode: `epic init|status|approve|next|set` (children and blockers from Jira, human approves scope), `swdriver epic run` (each approved child as its own chief session, dependency order, concurrency and budget limits). Not yet run live on a real epic
 - [ ] Create the Slack app and bot token, run the bridge against real Slack
 - [ ] Jira listener (label triggers a run, comments as checkpoints)
 - [ ] Always-on host, scoped tokens, per-run sandbox, managed settings
