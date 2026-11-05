@@ -1,0 +1,30 @@
+# Local full-stack environment (setup notes, verified 2026-11-05)
+
+Shipwright's optional `local_env` provider is the `local-stack` skill from `dfranklin07/ai_native` (PR #42). These are the steps that were actually run to prepare a Mac for it, what each needs, and what only a person can do.
+The tool itself was read, not audited in full; its own verification table says text chat is proven and voice speech is not.
+
+## What the tool expects
+- `ROOT/Degreed`, `ROOT/fe-workspace` and `ROOT/degreed-coach-builder` **inside** the `ai_native` checkout (the clones are gitignored there). If your clones are siblings elsewhere, clone `ai_native` into its own folder and symlink them in, then add the three names to `.git/info/exclude` (the repo's `.gitignore` patterns have a trailing slash and do not match symlinks).
+- A built frontend bundle in the primary Degreed clone (`trunk/Degreed.Web.vNext/scripts/deploy/dgapp/main.js`) for the fast `--fe shared` mode.
+- A shared Python venv at `degreed-coach-builder/venv` that can import uvicorn and fastapi.
+
+## Steps that need no credential and no sudo (done)
+1. `.NET 8`: Microsoft's installer, `bash dotnet-install.sh --version 8.0.408 --install-dir ~/.dotnet --no-path` (read the script first; hosts are builds.dotnet.microsoft.com and ci.dot.net).
+2. `PowerShell`: `dotnet tool install --global PowerShell --version 7.4.6` (the newest package is not a .NET 8 tool; 7.4.6 is). Then `pwsh -c 'Install-Module psake -Scope CurrentUser -Force'` (this needs PSGallery trusted: `Set-PSRepository PSGallery -InstallationPolicy Trusted`).
+3. Shared venv: `uv venv --python 3.12 venv && uv pip install --python venv/bin/python -r backend/requirements.txt` inside the coach-builder clone (the folder is ignored by git; check `git status` is unchanged).
+4. A container runtime without Docker Desktop (no admin): `brew install colima docker`, then `colima start --cpu 2 --memory 4 --disk 20`. Colima switches the Docker context to `colima`.
+5. `python3 -I tools/local-stack/stack.py redis up` creates the shared Redis Stack container (plain 16379, TLS 16380, RediSearch) with a generated password in `~/.ai-native/secrets/redis.pw`.
+6. `python3 -I tools/local-stack/stack.py doctor` (hide your own token and Azure login from it while you are only checking the machine: `env -u NODE_AUTH_TOKEN AZURE_CONFIG_DIR=/tmp/no-az ...`).
+
+## Steps only the developer can do
+- A classic GitHub PAT with `read:packages` and Degreed SSO authorised, in `<ai_native root>/.env` as `NODE_AUTH_TOKEN=` (the NuGet feed restore fails without it).
+- `az login` (Python reads Azure App Config with your login).
+- `dotnet dev-certs https --trust` (asks for your password; cosmetic, the browser warns otherwise).
+- Azure OpenAI keys in the same `.env` (`AZURE_GPT_5_1_*`, `AZURE_ADA_LARGE_*`) for a chat turn; `LIVEKIT_*` for voice.
+
+## Using it with Shipwright
+The access phase may offer it (see the repo playbook's `local_env`). The stack uses the SHARED remote Dev or Staging database, so verification is read-only unless the human allows writes; cookies are per host, not per port, so use one browser session per stack;
+a stack checks out refs, so commit the task's work locally (nothing pushed) before `stack.py up <task> --py <branch>`; processes die with the session (`start <name>` brings a stack back).
+
+## Undo
+`rm -rf ~/.dotnet <ai_native checkout> <coach-builder>/venv`; `colima stop && brew uninstall colima docker`; `docker context use default`.

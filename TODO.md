@@ -13,7 +13,7 @@
 
 ## Planned, not built
 - [ ] Watches: scheduled read-only investigations (Sentry, logs) and post-deploy monitoring
-- [ ] Full-stack setup: the optional `local_env` provider (dfranklin07/ai_native `local-stack`, PR #42) is described in the playbooks and offered in the access phase; NOT run (this machine lacks dotnet, pwsh and Docker, and it needs the developer's GitHub PAT, az login and Azure keys). Decide whether to vendor it or move it into the org first
+- [ ] Full-stack setup: this machine is prepared up to the credentials (.NET 8, PowerShell and psake, shared venv, colima with Docker, shared Redis Stack running; see `docs/local-stack-setup.md`); still needs the developer's GitHub PAT, `az login`, the dev cert trust and Azure OpenAI keys before the first `up`. The optional `local_env` provider (dfranklin07/ai_native `local-stack`, PR #42) is described in the playbooks and offered in the access phase; NOT run (this machine lacks dotnet, pwsh and Docker, and it needs the developer's GitHub PAT, az login and Azure keys). Decide whether to vendor it or move it into the org first
 - [ ] UI detection beyond fe-workspace (only it has `ui_paths`)
 - [ ] Pull more from EGM and PStack: EGM review stages and brainstorm/draft/resolve; PStack `in-your-own-words`, `correct`/`reflect`, `show-me-your-work`
 - [ ] Cleanup candidates (see the plugin audit): merge `delivery` into `epic`, drop the two per-turn hooks, trim `chief.md`, split `sw.py`, drop the `profile` commands
