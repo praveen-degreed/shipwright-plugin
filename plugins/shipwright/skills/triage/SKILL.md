@@ -7,6 +7,7 @@ description: Triage a bug ticket the Degreed way before any fix: read the ticket
 
 You orchestrate. The agents do the reading and the browsing; you keep the human in the loop and write nothing on their behalf.
 Features do not go through triage; if the ticket is not a bug, say so and ask what to do.
+If the task's route says `triage: light`, do not run this skill: `shipwright task show` gives the light steps (no `rca`, no `claim-verifier`).
 
 ## 1. Intake
 Run `shipwright triage start <KEY>`. It reads the ticket with the Jira CLI (read-only) and writes `ticket.md` and `ticket.json`

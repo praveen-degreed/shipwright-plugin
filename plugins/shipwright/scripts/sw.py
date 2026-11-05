@@ -17,6 +17,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
+    shipwright route --kind K --text TICKET.md    the decision layer: which steps this ticket needs (also: task init --route FILE, task route --escalate CLASS --reason T)
     shipwright repos                              where the Degreed repos are on this machine
 
 State lives in $SHIPWRIGHT_HOME (default ~/.shipwright)."""
@@ -1007,6 +1008,7 @@ def find_repos(root: Path = None) -> dict:
 def _task_cmd(a: list) -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import taskstate as ts
+    import route as rt
 
     sub = a[1] if len(a) > 1 else ""
     if sub == "init" and (len(a) < 3 or not KEY_RE.match(a[2])):
@@ -1027,7 +1029,18 @@ def _task_cmd(a: list) -> int:
             raise ValueError("--verify ui|api|full-stack|none")
         if pb and pb.get("conformance") and "conformance" not in gates:
             gates["conformance"] = '"%s" "%s" conform' % (sys.executable, Path(__file__).resolve())
-        t = ts.new_task(a[2], kind, scope, gates, "--ui" in a, "--research" in a, mode)
+        rfile = _arg(a, "--route")
+        route = None
+        if rfile:
+            route = rt.decide(kind, Path(rfile).read_text(), repos=[pb["repo"]] if pb else [])
+            if route["class"] == "trivial-safe" and not _arg(a, "--verify") and "--ui" not in a:
+                mode = "none"
+        t = ts.new_task(a[2], kind, scope, gates, "--ui" in a, "--research" in a or bool(route and route["steps"]["research"]), mode)
+        if route:
+            t["route"] = route
+            if route["tier"] == "small":
+                t["tier"], t["tier_set_by"], t["tier_reason"] = "small", "router", "; ".join(route["reasons"])
+            print(rt.summary(route))
         if pb:
             t["playbook"] = pb["repo"]
             t["pr_title_pattern"] = pb.get("pr_title_pattern", "")
@@ -1044,8 +1057,11 @@ def _task_cmd(a: list) -> int:
             raise ValueError("approve needs --by NAME (the human) and --criteria TEXT (their words)")
         if ts.verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
             raise ValueError("the plan has not been through the plan-reviewer: run it before asking the human to approve")
-        t["criteria"] = {"text": text, "approved_by": by}
         scope = [x for i, x in enumerate(a) if i and a[i - 1] == "--scope"]
+        if ts.routed_small(t) and not ts.safe_scope(scope or t.get("scope") or []):
+            raise ValueError("the router chose the light route because only test or docs files are involved: --scope must list only those paths. "
+                             "If a production file must change, escalate: shipwright task route --escalate standard --reason TEXT")
+        t["criteria"] = {"text": text, "approved_by": by}
         if scope:
             t["scope"] = scope
     elif sub == "research" and len(a) >= 3:
@@ -1146,6 +1162,20 @@ def _task_cmd(a: list) -> int:
         if "production" in str(env["url"]).lower() or re.search(r"(^|//)(www\.)?degreed\.com", str(env["url"])):
             raise ValueError("verification never runs against production")
         t["design_check"] = {"file": f, "checked": rep["summary"]["checked"], "tolerance": rep.get("tolerance")}
+    elif sub == "route":
+        if not t.get("route"):
+            raise ValueError("this task has no route: start it with --route TICKET.md")
+        to, why = _arg(a, "--escalate"), _arg(a, "--reason")
+        if to:
+            if not why:
+                raise ValueError("--escalate CLASS needs --reason TEXT")
+            t["route"] = rt.escalate(t["route"], to, why)
+            t["tier"], t["tier_set_by"], t["tier_reason"] = "standard", "router", "escalated: " + why
+            if t["route"]["steps"]["triage"] == "full" and t.get("kind") == "bug":
+                t["triage"] = ""
+            if t.get("verify") == "none":
+                t["verify"] = (playbook_for(root) or {}).get("verify_mode", "")
+        print(rt.summary(t["route"]))
     elif sub == "tier":
         by, tier, why = _arg(a, "--by"), _arg(a, "--tier"), _arg(a, "--reason")
         if tier not in ("standard", "small"):
@@ -1775,6 +1805,15 @@ def main(argv: list) -> int:
             return 0
         if a[:1] == ["delivery"]:
             return _delivery_cmd(a)
+        if a[:1] == ["route"]:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import route as rt
+            f = _arg(a, "--text")
+            if not f:
+                raise ValueError("usage: shipwright route --kind bug|feature --text TICKET.md [--json]")
+            r = rt.decide(_arg(a, "--kind", "feature"), Path(f).read_text())
+            print(json.dumps(r, indent=2) if "--json" in a else rt.summary(r))
+            return 0
         if a[:1] == ["repos"]:
             for n, p in find_repos().items():
                 print("%s\t%s" % (n, p))

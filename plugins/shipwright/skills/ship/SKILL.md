@@ -17,7 +17,7 @@ the risk tier, cross-repo and epic delivery. Two things differ in an interactive
 ## 2. Start
 1. The request is in the arguments or the conversation: one or more tickets (epic, story, task, bug) or a plain description. Several tickets: deliver them one at a time in the order the human wants, or as an epic if they are children of one.
 2. For each ticket run `shipwright triage start KEY`: it prints the type and the route (bug: triage; story or task: deliver; epic: program mode). A plain description without a key is a new feature: use a working name like `NEW-1` and ask for the real key only if one exists.
-3. In the repo you will change (make a worktree per repo; never work on `main`), run `shipwright task init KEY --kind bug|feature` and then follow `shipwright task show`: its "next" line is always the current phase.
+3. In the repo you will change (make a worktree per repo; never work on `main`), run `shipwright task init KEY --kind bug|feature --route TICKET.md` (the router decides which steps run) and then follow `shipwright task show`: its "next" line is always the current phase.
 4. Continue phase by phase until `shipwright task done`, then hand off: what changed, the evidence, what was not verified. Open a draft PR only when the human asks.
 
 ## Rules that always hold

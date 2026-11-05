@@ -36,7 +36,7 @@ def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, re
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
-        "gates": {}, "review": {}, "repro_test": "", "verify": verify or ("ui" if ui else ""), "access": {}, "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "plan_review": {}, "figma": "", "design_check": {}, "tier": "standard", "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
+        "gates": {}, "review": {}, "repro_test": "", "verify": verify or ("ui" if ui else ""), "access": {}, "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "plan_review": {}, "figma": "", "design_check": {}, "tier": "standard", "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed, "route": {},
     }
 
 
@@ -52,6 +52,8 @@ def unmet(t: dict) -> list:
     c = t.get("criteria") or {}
     if not (c.get("text") and c.get("approved_by")):
         out.append("the criteria have not been approved by a named person (shipwright task approve)")
+    elif routed_small(t) and not safe_scope(t.get("scope") or []):
+        out.append("the light route holds only for a test or docs only scope: escalate (shipwright task route --escalate standard --reason TEXT)")
     if t.get("kind") == "bug" and not t.get("repro_test"):
         out.append("a bug needs a failing test recorded first (shipwright task repro-test PATH)")
     for g in t.get("required_gates", []):
@@ -87,6 +89,24 @@ def is_test_path(rel: str) -> bool:
     return any(m.lower() in low for m in TEST_PATH)
 
 
+DOC_EXT = (".md", ".rst", ".txt")
+
+
+def is_doc_path(rel: str) -> bool:
+    low = rel.lower().replace("\\", "/")
+    return low.endswith(DOC_EXT) or low.startswith("docs/") or "/docs/" in low
+
+
+def safe_scope(scope: list) -> bool:
+    """True when every scope entry is a test or docs path (a bare '*' or an empty scope is not)."""
+    return bool(scope) and all(is_test_path(g) or is_doc_path(g) for g in scope)
+
+
+def routed_small(t: dict) -> bool:
+    """The router chose the lighter route: it holds only while the approved scope stays test or docs only."""
+    return t.get("tier") == "small" and t.get("tier_set_by") == "router"
+
+
 def phase_block(rel: str, t: dict):
     """The order of work, enforced: nothing is edited before the criteria are approved, and a bug's first edit is its failing test."""
     if rel.startswith(".shipwright/"):
@@ -115,6 +135,8 @@ def phase(t: dict) -> tuple:
         return "closed", ""
     c = t.get("criteria") or {}
     if t.get("kind") == "bug" and not t.get("triage"):
+        if ((t.get("route") or {}).get("steps") or {}).get("triage") == "light":
+            return "triage", "Light triage (route %s): no rca or claim-verifier. Run the failing test as the ticket describes it and write a short triage.json (verdict, summary, the reproduction with its evidence, confidence medium or low), `shipwright triage check`, then `shipwright task triage REPORT.json`. If it does not reproduce, escalate: `shipwright task route --escalate standard --reason TEXT`." % t["route"].get("class")
         return "triage", "Use the shipwright:triage skill (agents rca, claim-verifier, reproducer; one batched Q&A with the human), then `shipwright task triage REPORT.json`."
     if t.get("research_needed") and not t.get("research"):
         return "research", "Use the shipwright:research skill (researcher agent): what the code already offers, then open-source and paid options, validated; `shipwright research check`, then `shipwright task research REPORT.json`."
@@ -142,7 +164,8 @@ def phase(t: dict) -> tuple:
     if verify_mode(t) and not (t.get("blast_radius") or {}).get("file"):
         return "blast-radius", "Use the shipwright:blast-radius skill (what else could this break; the one safety fact proven by running code; a regression run) and the shipwright:drift-check skill (does the code match the approved plan?), then `shipwright task blast-radius --file .shipwright/blast-radius.md --level N [--unproven]`."
     if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
-        return "review", "Spawn the shipwright:independent-reviewer agent with the criteria and the diff; fix findings; `shipwright task review --verdict pass|findings_addressed`."
+        light = ((t.get("route") or {}).get("steps") or {}).get("review") == "light"
+        return "review", "Spawn the shipwright:independent-reviewer agent%s with the criteria and the diff; fix findings; `shipwright task review --verdict pass|findings_addressed`." % (" with model: sonnet (route: light review; no interrogator)" if light else "")
     return "finish", "Run `shipwright task done`."
 
 
