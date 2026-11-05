@@ -1219,3 +1219,24 @@ def test_small_tier_is_the_humans_call_and_drops_only_the_plan_review(tmp_path):
     assert any("surface map" in x for x in taskstate.unmet(t)) and any("blast-radius" in x for x in taskstate.unmet(t))  # everything else still applies
     assert any("access" in x for x in taskstate.unmet(t))
     assert run("tier", "--tier", "standard").returncode == 0  # going back to full verification needs no justification
+
+
+def test_managed_settings_template_uses_only_documented_keys_and_stays_in_sync_with_the_guard():
+    base = ROOT / "managed-settings"
+    cfg = json.loads((base / "managed-settings.example.json").read_text())
+    documented = {"strictKnownMarketplaces", "extraKnownMarketplaces", "enabledPlugins", "allowManagedHooksOnly", "permissions"}
+    assert set(cfg) <= documented
+    assert cfg["enabledPlugins"] == {"shipwright@degreed-harness": True} and cfg["allowManagedHooksOnly"] is True
+    assert cfg["permissions"]["disableBypassPermissionsMode"] == "disable"  # the docs show the string, not a boolean
+    market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())
+    assert "degreed-harness" in cfg["extraKnownMarketplaces"] and market["name"] == "degreed-harness"
+    deny = cfg["permissions"]["deny"]
+    assert all(d.startswith(("Bash(", "Read(")) for d in deny) and "Bash(gh pr merge:*)" in deny and "Read(./.env)" in deny
+    guide = (base / "README.md").read_text()
+    assert "command" in guide and "not confirmed" in guide.lower() and "YOUR-ORG" in guide
+
+
+def test_marketplace_and_plugin_versions_agree():
+    m = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())["plugins"][0]["version"]
+    p = json.loads((ROOT / "plugins" / "shipwright" / ".claude-plugin" / "plugin.json").read_text())["version"]
+    assert m == p

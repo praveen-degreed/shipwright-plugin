@@ -4,7 +4,7 @@
 - [ ] Real runs, scored: a real repo with a playbook to a finished change; a UI change with a real Figma file; a cross-repo delivery; a real approver. (Two simulations, a backend change and a UI change in a real browser, are in `docs/e2e-simulation-2026-11-05.md`.)
 - [ ] Figma plan, seat and rate limit; the pixel tolerance to enforce
 - [ ] Slack app and bot token (`driver/slack-app-manifest.yaml`); approver lists for Slack and Jira; run both listeners against the real services
-- [ ] Always-on host, scoped tokens, per-run sandbox, managed-settings pack and install guide
+- [ ] Always-on host, scoped tokens, per-run sandbox. Managed-settings pack and guide are written (`managed-settings/`); to do: move the marketplace repo into the Degreed GitHub org, test on one machine (is Shipwright a `command`-source plugin?), pilot
 - [ ] Install the Anthropic LSP plugins (typescript-lsp, pyright-lsp, csharp-lsp); check csharp-ls on the full Degreed solution
 - [ ] Playbook review by each repo's owners; refresh when repo files change
 - [ ] `claude plugin eval` on the agents and skills; a plugin icon
