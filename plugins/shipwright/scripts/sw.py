@@ -1587,7 +1587,7 @@ def main(argv: list) -> int:
                 print("no playbook for this repo", file=sys.stderr)
                 return 1
             print("%s (base %s; PR title %s)" % (pb["repo"], pb["base_branch"], pb.get("pr_title_pattern") or "no rule"))
-            for k in PLAYBOOK_LISTS:
+            for k in PLAYBOOK_LISTS + ("impact", "conformance"):
                 for it in pb.get(k, []):
                     print("  [%s] %s%s" % (k, it.get("name") or it.get("rule"), ": " + it["cmd"] if it.get("cmd") else (" - " + it["rule"] if it.get("name") and it.get("rule") else "")))
             return 0

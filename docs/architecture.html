@@ -110,8 +110,9 @@
   <div class="layer"><div class="lname">Workers<small>subagents, one brief each</small></div><div class="cards">
     <div class="card built"><b>Bugs</b><div class="chips"><span class="chip">rca</span><span class="chip">claim-verifier</span><span class="chip">reproducer</span></div><span class="t">Find the cause, try to refute it, reproduce on staging read-only.</span></div>
     <div class="card unlive"><b>New ideas</b><div class="chips"><span class="chip">researcher</span><span class="chip">research skill</span></div><span class="t">What the repo has, then open-source and paid options, validated. Opt-in only.</span></div>
-    <div class="card unlive"><b>Build</b><div class="chips"><span class="chip">implementer</span></div><span class="t">One brief or one fix brief. Never records gates or approvals.</span></div>
-    <div class="card unlive"><b>Verify</b><div class="chips"><span class="chip">independent-reviewer</span><span class="chip">interrogator</span><span class="chip">api-verifier</span><span class="chip">acceptance-verifier</span><span class="chip">ux-critic</span></div><span class="t">Reviewer sees only diff and criteria. Interrogator is a different model and keeps only provable findings. api-verifier checks each criterion with real requests (backend); acceptance-verifier does it in a browser and ux-critic reviews the UI (fe-workspace). Never production.</span></div>
+    <div class="card unlive"><b>Build</b><div class="chips"><span class="chip">implementer</span><span class="chip">test-author</span></div><span class="t">One brief or one fix brief. Layer skills: angular-build, dotnet-build, sql-build, python-build. Never records gates or approvals.</span></div>
+    <div class="card unlive"><b>Understand and plan</b><div class="chips"><span class="chip">repo-mapper</span><span class="chip">plan-reviewer</span></div><span class="t">Cited knowledge packs (read-only). Fresh-context plan review before you see the plan.</span></div>
+    <div class="card unlive"><b>Verify</b><div class="chips"><span class="chip">independent-reviewer</span><span class="chip">interrogator</span><span class="chip">api-verifier</span><span class="chip">acceptance-verifier</span><span class="chip">design-verifier</span><span class="chip">ux-critic</span></div><span class="t">Reviewer sees only diff and criteria. Interrogator is a different model and keeps only provable findings. api-verifier checks each criterion with real requests (backend); acceptance-verifier does it in a browser and ux-critic reviews the UI (fe-workspace). Never production.</span></div>
   </div></div>
   <div class="arrow">every tool call passes through</div>
 
@@ -120,10 +121,10 @@
       <div class="chips"><span class="chip">guard</span><span class="chip">scope</span><span class="chip">finish gate</span><span class="chip">phase hints</span><span class="chip">session start</span><span class="chip">post-task</span></div>
       <span class="t">Guard blocks merges, force pushes, protected-branch pushes, publishing, secret reads. Scope refuses edits in the wrong phase or outside the approved scope. Finish gate stops the session while gates, review or evidence are missing.</span></div>
     <div class="card built"><b>shipwright CLI</b>
-      <div class="chips"><span class="chip">triage start/check</span><span class="chip">research check</span><span class="chip">task *</span><span class="chip">playbook check/show</span><span class="chip">profile</span><span class="chip">repos</span></div>
+      <div class="chips"><span class="chip">triage start/check</span><span class="chip">research check</span><span class="chip">task *</span><span class="chip">playbook check/show</span><span class="chip">pack / surface check</span><span class="chip">conform</span><span class="chip">design-compare</span><span class="chip">profile</span><span class="chip">repos</span></div>
       <span class="t">Checks reports (citations verified on disk), records gate exit codes, refuses approvals without a named person.</span></div>
-    <div class="card unlive"><b>Skills</b><div class="chips"><span class="chip">ship</span><span class="chip">triage</span><span class="chip">research</span><span class="chip">plan</span><span class="chip">implement</span></div></div>
-    <div class="card built"><b>Repo playbooks</b><span class="t">Gates, experts, rules, never-list and PR title rule for four repos, each cited to a file and line. Drafted by agents; owners should review.</span></div>
+    <div class="card unlive"><b>Skills</b><div class="chips"><span class="chip">ship</span><span class="chip">triage</span><span class="chip">research</span><span class="chip">understand</span><span class="chip">surface-map</span><span class="chip">plan</span><span class="chip">implement</span><span class="chip">angular-build</span><span class="chip">dotnet-build</span><span class="chip">sql-build</span><span class="chip">python-build</span><span class="chip">blast-radius</span><span class="chip">drift-check</span><span class="chip">figma-verify</span><span class="chip">pr-update</span></div></div>
+    <div class="card built"><b>Repo playbooks</b><span class="t">Gates, experts, rules, never-list, PR title rule, mechanical conformance rules and impact commands for four repos, each cited to a file and line. Drafted by agents; owners should review.</span></div>
   </div></div>
   <div class="arrow">reads and writes</div>
 
@@ -186,7 +187,8 @@
 
   <div class="lane">Plan and build</div>
   <div class="flow">
-    <div class="step unlive"><b>Plan</b><div class="t">Alternatives, zero open decisions, one contract across repos</div></div><span class="join">→</span>
+    <div class="step unlive"><b>Surface map</b><div class="t">Cited repo pack; surfaces, exists vs new, work items, open questions answered from code</div></div><span class="join">→</span>
+    <div class="step unlive"><b>Plan + plan-reviewer</b><div class="t">Alternatives, zero open decisions; a fresh-context review before you see it</div></div><span class="join">→</span>
     <div class="step human"><b>Human approves criteria</b><div class="t">In their own words, with their name</div></div><span class="join">→</span>
     <div class="step human"><b>Human arranges access</b><div class="t">Environment, test user, signed-in session; before building; no credentials stored</div></div><span class="join">→</span>
     <div class="step hook"><b>Hook: edits unlocked</b><div class="t">Scope set to the approved files</div></div><span class="join">→</span>
@@ -197,7 +199,8 @@
   <div class="loop">
     <div class="cap">Verify and fix loop (the chief, at most 2 rounds per issue, then it stops and tells the human)</div>
     <div class="flow">
-      <div class="step built"><b>Gates</b><div class="t">Playbook commands; real exit codes recorded</div></div><span class="join">→</span>
+      <div class="step built"><b>Gates</b><div class="t">Playbook commands and cited conformance rules; real exit codes recorded</div></div><span class="join">→</span>
+      <div class="step unlive"><b>Blast radius + drift</b><div class="t">One safety fact proven by running code; plan vs code</div></div><span class="join">→</span>
       <div class="step unlive"><b>Chief reads the diff</b><div class="t">Each criterion; checklist for tests that cannot fail</div></div><span class="join">→</span>
       <div class="step unlive"><b>independent-reviewer</b><div class="t">Sees diff and criteria only</div></div><span class="join">→</span>
       <div class="step unlive"><b>interrogator</b><div class="t">Different model; proven findings only</div></div><span class="join">→</span>
@@ -207,11 +210,11 @@
 
   <div class="lane">Finish and hand-off</div>
   <div class="flow">
-    <div class="step unlive"><b>End-to-end verification</b><div class="t">Backend: api-verifier, real requests. UI: acceptance-verifier in a browser plus ux-critic. Every criterion needs a pass with evidence</div></div><span class="join">→</span>
+    <div class="step unlive"><b>End-to-end verification</b><div class="t">Backend: api-verifier, real requests. UI: acceptance-verifier in a browser, design-verifier against Figma within a stated tolerance, ux-critic. Every criterion needs a pass with evidence</div></div><span class="join">→</span>
     <div class="step hook"><b>Hook: finish gate</b><div class="t">Session cannot end with a gate, review or evidence missing</div></div><span class="join">→</span>
     <div class="step unlive"><b>task done</b><div class="t">Delivery done when every repo task is done</div></div><span class="join">→</span>
     <div class="step human"><b>Human asks for a PR</b><div class="t">Only then</div></div><span class="join">→</span>
-    <div class="step unlive"><b>Draft PR</b><div class="t">One per repo; title rule from the playbook; never merged or deployed</div></div>
+    <div class="step unlive"><b>Draft PR, then PR update</b><div class="t">One per repo; title rule from the playbook; evidence block refreshed after fixes; never merged, readied or deployed</div></div>
   </div>
 
   <div class="lane">Unattended runs <small>how a checkpoint reaches a person</small></div>

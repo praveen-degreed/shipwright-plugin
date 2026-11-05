@@ -417,5 +417,13 @@
     "line": 118
    }
   }
+ ],
+ "impact": [
+  {
+   "name": "pytest-testmon",
+   "cmd": "PYTHONPATH=backend python3 -m pytest backend/app/tests --testmon",
+   "what": "tests whose covered code changed (needs pytest-testmon; not documented in the repo)",
+   "inferred": true
+  }
  ]
 }

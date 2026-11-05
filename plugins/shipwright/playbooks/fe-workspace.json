@@ -484,5 +484,23 @@
     "line": 7
    }
   }
+ ],
+ "impact": [
+  {
+   "name": "nx-affected-build",
+   "cmd": "npx nx affected -t build --base=origin/main",
+   "what": "projects affected by the change; one affected build at the end, never mid-flight (repo rule)",
+   "inferred": false,
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 16
+   }
+  },
+  {
+   "name": "nx-affected-explain",
+   "cmd": "npx nx affected --base=origin/main --explain",
+   "what": "why each project is affected (blast radius, static reachability only)",
+   "inferred": true
+  }
  ]
 }

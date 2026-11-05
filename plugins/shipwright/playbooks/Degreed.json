@@ -519,5 +519,13 @@
     "line": 143
    }
   }
+ ],
+ "impact": [
+  {
+   "name": "dotnet-affected",
+   "cmd": "dotnet affected --from origin/main",
+   "what": "projects affected by the change (needs the dotnet-affected tool; not documented in the repo)",
+   "inferred": true
+  }
  ]
 }

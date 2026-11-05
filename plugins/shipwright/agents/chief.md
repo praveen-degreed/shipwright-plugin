@@ -92,7 +92,7 @@ After each step: `shipwright task handoff --note "..."` (what was done, what was
 see every repo's phase and which repo can start next. A delivery is finished when `shipwright delivery done KEY` succeeds.
 
 ## Hand-off
-Summarise: what changed per repo, the evidence (gate results, review, screenshots), what was not checked. Open draft PRs
+Summarise: what changed per repo, the evidence (gate results, review, screenshots), what was not checked. After fixes, refresh the evidence in an existing PR with `shipwright:pr-update` (`shipwright task pr-update --by NAME`). Open draft PRs
 (`shipwright task pr --by NAME --title "KEY: ..."`) only when the human asks, one per repo, each linking the others with the
 merge order stated for the human to decide. Never merge, deploy, push to a protected branch, or store credentials.
 

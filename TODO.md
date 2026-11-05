@@ -68,3 +68,14 @@ Aim: pick up any work item, understand it with repo knowledge, find surfaces and
 - [ ] EGM `egm-brainstorm` / `egm-draft` / `egm-resolve` for feature design docs (decide which fit)
 - [ ] PStack `in-your-own-words` (restate intent), `correct` / `reflect` (lessons), `show-me-your-work` (proof artifacts)
 - [x] Live-tested `repo-mapper` on a real area (degreed-assistant app entry): checker accepted; found gaps and fixed those a checker can enforce (a "None" needs `lines_read` >= file length; `route` verified near its line; `cross_repo` ends cited and verified; `not_read` and env-dependent behaviour fields). Still not enforceable: completeness of a pack (a mapper can omit things) and that a free-text invariant is true
+
+## Built on 2026-11-05 (goal: all layers)
+- [x] Plan review (`plan-reviewer`, fresh context; `task plan-review`; `task approve` refuses without it for playbook repos)
+- [x] Layer build skills `angular-build`, `dotnet-build`, `sql-build`, `python-build` grounded in each playbook's cited rules; `test-author` agent
+- [x] Conformance engine: cited mechanical rules per repo, checked on the branch's added lines, 13 rules each proven on a violation and on clean code; an automatic gate
+- [x] Design verification: `design-compare` (Figma values vs browser-computed values within a stated tolerance, optional pixel signal), `design-check`, `design-verifier`, `figma-verify`; a UI task with a Figma link cannot finish without it
+- [x] `pr-update`: evidence block bound to the commit, replaced in place; guard blocks merge, close, ready, approve, auto-merge by CLI or API
+- [x] Impact commands per repo in the playbooks (inferred ones flagged); `blast-radius` uses them
+- [x] Integration test: one task walks every phase through the real CLI
+- [ ] Needs the human: Figma plan/rate limit and pixel tolerance; Slack app token; approver list; a real ticket per repo to score; legal reads; install the Anthropic LSP plugins
+- [ ] Cannot be enforced by a checker: completeness of a knowledge pack, truth of free-text invariants, quality of an agent's judgement (needs scored runs)

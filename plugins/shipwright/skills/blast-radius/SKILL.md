@@ -18,7 +18,8 @@ step and showed the bad case cannot happen · 4 you ran it (a script or test cal
 ## Steps
 1. **Read the change:** the diff, the symbols added, changed and deleted, and what behaves differently, including what the diff does not spell out.
 2. **Find the one fact it is safe because of.** If it holds, most risky cases clear at once. Spend your time there, not on a long list of maybes.
-3. **Look where grep stops.** Static tools give reachability: `nx affected --explain` (fe-workspace), `dotnet affected` (Degreed), the import
+3. **Run the repo's impact commands:** `shipwright playbook show --dir <worktree>` lists the `impact` entries (marked inferred when the repo does not document them and the tool may need installing; do not install anything unasked).
+   **Look where grep stops.** Static tools give reachability: `nx affected --explain` (fe-workspace), `dotnet affected` (Degreed), the import
    graph and tests selected by the playbook (Python). They cannot see dependency injection, reflection, string-keyed routes, SQL objects,
    feature flags, or JSON and wire contracts between repos (.NET, coach-builder, assistant, frontend). Follow those by hand.
 4. **Be honest about each risk:** a real chance and a real cost. Keep confirmed risks; list checked-and-cleared ones separately.

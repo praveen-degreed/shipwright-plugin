@@ -1113,3 +1113,51 @@ def test_pr_update_refusals(tmp_path):
     on_main = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")  # noqa: E731
     with pytest.raises(ValueError, match="protected"):
         sw.pr_update(t, tmp_path, "Pat", run=on_main)
+
+
+def test_playbooks_list_impact_commands_and_flag_inferred_ones():
+    for r in ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant"):
+        pb = json.loads((ROOT / "plugins" / "shipwright" / "playbooks" / ("%s.json" % r)).read_text())
+        assert pb["impact"] and all("cmd" in i and "inferred" in i for i in pb["impact"]), r
+    assert "pr-update" in (ROOT / "plugins" / "shipwright" / "skills" / "pr-update" / "SKILL.md").read_text()
+
+
+def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
+    """Integration: one backend task goes through every phase using only CLI commands; each phase must be the next one, and the finish gate must hold until the last record."""
+    repo = tmp_path / "svc"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/degreed/degreed-assistant.git"], cwd=repo)
+    (repo / "backend").mkdir()
+    (repo / "backend" / "x.py").write_text("x = 1\n")
+    (repo / "t.py").write_text("")
+    for f in ("plan.md", "blast.md", "shot.txt", "tri.json", "sf.json"):
+        (repo / f).write_text("x")
+    run = lambda *a: _cli(repo, "task", *a)  # noqa: E731
+
+    def phase():
+        return [l for l in run("show").stdout.splitlines() if "phase:" in l][0].split("phase:")[1].strip()
+
+    assert "end-to-end verification: api" in run("init", "AIDATASCI-9", "--kind", "bug", "--gate", "unit=true").stdout
+    assert phase() == "triage"
+    (repo / "tri.json").write_text(json.dumps({"ticket": "AIDATASCI-9", "verdict": "reproduced"}))
+    assert run("triage", "tri.json").returncode == 0 and phase() == "surface-map"
+    (repo / "sf.json").write_text(json.dumps({"ticket": "AIDATASCI-9", "summary": "s", "surfaces": [{"layer": "api", "repo": "degreed-assistant", "path": "backend/x.py", "change": "modify", "why": "w", "cite": {"path": "backend/x.py", "line": 1}}]}))
+    assert run("surfaces", "--file", "sf.json").returncode == 0 and phase() == "plan"
+    assert run("approve", "--by", "Pat", "--criteria", "AC1: the limit is enforced").returncode == 1  # refused: no plan review yet
+    assert run("plan-review", "--file", "plan.md", "--verdict", "pass").returncode == 0
+    assert run("approve", "--by", "Pat", "--criteria", "AC1: the limit is enforced", "--scope", "backend/*", "--scope", "t.py").returncode == 0
+    assert phase() == "access"
+    assert run("access", "--by", "Pat", "--env", "http://localhost:8000", "--profile", "local").returncode == 0
+    assert phase() == "test-first"
+    assert run("repro-test", "t.py", "--run", "true").returncode == 1 and phase() == "test-first"  # a passing test proves nothing
+    assert run("repro-test", "t.py", "--run", "false").returncode == 0 and phase() == "implement"
+    assert run("gates").returncode == 0 and phase() == "verify-api"
+    assert run("done").returncode == 1  # the finish gate holds
+    assert run("criteria-check", "--ac", "1", "--result", "pass", "--evidence", "shot.txt", "--env", "http://localhost:8000").returncode == 0
+    assert phase() == "blast-radius"
+    assert run("blast-radius", "--file", "blast.md", "--level", "4").returncode == 0 and phase() == "review"
+    assert run("review", "--verdict", "pass").returncode == 0 and phase() == "finish"
+    assert run("done").returncode == 0 and phase() == "handoff"
+    t = taskstate.find_task(repo)[1]
+    assert t["status"] == "done" and t["access"]["confirmed_by"] == "Pat" and t["criteria"]["approved_by"] == "Pat"
