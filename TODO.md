@@ -42,3 +42,20 @@ Learnings from PStack and EGM mapped to layers (see docs/design.md). Status as o
 - [ ] Triage end to end on a real bug on staging (AIDATASCI-5418 waiting on the human's answers)
 - [ ] One real ticket per repo, scored
 - [ ] Plugin icon (cosmetic)
+
+
+## Autonomous engineering agent: layered skills and agents (planned 2026-11-05)
+Aim: pick up any work item, understand it with repo knowledge, find surfaces and work items, answer open questions from code (ask the human once for the rest), plan per work item (FE, backend, tests), build, verify with proof, review, check blast radius and regressions, fix, update the PR, stop.
+- [ ] Research first: which existing skills, agents and tools fit our codebases best for each layer (so we reuse, not rebuild); record in docs/research-layers.md
+- [ ] `understand` skill + `repo-mapper` agent: cited per-repo knowledge pack (architecture, conventions, owners)
+- [ ] `surface-map` skill: which FE, API, DB and test surfaces a ticket touches, each cited
+- [ ] `decompose` skill: work items with dependencies; what exists vs new
+- [ ] `open-questions` skill: answer from code with citations; one batched ask for the rest
+- [ ] `plan-item` skill: per work item, FE/backend/test steps and checkable criteria; one approval
+- [ ] Layer build skills: `angular-build` (angular-expert, apollo-expert), `dotnet-build`, `python-build`, `sql-build`, using each playbook's rules
+- [ ] `test-author` agent per layer (fails before, passes after)
+- [ ] Rule-conformance checks per repo (design tokens for FE; standards for backend)
+- [ ] `figma-verify` skill + agent: Figma MCP design, token-level comparison and screenshot diff with an agreed tolerance (100% by screenshot is not literally achievable; decide the tolerance with the human)
+- [ ] `blast-radius` skill + agent: callers and consumers found, targeted tests and regression run, proven not asserted
+- [ ] `pr-update` skill: update an existing PR (body, evidence, checklist) and stop
+- [ ] A real run on one ticket per repo, scored
