@@ -1,0 +1,371 @@
+{
+ "repo": "degreed-coach-builder",
+ "base_branch": "main",
+ "pr_title_pattern": "^(\\[?(INFRA|PD|DV|AIDATASCI)-[0-9]+|Pulling refs)",
+ "branch_naming": "",
+ "gates": [
+  {
+   "name": "unit-tests",
+   "cmd": "PYTHONPATH=backend pytest backend/app/tests/",
+   "cwd": ".",
+   "what": "Backend unit tests (asyncio_mode=auto, conftest auto-mocks Redis/embeddings)",
+   "affected_only": false,
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 64
+   }
+  },
+  {
+   "name": "unit-tests-ci-form",
+   "cmd": "python -m pytest app/tests/ -q --timeout=60 -n 4",
+   "cwd": "backend",
+   "what": "CI form of the unit tests (PYTHONPATH='.:..', DD_TRACE_ENABLED=false, needs pytest-timeout and pytest-xdist)",
+   "affected_only": false,
+   "source": {
+    "path": ".github/workflows/unit-tests.yml",
+    "line": 45
+   },
+   "auto": false
+  },
+  {
+   "name": "bandit",
+   "cmd": "bandit -r backend/ -x backend/tests/",
+   "cwd": ".",
+   "what": "Python security scan (pre-commit hook)",
+   "affected_only": false,
+   "source": {
+    "path": ".pre-commit-config.yaml",
+    "line": 15
+   }
+  },
+  {
+   "name": "pre-commit",
+   "cmd": "pre-commit run --all-files",
+   "cwd": ".",
+   "what": "All pre-commit hooks: detect-secrets, bandit, file hygiene, checkov (devops/), hadolint (Dockerfiles) (command inferred from .pre-commit-config.yaml, not written in the repo)",
+   "affected_only": false,
+   "source": {
+    "path": ".pre-commit-config.yaml",
+    "line": 1
+   }
+  },
+  {
+   "name": "llm-eval-smoke-local",
+   "cmd": "pytest -m smoke",
+   "cwd": "backend/tests/pytest_llm_eval",
+   "what": "Separate LLM eval suite smoke run; needs deployed env, credentials and .env (normally CI only) (calls a live LLM and costs money: run only when asked)",
+   "affected_only": false,
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 65
+   },
+   "auto": false
+  }
+ ],
+ "ci_only": [
+  {
+   "name": "pr-title-checker",
+   "what": "PR title must start with INFRA-/PD-/DV-/AIDATASCI-<number> (optionally in brackets); skip with the title-exception label",
+   "source": {
+    "path": ".github/pr-title-checker-config.json",
+    "line": 7
+   }
+  },
+  {
+   "name": "build-and-push-with-unit-tests",
+   "what": "PR to main/release/* runs unit-tests.yml (continue-on-error, TODO DV-5067) via build-and-push, then Docker build",
+   "source": {
+    "path": ".github/workflows/build-and-push.yml",
+    "line": 11
+   }
+  },
+  {
+   "name": "prcheck-deploy-and-llm-eval",
+   "what": "PR checks: Docker build, deploy-dev, deploy-staging (manual approval), then pytest LLM eval smoke on staging",
+   "source": {
+    "path": ".github/workflows/prcheck.yml",
+    "line": 314
+   }
+  },
+  {
+   "name": "pytest-llm-eval",
+   "what": "Reusable LLM evaluation workflow (deepeval + Playwright, default marker smoke, xdist workers) against a deployed environment",
+   "source": {
+    "path": ".github/workflows/pytest-llm-eval.yml",
+    "line": 111
+   }
+  },
+  {
+   "name": "promptfoo-redteam-pr",
+   "what": "On each non-draft PR Claude decides if prompts changed, deploys a PR env (pr-deploy label) and red-teams the affected experiences, posting one PR comment",
+   "source": {
+    "path": ".github/workflows/promptfoo-redteam-pr.yml",
+    "line": 3
+   }
+  },
+  {
+   "name": "claude-pr-review",
+   "what": "Automated Claude PR review that updates the PR description on non-draft PRs (docs/md paths ignored)",
+   "source": {
+    "path": ".github/workflows/pr-review-claude-ai.yml",
+    "line": 1
+   }
+  },
+  {
+   "name": "main-pipeline",
+   "what": "On push to main: build, deploy and LLM eval across staging, release, beta, europebeta, production, canada, europe",
+   "source": {
+    "path": ".github/workflows/main.yml",
+    "line": 1
+   }
+  }
+ ],
+ "experts": [
+  {
+   "name": "cb-pr-review",
+   "kind": "skill",
+   "use_when": "Review a coach-builder PR by number; dispatches General, Python/FastAPI, Privacy & Security, Tests and Architecture agents",
+   "source": {
+    "path": ".claude/skills/cb-pr-review/SKILL.md",
+    "line": 11
+   }
+  },
+  {
+   "name": "cb-wip-review",
+   "kind": "skill",
+   "use_when": "Self-review the current branch delta (committed, staged, unstaged) before opening a PR",
+   "source": {
+    "path": ".claude/skills/cb-wip-review/SKILL.md",
+    "line": 11
+   }
+  },
+  {
+   "name": "python (Python/FastAPI review agent)",
+   "kind": "agent",
+   "use_when": "Any changed .py outside backend/app/tests: endpoint pattern, async, settings, logging, Redis, resilience",
+   "source": {
+    "path": ".claude/skills/cb-pr-review/agents/python.md",
+    "line": 1
+   }
+  },
+  {
+   "name": "security-privacy",
+   "kind": "agent",
+   "use_when": "Any .py, .env.example or Helm values change: secrets/PII exposure, auth bypass, prompt and model change safety",
+   "source": {
+    "path": ".claude/skills/cb-pr-review/agents/security-privacy.md",
+    "line": 1
+   }
+  },
+  {
+   "name": "tests",
+   "kind": "agent",
+   "use_when": "Changes under backend/app/tests or source changes with no test touched",
+   "source": {
+    "path": ".claude/skills/cb-pr-review/agents/tests.md",
+    "line": 1
+   }
+  },
+  {
+   "name": "architect",
+   "kind": "agent",
+   "use_when": "Any .py or contract surface (Pydantic models, Helm/K8s, workflows): goal fit, blast radius, contract compatibility with fe-workspace and .NET Degreed, scale",
+   "source": {
+    "path": ".claude/skills/cb-pr-review/agents/architect.md",
+    "line": 1
+   }
+  },
+  {
+   "name": "general",
+   "kind": "agent",
+   "use_when": "Cross-cutting concerns: file placement, router registration, naming, non-code files",
+   "source": {
+    "path": ".claude/skills/cb-pr-review/agents/general.md",
+    "line": 1
+   }
+  },
+  {
+   "name": "cb-add-env-var",
+   "kind": "skill",
+   "use_when": "Adding a new env var/setting across Helm values, workflows and settings",
+   "source": {
+    "path": ".claude/skills/cb-add-env-var/SKILL.md",
+    "line": 2
+   }
+  },
+  {
+   "name": "fix-vuln-ticket",
+   "kind": "skill",
+   "use_when": "Fixing a Jira container vulnerability (PD-xxxxx) ticket with minimal dependency bumps",
+   "source": {
+    "path": ".claude/skills/fix-vuln-ticket/SKILL.md",
+    "line": 2
+   }
+  }
+ ],
+ "rules": [
+  {
+   "rule": "Run everything with PYTHONPATH=backend; imports break silently without it.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 59
+   }
+  },
+  {
+   "rule": "Make every endpoint async def, validate input with a Pydantic model from request_and_response/, and register new routers in backend/app/api/__init__.py with a prefix and tag.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 117
+   }
+  },
+  {
+   "rule": "Decorate endpoints with @tracer.wrap(name=\"dd_trace.<feature>\", service=\"degreed-coach-builder\", resource=\"maestro_experiences\"); service and resource are fixed strings.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 118
+   }
+  },
+  {
+   "rule": "Remember all routes live under root path /dgcb plus /api prefix (full path /dgcb/api/...), which the .NET backend and frontend call.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 239
+   }
+  },
+  {
+   "rule": "Put config in pydantic-settings (backend/app/core/settings.py, read via get_settings()) and never hardcode config values; type secrets as SecretStr.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 128
+   }
+  },
+  {
+   "rule": "Use log_info/log_error/log_debug/log_warn from app.log_manager (get_logger(__name__)); never print(), and log only at decision points and errors since DataDog ingestion is billable.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 177
+   }
+  },
+  {
+   "rule": "Keep docstrings to one line and comments minimal, only for a non-obvious why.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 179
+   }
+  },
+  {
+   "rule": "Do not wrap blocking calls (sync Redis, requests, time.sleep, file I/O) in async def without asyncio.to_thread, and do not create event-loop-bound primitives (Semaphore, locks) at module scope.",
+   "source": {
+    "path": ".claude/skills/cb-pr-review/agents/python.md",
+    "line": 33
+   }
+  },
+  {
+   "rule": "Use Redis through redis_vector_client.py/redis_rag.py/redis_manager rather than new inline clients, follow existing key naming and TTL patterns, and honor USE_AZURE_REDIS.",
+   "source": {
+    "path": ".claude/skills/cb-pr-review/agents/python.md",
+    "line": 52
+   }
+  },
+  {
+   "rule": "Set explicit timeouts and bounded retry with backoff (configurable via Settings) on every external call (Azure OpenAI, LiveKit, .NET Degreed, webhooks).",
+   "source": {
+    "path": ".claude/skills/cb-pr-review/agents/python.md",
+    "line": 66
+   }
+  },
+  {
+   "rule": "Keep Pydantic models compatible with the .NET sender (use populate_by_name and field aliases for PascalCase) and check contract impact on .NET Degreed controllers and fe-workspace degreed-coach/maestro-quiz.",
+   "source": {
+    "path": ".claude/skills/cb-pr-review/agents/python.md",
+    "line": 40
+   }
+  },
+  {
+   "rule": "Do not re-mock the conftest auto-use fixtures (embedding model, reranking embeddings, app.db redis client) in unit tests; tests live in backend/app/tests/test_*.py.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 203
+   }
+  },
+  {
+   "rule": "Prompt or instruction edits need LLM-eval coverage and review of blast radius on shared prompts and data sent to the model provider.",
+   "source": {
+    "path": ".claude/skills/cb-pr-review/SKILL.md",
+    "line": 24
+   }
+  },
+  {
+   "rule": "Title PRs like 'PD-1234: description' using an accepted prefix (AIDATASCI, INFRA, PD, DV); the PR template also asks for the Jira ticket link.",
+   "source": {
+    "path": ".github/pr-title-checker-config.json",
+    "line": 13
+   }
+  }
+ ],
+ "browser_verify": {
+  "how": "Run locally with PYTHONPATH=backend uvicorn app.server:app --reload and use Swagger UI at http://localhost:8000/dgcb/docs (DISABLE_DOCS=False). End to end, add the pr-deploy label to get a PR deployment (pr-N.dgcoachbuilder-api.degreed.dev); the LLM eval suite (Playwright + deepeval) runs against staging in CI.",
+  "source": {
+   "path": "CLAUDE.md",
+   "line": 68
+  }
+ },
+ "never": [
+  {
+   "rule": "Never use print() anywhere; strip debug prints before committing.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 177
+   }
+  },
+  {
+   "rule": "Never commit .env (secrets); reference .env.example instead.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 244
+   }
+  },
+  {
+   "rule": "Never create SQL migrations for new features; Redis is the primary data store.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 240
+   }
+  },
+  {
+   "rule": "Never remove SkipHealthFilter that drops /healthcheck and /readiness traces in server.py.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 241
+   }
+  },
+  {
+   "rule": "Never hardcode config values; add them to settings.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 128
+   }
+  },
+  {
+   "rule": "In the LLM eval suite, never use cf.page.goto(wait_until=\"networkidle\").",
+   "source": {
+    "path": "backend/tests/pytest_llm_eval/CLAUDE.md",
+    "line": 337
+   }
+  },
+  {
+   "rule": "In the LLM eval suite, do not add warning or error logger calls; raise an Exception in the catch block or use logger.info.",
+   "source": {
+    "path": "backend/tests/pytest_llm_eval/CLAUDE.md",
+    "line": 335
+   }
+  },
+  {
+   "rule": "Do not add black/ruff/isort formatting churn; the repo has no autoformatter, so follow existing code style.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 217
+   }
+  }
+ ]
+}

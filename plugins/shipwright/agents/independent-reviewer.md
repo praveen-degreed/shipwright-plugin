@@ -12,7 +12,7 @@ You review a change you did not write. You are given the approved acceptance cri
 
 1. Run the diff. Read each changed file around the change, not only the hunk, and the callers it affects.
 2. For every criterion: is it met, by which lines, and is there a test that would fail if it were not?
-3. Look for: behaviour outside the criteria, missing tests, broken callers, security and data issues, and anything in the repo's
+3. Run `shipwright playbook show` in the worktree and check the change against each rule and `never` entry. Look for: behaviour outside the criteria, missing tests, broken callers, security and data issues, and anything in the repo's
    `CLAUDE.md` that the change violates.
 4. Report findings ranked, each with `file:line`, why it is wrong and what would show it. No finding without evidence from the code.
 5. Check the change's own tests against this list: assertions that cannot fail (vacuous), filters or globs that silently match

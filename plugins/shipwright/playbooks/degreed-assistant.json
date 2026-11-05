@@ -1,0 +1,295 @@
+{
+ "repo": "degreed-assistant",
+ "base_branch": "main",
+ "pr_title_pattern": "^(\\[?(PD|AIDATASCI|DV)-[0-9]+|Pulling refs)",
+ "branch_naming": "",
+ "gates": [
+  {
+   "name": "format",
+   "cmd": "ruff format backend/ tests/",
+   "cwd": ".",
+   "what": "Format code with ruff before commit (ruff is not pinned in backend/requirements.txt and not run in CI) (rewrites files, so it is not an automatic gate; run it deliberately)",
+   "affected_only": false,
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 49
+   },
+   "auto": false
+  },
+  {
+   "name": "lint",
+   "cmd": "ruff check backend/ tests/",
+   "cwd": ".",
+   "what": "Lint with ruff before commit (documented in CLAUDE.md only; no ruff config file or CI step)",
+   "affected_only": false,
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 50
+   }
+  },
+  {
+   "name": "test",
+   "cmd": "pytest tests/",
+   "cwd": ".",
+   "what": "Run the full pytest suite (Redis and ddtrace auto-mocked by tests/conftest.py)",
+   "affected_only": false,
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 40
+   }
+  },
+  {
+   "name": "test-file",
+   "cmd": "pytest tests/test_application.py",
+   "cwd": ".",
+   "what": "Run a single test file (substitute the file relevant to the change)",
+   "affected_only": true,
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 46
+   }
+  },
+  {
+   "name": "coverage",
+   "cmd": "pytest --cov=backend tests/",
+   "cwd": ".",
+   "what": "Run tests with coverage over backend",
+   "affected_only": false,
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 43
+   },
+   "auto": false
+  }
+ ],
+ "ci_only": [
+  {
+   "name": "build-and-push",
+   "what": "Docker image build and push to the container registry on PRs to main or release/* touching backend/**, devops paths or workflows",
+   "source": {
+    "path": ".github/workflows/build-and-push.yml",
+    "line": 43
+   }
+  },
+  {
+   "name": "deploy-dev-staging",
+   "what": "Helm deploy to dev, then staging (needs registry and Azure credentials)",
+   "source": {
+    "path": ".github/workflows/pr-check.yml",
+    "line": 24
+   }
+  },
+  {
+   "name": "deploy-pr-ai-staging",
+   "what": "Per-PR deploy to ai-staging only when the PR carries the pr-deploy label",
+   "source": {
+    "path": ".github/workflows/pr-check.yml",
+    "line": 119
+   }
+  },
+  {
+   "name": "pr-title-checker",
+   "what": "Enforces PR title regex; failing adds label incorrect-pr-title; bypass with title-exception label",
+   "source": {
+    "path": ".github/pr-title-checker-config.json",
+    "line": 7
+   }
+  },
+  {
+   "name": "codeql",
+   "what": "CodeQL security scanning",
+   "source": {
+    "path": ".github/workflows/codeql.yml",
+    "line": 52
+   }
+  },
+  {
+   "name": "claude-pr-review",
+   "what": "Claude AI review rewrites the PR description with a decision table (non-draft PRs to main/develop/master)",
+   "source": {
+    "path": ".github/workflows/pr-review-claude-ai.yml",
+    "line": 53
+   }
+  },
+  {
+   "name": "labeler",
+   "what": "Path-based PR labeling",
+   "source": {
+    "path": ".github/workflows/labeler.yml",
+    "line": 15
+   }
+  },
+  {
+   "name": "release-promotion",
+   "what": "Pushes to main deploy dev then staging; release/* branches deploy release, beta/europebeta, then prod/canada/europe",
+   "source": {
+    "path": ".github/workflows/main.yml",
+    "line": 28
+   }
+  }
+ ],
+ "experts": [
+  {
+   "name": "da-add-env-var",
+   "kind": "skill",
+   "use_when": "Adding or exposing a new environment variable or credential to the degreed-assistant deployment (Helm values, workflows, app config).",
+   "source": {
+    "path": ".claude/skills/da-add-env-var/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "fix-vuln-ticket",
+   "kind": "skill",
+   "use_when": "Fixing a Jira container vulnerability (CVE) ticket for dg-assistant-backend, e.g. a PD-xxxxx security ticket.",
+   "source": {
+    "path": ".claude/skills/fix-vuln-ticket/SKILL.md",
+    "line": 3
+   }
+  }
+ ],
+ "rules": [
+  {
+   "rule": "Name PR titles like 'AIDATASCI-1234: Text here' so they match ^\\[?(PD|AIDATASCI|DV)-[0-9]+ (case-insensitive).",
+   "source": {
+    "path": ".github/pr-title-checker-config.json",
+    "line": 14
+   }
+  },
+  {
+   "rule": "Write every endpoint as async def, never a sync function.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 105
+   }
+  },
+  {
+   "rule": "Wrap every endpoint with @tracer.wrap() using service \"degreed-assistant\" for DataDog APM.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 106
+   }
+  },
+  {
+   "rule": "Validate request bodies with Pydantic models.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 108
+   }
+  },
+  {
+   "rule": "Log via get_logger(__name__) with log_info/log_error/log_debug/log_warn.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 107
+   }
+  },
+  {
+   "rule": "Read config such as keys and URLs from environment variables.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 115
+   }
+  },
+  {
+   "rule": "Use Redis connection pooling as configured in backend/config/app_config.py.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 121
+   }
+  },
+  {
+   "rule": "Keep the hexagonal layering: api/ adapters, genai/ domain, storage/ ports, with FastAPI Depends injection.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 83
+   }
+  },
+  {
+   "rule": "Put new tests in tests/ as test_*.py and rely on the auto-use conftest fixtures instead of re-mocking Redis or ddtrace.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 177
+   }
+  },
+  {
+   "rule": "Run ruff format and ruff check on backend/ and tests/ before commit; PEP 8, snake_case.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 208
+   }
+  },
+  {
+   "rule": "Add new env vars per devops/infra/environments/README.md and make deploy-dev, deploy-pr-ai-staging and deploy-staging in pr-check.yml pass any new secret.",
+   "source": {
+    "path": ".claude/skills/da-add-env-var/SKILL.md",
+    "line": 90
+   }
+  }
+ ],
+ "browser_verify": {
+  "how": "No browser or e2e verification documented. CLAUDE.md lists running the server locally with uvicorn backend.application:app --reload (needs local Redis), health checks at /dgassistant/healthcheck and /dgassistant/readiness; adding the pr-deploy label to a PR deploys it to pr-<N>.dgassistant-api.degreed.dev.",
+  "source": {
+   "path": "CLAUDE.md",
+   "line": 34
+  }
+ },
+ "never": [
+  {
+   "rule": "Never use print(); use the logger helpers.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 107
+   }
+  },
+  {
+   "rule": "Never hardcode API keys or URLs.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 115
+   }
+  },
+  {
+   "rule": "Never remove the /dgassistant root path (required for API gateway routing).",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 200
+   }
+  },
+  {
+   "rule": "Never remove SkipHealthFilter (prevents DataDog quota exhaustion from K8s probes).",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 202
+   }
+  },
+  {
+   "rule": "Never modify CORS in application.py without security review.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 203
+   }
+  },
+  {
+   "rule": "Never commit .env (contains secrets).",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 204
+   }
+  },
+  {
+   "rule": "Never re-mock get_redis_client or ddtrace.tracer in tests; conftest handles them.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 177
+   }
+  },
+  {
+   "rule": "Never put a credential value in any file; credentials live only in GitHub Environment secrets.",
+   "source": {
+    "path": ".claude/skills/da-add-env-var/SKILL.md",
+    "line": 24
+   }
+  }
+ ]
+}

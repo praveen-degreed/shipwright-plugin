@@ -1,0 +1,467 @@
+{
+ "repo": "Degreed",
+ "base_branch": "main",
+ "pr_title_pattern": "^(\\[?(AB|LI|INT|INFRA|CLI|BEN|ACA|LMP|PD|INFR|DV|DS|ACMDV|PRODA|DENG|DE|DEGASSIST|AIDATASCI|EEDEV)-[0-9]+|Pulling refs)",
+ "branch_naming": "",
+ "gates": [
+  {
+   "name": "build-mac",
+   "cmd": "dotnet build trunk/Degreed.Mac.slnf",
+   "cwd": ".",
+   "what": "Build the solution filter on macOS/Linux (Degreed.sln minus the two net472 web shells).",
+   "affected_only": false,
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 28
+   },
+   "auto": true
+  },
+  {
+   "name": "unit-tests",
+   "cmd": "dotnet test trunk/<Project>.Tests",
+   "cwd": ".",
+   "what": "Run xUnit tests for the most relevant *.Tests or *.Unit project(s) touched; prefer dotnet test over ./dg.ps1 t.",
+   "affected_only": true,
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 46
+   },
+   "auto": false
+  },
+  {
+   "name": "architecture-tests",
+   "cmd": "dotnet test trunk/Degreed.Architecture.Test.Unit",
+   "cwd": ".",
+   "what": "Architecture tests; enforce Mac.slnf and the net472 holdout list stay in sync and module shape. (command inferred from CLAUDE.md:63, which names the project but does not give the command)",
+   "affected_only": false,
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 63
+   },
+   "auto": true
+  },
+  {
+   "name": "sqldb-build",
+   "cmd": "dotnet tool restore && dotnet build Degreed.SqlDb/Degreed.SqlDb.sqlproj -c Release",
+   "cwd": "trunk",
+   "what": "Build the database project (dacpac) on any platform; use dotnet sqlpackage, never bare sqlpackage.",
+   "affected_only": true,
+   "source": {
+    "path": "docs/local-development-setup.md",
+    "line": 78
+   },
+   "auto": false
+  },
+  {
+   "name": "db-add-migration",
+   "cmd": "./dg.ps1 db-add-migration",
+   "cwd": "trunk",
+   "what": "ACTION, not a check: creates a migration after a table schema change",
+   "affected_only": true,
+   "source": {
+    "path": "trunk/Degreed.SqlDb/CLAUDE.md",
+    "line": 205
+   },
+   "auto": false
+  },
+  {
+   "name": "db-verify-docker",
+   "cmd": "./dg.ps1 db-verify-docker",
+   "cwd": "trunk",
+   "what": "Build dacpac and compare schema against the Docker SQL Server without deploying. (needs Docker; run only when the change touches SQL or EF)",
+   "affected_only": true,
+   "source": {
+    "path": "docs/local-development-setup.md",
+    "line": 91
+   },
+   "auto": false
+  },
+  {
+   "name": "ef-test",
+   "cmd": "./dg.ps1 ef-test",
+   "cwd": "trunk",
+   "what": "EF Core integration tests against Docker SQL Server containers. (needs Docker; run only when the change touches SQL or EF)",
+   "affected_only": true,
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 47
+   },
+   "auto": false
+  },
+  {
+   "name": "composites-tests",
+   "cmd": "dotnet test Degreed.Composites/Degreed.Composites.Application.Unit",
+   "cwd": "trunk",
+   "what": "Composites behaviour tests (CompositesDeploymentScriptTests must pass after a Composites migration).",
+   "affected_only": true,
+   "source": {
+    "path": "trunk/Degreed.Composites/CLAUDE.md",
+    "line": 156
+   },
+   "auto": false
+  },
+  {
+   "name": "rmc-full-merge-check",
+   "cmd": "./dg.ps1 rmc",
+   "cwd": "trunk",
+   "what": "Full local merge validation (build + all tests); Windows only. (Windows only)",
+   "affected_only": false,
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 34
+   },
+   "auto": false
+  }
+ ],
+ "ci_only": [
+  {
+   "name": "Default merge check / backend PR validation",
+   "what": "Required status check on main (with Degreed.Web.Backend.PR and three frontend PR checks); Default merge check is the schema-compare job in pr-validation-database.yml.",
+   "source": {
+    "path": "docs/gate-policy.md",
+    "line": 22
+   }
+  },
+  {
+   "name": "Backend Unit Tests (Linux)",
+   "what": "Builds a UnitTests.slnf of all *.Unit projects plus Degreed.InternalTools.Web.Tests from Mac.slnf and runs dotnet test on a Linux runner for PRs to main/release/*.",
+   "source": {
+    "path": ".github/workflows/pr-validation-backend-linux.yml",
+    "line": 83
+   }
+  },
+  {
+   "name": "PR Title Checker",
+   "what": "Fails PRs whose title does not start with a Jira key (e.g. 'PD-123: Text'); labels incorrect-title; bypass with title-exception label.",
+   "source": {
+    "path": ".github/pr-title-checker-config.json",
+    "line": 7
+   }
+  },
+  {
+   "name": "Security Gate",
+   "what": "AI security review on non-draft PRs (opened/ready_for_review/reopened), skipping docs/markdown-only changes.",
+   "source": {
+    "path": ".github/workflows/pr-security-review.yml",
+    "line": 1
+   }
+  },
+  {
+   "name": "Database Build and Test",
+   "what": "Schema-compare deploy to a container, DB approval tests, DB integration tests and Composites tests for SqlDb/Data changes.",
+   "source": {
+    "path": ".github/workflows/pr-validation-database.yml",
+    "line": 214
+   }
+  },
+  {
+   "name": "Require Sprint Deploy Script",
+   "what": "On release/* PRs, SQL object or migration changes need a matching trunk/Database/Sprints/{year}/{version} script.",
+   "source": {
+    "path": ".github/workflows/pr-validation-sprint-deploy-script.yml",
+    "line": 3
+   }
+  },
+  {
+   "name": "Required review",
+   "what": "Requires database+devops teams for trunk/Degreed.SqlDb/** and dotnet-migration+devops for trunk/Degreed.Common/**.",
+   "source": {
+    "path": ".github/workflows/required-approvers.yml",
+    "line": 15
+   }
+  },
+  {
+   "name": "Bot Approval Guard",
+   "what": "Fails unless a non-bot reviewer approved on the PR's current head commit; a push invalidates prior approvals.",
+   "source": {
+    "path": ".github/workflows/bot-approval-guard.yml",
+    "line": 21
+   }
+  },
+  {
+   "name": "Agents: Build and test (CI)",
+   "what": "Runs Degreed.Agents.Tests and Degreed.AgentService.Tests on changes to agents, Mcp, DependencyInjection or Directory.Packages.props; needs Azure credentials for ContainerTests.",
+   "source": {
+    "path": ".github/workflows/agents-pr.yml",
+    "line": 1
+   }
+  },
+  {
+   "name": "Validate Elastic Migrations",
+   "what": "Validates changed trunk/Database/ElasticSearch/Sprints files via DbUp Elastic.Validate.",
+   "source": {
+    "path": ".github/workflows/pr-validation-elastic-migrations.yml",
+    "line": 41
+   }
+  },
+  {
+   "name": "Claude Assistant",
+   "what": "Runs Claude Code action when @claude is mentioned in an issue, issue comment or PR review comment.",
+   "source": {
+    "path": ".github/workflows/claude-ai-integration.yml",
+    "line": 19
+   }
+  }
+ ],
+ "experts": [
+  {
+   "name": "dg-pr-review",
+   "kind": "skill",
+   "use_when": "Review a GitHub PR for code quality, SOLID and codebase consistency (explicit /dg-pr-review).",
+   "source": {
+    "path": ".claude/skills/dg-pr-review/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "dg-wip-review",
+   "kind": "skill",
+   "use_when": "Review the full branch delta (committed, staged, unstaged) against base before opening a PR.",
+   "source": {
+    "path": ".claude/skills/dg-wip-review/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "dg-maestro-review",
+   "kind": "skill",
+   "use_when": "Review changes on the Maestro surface (aicoach schema, Coach/Quiz/Roleplay controllers, DgMaestro); preferred over dg-pr-review there.",
+   "source": {
+    "path": "trunk/CLAUDE.md",
+    "line": 7
+   }
+  },
+  {
+   "name": "dg-jira-to-pr",
+   "kind": "skill",
+   "use_when": "Take a Jira ticket to a reviewed draft PR (explicit /dg-jira-to-pr).",
+   "source": {
+    "path": ".claude/skills/dg-jira-to-pr/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "dg-format",
+   "kind": "skill",
+   "use_when": "Format C# and SQL to Degreed house style.",
+   "source": {
+    "path": ".claude/skills/dg-format/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "dg-tsql-formatting",
+   "kind": "skill",
+   "use_when": "Writing, editing or reviewing .sql files in Degreed.SqlDb.",
+   "source": {
+    "path": ".claude/skills/dg-tsql-formatting/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "sql-approval-tests",
+   "kind": "skill",
+   "use_when": "Creating T-SQL approval tests under Database/SQL/ApprovalTests.",
+   "source": {
+    "path": ".claude/skills/sql-approval-tests/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "database-deployment",
+   "kind": "skill",
+   "use_when": "Assembling or verifying a sprint's deployment scripts under trunk/Database/Sprints.",
+   "source": {
+    "path": ".claude/skills/database-deployment/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "dg-nuget-versioning",
+   "kind": "skill",
+   "use_when": "Bumping or publishing in-repo NuGet packages (Degreed.Foundation*, Nuget.sln libraries).",
+   "source": {
+    "path": ".claude/skills/dg-nuget-versioning/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "dg-mcp-tool",
+   "kind": "skill",
+   "use_when": "Adding a new MCP tool under trunk/Degreed.Web.vNext/Mcp/Tools or fixing McpToolAnnotationsTests.",
+   "source": {
+    "path": ".claude/skills/dg-mcp-tool/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "dg-servicebus-consumer",
+   "kind": "skill",
+   "use_when": "Reading or writing Service Bus consumer code (IMessageConsumer<T>, ServiceBusConsumer, dead-lettering).",
+   "source": {
+    "path": ".claude/skills/dg-servicebus-consumer/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "composites-migration-to-dbup",
+   "kind": "skill",
+   "use_when": "Every time a Composites EF migration is added, re-added or removed.",
+   "source": {
+    "path": ".claude/rules/composites-migrations.md",
+    "line": 9
+   }
+  }
+ ],
+ "rules": [
+  {
+   "rule": "Treat the .sql files in trunk/Degreed.SqlDb as the schema source of truth; edit the object's .sql directly and never infer schema from EF models, migrations or the Database/ dir.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 40
+   }
+  },
+  {
+   "rule": "After a table schema change run ./dg.ps1 db-add-migration from trunk/; do not generate migrations for procs, views or functions.",
+   "source": {
+    "path": "trunk/Degreed.SqlDb/CLAUDE.md",
+    "line": 205
+   }
+  },
+  {
+   "rule": "Never use naked inserts or selects, TBL_/SP_ prefixes, and give constraints explicit Prefix_Schema_Table_Column names in SQL.",
+   "source": {
+    "path": "trunk/Degreed.SqlDb/CLAUDE.md",
+    "line": 143
+   }
+  },
+  {
+   "rule": "Declare and bump package versions in the area's Directory.Packages.props (Central Package Management); never put Version= inline in a .csproj.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 57
+   }
+  },
+  {
+   "rule": "Give every new async method a last parameter 'CancellationToken cancellationToken = default' and forward it to every awaited call that accepts one.",
+   "source": {
+    "path": "trunk/CLAUDE.md",
+    "line": 29
+   }
+  },
+  {
+   "rule": "Log with Microsoft.Extensions.Logging and never log sensitive data.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 58
+   }
+  },
+  {
+   "rule": "Put new code in an existing project; do not scaffold a new service or .csproj unilaterally (new services need architecture/platform sign-off).",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 59
+   }
+  },
+  {
+   "rule": "Do not edit Degreed.Foundation in place expecting consumers to pick it up; bump and publish its NuGet package via the versioning skill.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 17
+   }
+  },
+  {
+   "rule": "Route async decoupled work through ServiceBus (EventHub only for specific event-ingestion paths) and use repository pattern with EF plus stored procedures.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 55
+   }
+  },
+  {
+   "rule": "Run the composites-migration-to-dbup skill in the same change as any Composites EF migration and ensure CompositesDeploymentScriptTests passes.",
+   "source": {
+    "path": ".claude/rules/composites-migrations.md",
+    "line": 9
+   }
+  },
+  {
+   "rule": "Use PR titles of the form 'PD-123: Text here' starting with a Jira key.",
+   "source": {
+    "path": ".github/pr-title-checker-config.json",
+    "line": 13
+   }
+  },
+  {
+   "rule": "Use Maestro (aicoach) conventions for Maestro changes: CreatedDate/LastModifiedDate columns and EF Core first CRUD.",
+   "source": {
+    "path": "trunk/CLAUDE.md",
+    "line": 15
+   }
+  }
+ ],
+ "browser_verify": {
+  "how": "No browser verification flow for the app UI is documented here (frontend moved to fe-workspace); E2E is Cypress in trunk/Degreed.Web/CypressTests/, which has its own CLAUDE.md with authoring rules.",
+  "source": {
+   "path": "CLAUDE.md",
+   "line": 48
+  }
+ },
+ "never": [
+  {
+   "rule": "Do not add to the net472 holdouts trunk/Degreed.Operations.Web or trunk/Degreed.Web (Windows-only, legacy/dead code).",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 60
+   }
+  },
+  {
+   "rule": "Do not rely on residual frontend files in this repo; the frontend lives in fe-workspace.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 25
+   }
+  },
+  {
+   "rule": "Do not hand-write or hand-edit Composites migration scripts or composites/Tables/*.sql files; rerun the skill.",
+   "source": {
+    "path": ".claude/rules/composites-migrations.md",
+    "line": 16
+   }
+  },
+  {
+   "rule": "Do not run bare sqlpackage; always invoke it as dotnet sqlpackage.",
+   "source": {
+    "path": "docs/local-development-setup.md",
+    "line": 82
+   }
+  },
+  {
+   "rule": "Do not start coding a new MCP tool until its design brief is signed off, and do not treat McpToolAnnotationsTests green as proof annotations are correct.",
+   "source": {
+    "path": ".claude/rules/mcp-tools.md",
+    "line": 35
+   }
+  },
+  {
+   "rule": "Do not invent NuGet package versions; publish first and use the real run number.",
+   "source": {
+    "path": ".claude/skills/dg-nuget-versioning/SKILL.md",
+    "line": 22
+   }
+  },
+  {
+   "rule": "Do not rely on a bot or app account approval to satisfy a required human review.",
+   "source": {
+    "path": "docs/gate-policy.md",
+    "line": 47
+   }
+  },
+  {
+   "rule": "Do not use ./dg.ps1 build, t, rmc or b-ci on macOS/Linux; they only work on Windows.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 34
+   }
+  }
+ ]
+}

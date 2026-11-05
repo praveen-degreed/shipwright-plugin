@@ -7,6 +7,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
+    shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
     shipwright repos                              where the Degreed repos are on this machine
@@ -362,6 +363,88 @@ def lint_research(r: dict, roots: dict) -> list:
     return p
 
 
+PLAYBOOK_LISTS = ("gates", "ci_only", "experts", "rules", "never")
+
+
+def lint_playbook(pb: dict, root) -> list:
+    """A repo playbook: gates, experts and rules, each tied to a real file and line in that repo."""
+    p = []
+    if not isinstance(pb, dict):
+        return ["the playbook must be a JSON object"]
+    repo = pb.get("repo")
+    if not repo:
+        return ["missing 'repo'"]
+    if not pb.get("base_branch"):
+        p.append("missing 'base_branch'")
+    if pb.get("pr_title_pattern"):
+        try:
+            re.compile(pb["pr_title_pattern"])
+        except re.error as e:
+            p.append("pr_title_pattern is not a valid regex: %s" % e)
+    roots = {repo: root}
+    for kind in PLAYBOOK_LISTS:
+        for i, item in enumerate(pb.get(kind) or []):
+            where = "%s %d" % (kind, i)
+            if kind == "gates":
+                if not item.get("name") or not item.get("cmd"):
+                    p.append("%s needs a name and a cmd" % where)
+                elif re.search(r"(password|passwd|api_?key|token|secret)\s*[=:]|bearer\s+\S|://[^/\s]*:[^/\s@]*@", item["cmd"], re.IGNORECASE):
+                    p.append("%s: a command must not carry credentials" % where)
+                elif re.search(r"\b(push|publish|deploy|merge)\b", item["cmd"]):
+                    p.append("%s: a gate must not push, publish, deploy or merge" % where)
+            elif not (item.get("rule") or item.get("name")):
+                p.append("%s has no text" % where)
+            src = item.get("source") or {}
+            if not src.get("path"):
+                p.append("%s cites no source" % where)
+            else:
+                p += _check_ref({"repo": repo, "path": src["path"], "line": src.get("line")}, roots, where)
+    if not pb.get("gates"):
+        p.append("no gates: a playbook with nothing to run locally is not useful (say why in ci_only)")
+    bv = pb.get("browser_verify") or {}
+    if bv.get("how") and (bv.get("source") or {}).get("path"):
+        p += _check_ref({"repo": repo, "path": bv["source"]["path"], "line": bv["source"].get("line")}, roots, "browser_verify")
+    return p
+
+
+def playbook_warnings(pb: dict, root) -> list:
+    """Soft check: a gate's command should appear within 3 lines of the line it cites. A miss is a warning, not a rejection
+    (a command may be assembled from scripts), so a person looks at it."""
+    out = []
+    for i, g in enumerate(pb.get("gates") or []):
+        src = g.get("source") or {}
+        try:
+            lines = (Path(root) / src["path"]).read_text("utf8", "replace").splitlines()
+            near = " ".join(lines[max(0, src["line"] - 4): src["line"] + 3])
+        except (OSError, KeyError, TypeError):
+            continue
+        words = (g.get("cmd") or "").split()[:2]
+        if words and not all(w in near for w in words):
+            out.append("gate %d (%s): %r is not near %s:%s" % (i, g.get("name"), " ".join(words), src.get("path"), src.get("line")))
+    return out
+
+
+def playbook_for(repo_dir) -> dict:
+    """The playbook shipped for the repo a directory belongs to (works from a worktree), or {}."""
+    names = []
+    try:
+        url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=repo_dir, capture_output=True, text=True).stdout.strip()
+        if url:
+            names.append(url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git"))
+        r = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=repo_dir, capture_output=True, text=True)
+        common = Path(repo_dir, r.stdout.strip()).resolve()
+        names.append(common.parent.name if common.name == ".git" else common.name.removesuffix(".git"))
+    except (OSError, ValueError):
+        pass
+    for name in names:
+        f = Path(__file__).resolve().parent.parent / "playbooks" / ("%s.json" % name)
+        try:
+            return json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+    return {}
+
+
 def render_report_md(r: dict) -> str:
     def lst(items):
         return "\n".join("- " + i for i in items) or "- none"
@@ -506,8 +589,15 @@ def _task_cmd(a: list) -> int:
             raise ValueError("--kind is bug or feature")
         scope = [x for i, x in enumerate(a) if i and a[i - 1] == "--scope"]
         gates = dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--gate" and "=" in x)
-        ts.save(Path.cwd(), ts.new_task(a[2], kind, scope, gates, "--ui" in a, "--research" in a))
-        print("task %s (%s) started in %s; scope %s; gates %s" % (a[2], kind, Path.cwd(), scope or "any", sorted(gates) or "none"))
+        pb = playbook_for(Path.cwd())
+        if not gates and pb:
+            gates = {g["name"]: g["cmd"] for g in pb.get("gates", []) if g.get("auto", "<" not in g["cmd"] and not g.get("affected_only"))}
+        t = ts.new_task(a[2], kind, scope, gates, "--ui" in a, "--research" in a)
+        if pb:
+            t["playbook"] = pb["repo"]
+            t["pr_title_pattern"] = pb.get("pr_title_pattern", "")
+        ts.save(Path.cwd(), t)
+        print("task %s (%s) started in %s; scope %s; gates %s%s" % (a[2], kind, Path.cwd(), scope or "any", sorted(gates) or "none", "; playbook %s" % pb["repo"] if pb else "; no playbook for this repo"))
         return 0
     root, t = ts.find_task(Path.cwd())
     if not t:
@@ -640,6 +730,9 @@ def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main
         raise ValueError("the task is not done (shipwright task done)")
     if not title.startswith(t["ticket"]):
         raise ValueError("the title must start with the ticket key, e.g. '%s: ...'" % t["ticket"])
+    pat = t.get("pr_title_pattern")
+    if pat and not re.search(pat, title):
+        raise ValueError("the title %r does not match this repo's PR title rule %s" % (title, pat))
     branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
     if branch in ("main", "master", "develop") or branch.startswith("release/"):
         raise ValueError("refusing to open a PR from the protected branch %s" % branch)
@@ -824,6 +917,36 @@ def main(argv: list) -> int:
             return 0
         if a[:1] == ["task"]:
             return _task_cmd(a)
+        if a[:2] == ["playbook", "check"] and len(a) >= 3:
+            try:
+                pb = json.loads(Path(a[2]).read_text())
+            except (OSError, ValueError) as e:
+                print("not a readable playbook: %s" % e, file=sys.stderr)
+                return 1
+            root = _arg(a, "--root") or find_repos().get(pb.get("repo", ""))
+            if not root:
+                print("no checkout for repo %r: pass --root PATH" % pb.get("repo"), file=sys.stderr)
+                return 1
+            problems = lint_playbook(pb, root)
+            if problems:
+                print("the playbook is not ready:", file=sys.stderr)
+                for x in problems:
+                    print("  - " + x, file=sys.stderr)
+                return 1
+            print("accepted: %s (%d gates, %d experts, %d rules)" % (pb["repo"], len(pb["gates"]), len(pb.get("experts", [])), len(pb.get("rules", []))))
+            for w in playbook_warnings(pb, root):
+                print("  warning: " + w)
+            return 0
+        if a[:2] == ["playbook", "show"]:
+            pb = playbook_for(Path(_arg(a, "--dir") or Path.cwd()))
+            if not pb:
+                print("no playbook for this repo", file=sys.stderr)
+                return 1
+            print("%s (base %s; PR title %s)" % (pb["repo"], pb["base_branch"], pb.get("pr_title_pattern") or "no rule"))
+            for k in PLAYBOOK_LISTS:
+                for it in pb.get(k, []):
+                    print("  [%s] %s%s" % (k, it.get("name") or it.get("rule"), ": " + it["cmd"] if it.get("cmd") else (" - " + it["rule"] if it.get("name") and it.get("rule") else "")))
+            return 0
         if a[:2] == ["lesson", "add"]:
             add_lesson(_arg(a, "--text", ""), _arg(a, "--source", ""), _arg(a, "--by", ""))
             print("lesson saved")

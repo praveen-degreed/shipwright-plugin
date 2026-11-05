@@ -1,0 +1,404 @@
+{
+ "repo": "fe-workspace",
+ "base_branch": "main",
+ "pr_title_pattern": "(?i)^(\\[?(AB|LI|INT|INFRA|CLI|BEN|ACA|LMP|PD|INFR|DV|DS|ACMDV|PRODA|DENG|DE|DEGASSIST|AIDATASCI)-[0-9]+|Pulling refs)",
+ "branch_naming": "",
+ "gates": [
+  {
+   "name": "jest-targeted",
+   "cmd": "npx jest --config <config-path> --no-coverage --forceExit --testPathPatterns=\"<changed spec paths>\"",
+   "cwd": ".",
+   "what": "Targeted Jest on changed specs only; config is apps/lxp/jest.config.dev.mts for apps/lxp specs, else <lib-root>/jest.config.mts (wrong config silently reports 'No tests found')",
+   "affected_only": true,
+   "source": {
+    "path": "kb/repo-instructions/project-commands.md",
+    "line": 24
+   }
+  },
+  {
+   "name": "lint-project",
+   "cmd": "nx lint <project-name>",
+   "cwd": ".",
+   "what": "Lint only the Nx projects you touched (includes a11y template rules and @nx/enforce-module-boundaries)",
+   "affected_only": true,
+   "source": {
+    "path": "kb/repo-instructions/project-commands.md",
+    "line": 67
+   }
+  },
+  {
+   "name": "build-affected",
+   "cmd": "nx affected -t build",
+   "cwd": ".",
+   "what": "Run once at the very end of the change; builds only affected projects",
+   "affected_only": true,
+   "source": {
+    "path": "kb/repo-instructions/project-commands.md",
+    "line": 55
+   }
+  },
+  {
+   "name": "build-lxp",
+   "cmd": "npm run build:lxp",
+   "cwd": ".",
+   "what": "Build app-lxp (the LXP PR gate builds it this way when app-lxp is affected)",
+   "affected_only": false,
+   "source": {
+    "path": ".github/workflows/lxp-pr-validation.yml",
+    "line": 52
+   }
+  },
+  {
+   "name": "test-lxp-ci",
+   "cmd": "npm run test:lxp:ci",
+   "cwd": ".",
+   "what": "Full app-lxp test run as CI does it; deliberate full sweep only, not for local iteration",
+   "affected_only": false,
+   "source": {
+    "path": ".github/workflows/lxp-pr-validation.yml",
+    "line": 57
+   }
+  },
+  {
+   "name": "commit-msg",
+   "cmd": "npx --no-install commitlint -V --edit .git/COMMIT_EDITMSG",
+   "cwd": ".",
+   "what": "Commit message must be conventional with a mandatory scope (husky commit-msg hook runs commitlint)",
+   "affected_only": false,
+   "source": {
+    "path": ".husky/commit-msg",
+    "line": 7
+   },
+   "auto": false
+  }
+ ],
+ "ci_only": [
+  {
+   "name": "format-check",
+   "what": "npx nx format:check runs in CI; locally formatting is applied by lint-staged prettier at commit time, do not run it as a check",
+   "source": {
+    "path": ".github/workflows/cicd-pr.yml",
+    "line": 55
+   }
+  },
+  {
+   "name": "affected-lint-test",
+   "what": "nx affected -t lint (excl. tag:skip-lint) and nx affected -t test e2e-ci (excl. tag:skip-test) across affected projects",
+   "source": {
+    "path": ".github/workflows/cicd-pr.yml",
+    "line": 58
+   }
+  },
+  {
+   "name": "affected-build",
+   "what": "Production build of affected deployable apps and nx affected -t build of other affected libs/apps, no cache",
+   "source": {
+    "path": ".github/workflows/cicd-pr.yml",
+    "line": 85
+   }
+  },
+  {
+   "name": "lxp-pr-validation",
+   "what": "If app-lxp is affected: npm run build:lxp then npm run test:lxp:ci on a hosted runner (app-lxp is tagged skip-build/skip-test so cicd-pr does not cover it)",
+   "source": {
+    "path": ".github/workflows/lxp-pr-validation.yml",
+    "line": 2
+   }
+  },
+  {
+   "name": "pr-title-checker",
+   "what": "PR title must start with a Jira key like 'PD-123: Text'; label title-exception bypasses",
+   "source": {
+    "path": ".github/pr-title-checker-config.json",
+    "line": 5
+   }
+  },
+  {
+   "name": "claude-pr-review",
+   "what": "Automated 7-pass Claude review (styling, angular, a11y, security, quality, tests, apollo) on non-draft PRs to main; /review comment re-runs it",
+   "source": {
+    "path": ".github/workflows/claude-pr-review.yml",
+    "line": 49
+   }
+  },
+  {
+   "name": "codeql",
+   "what": "CodeQL code scanning workflow",
+   "source": {
+    "path": ".github/workflows/codeql.yml",
+    "line": 1
+   }
+  }
+ ],
+ "experts": [
+  {
+   "name": "angular-expert",
+   "kind": "agent",
+   "use_when": "Implementing or refactoring any Angular/TypeScript code, specs included; verifies with targeted Jest and lint",
+   "source": {
+    "path": ".claude/agents/angular-expert.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "apollo-expert",
+   "kind": "agent",
+   "use_when": "Plan mode to pick Apollo components before building UI, review mode on changed file paths after building (read-only)",
+   "source": {
+    "path": ".claude/agents/apollo-expert.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "pm-expert",
+   "kind": "agent",
+   "use_when": "Requirements are fuzzy; returns clarifying questions before design or component work",
+   "source": {
+    "path": ".claude/agents/pm-expert.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "browser-verify",
+   "kind": "agent",
+   "use_when": "User-invoked: see a change working in the real LXP app, verify against designs or acceptance criteria",
+   "source": {
+    "path": ".claude/agents/browser-verify.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "fe-review",
+   "kind": "skill",
+   "use_when": "Review the local diff against Angular, Tailwind, a11y and Apollo standards, or pull and fix a PR's bot review comments",
+   "source": {
+    "path": ".claude/skills/fe-review/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "dgx-test-runner",
+   "kind": "skill",
+   "use_when": "Any request to run unit tests; picks the right Jest config",
+   "source": {
+    "path": ".claude/skills/dgx-test-runner/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "apollo-usage",
+   "kind": "skill",
+   "use_when": "Using an Apollo design system component; locates docs, demos and source",
+   "source": {
+    "path": ".claude/skills/apollo-usage/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "dgx-a11y-warn",
+   "kind": "skill",
+   "use_when": "Accessibility gut check on a Jira ticket or description before implementation",
+   "source": {
+    "path": ".claude/skills/dgx-a11y-warn/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "fe-security-fix",
+   "kind": "skill",
+   "use_when": "Triage and fix security tickets, Dependabot alerts or CodeQL alerts",
+   "source": {
+    "path": ".claude/skills/fe-security-fix/SKILL.md",
+    "line": 3
+   }
+  },
+  {
+   "name": "proto",
+   "kind": "skill",
+   "use_when": "Building prototypes or templates in libs/lxp/features/proto",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 99
+   }
+  }
+ ],
+ "rules": [
+  {
+   "rule": "Read kb/repo-instructions/lifecycle.md and kb/repo-instructions/standards/angular.md before starting any work.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 16
+   }
+  },
+  {
+   "rule": "Delegate implementation to sub-agents (angular-expert); the main thread orchestrates and only makes genuinely trivial single-file edits itself.",
+   "source": {
+    "path": "kb/repo-instructions/lifecycle.md",
+    "line": 3
+   }
+  },
+  {
+   "rule": "Meet WCAG 2.2 AA with zero @angular-eslint/template a11y lint errors or warnings in new code.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 71
+   }
+  },
+  {
+   "rule": "Do not set standalone: true or an explicit OnPush in Angular decorators (both are defaults in v22); use signals, input()/output()/model(), and signal queries instead of decorators.",
+   "source": {
+    "path": "kb/repo-instructions/standards/angular.md",
+    "line": 13
+   }
+  },
+  {
+   "rule": "Use Tailwind in the template with no component stylesheets, no ngClass or ngStyle (use class/style bindings).",
+   "source": {
+    "path": "kb/repo-instructions/standards/angular.md",
+    "line": 34
+   }
+  },
+  {
+   "rule": "Use Signal Forms (@angular/forms/signals) for new forms; do not write new reactive or template-driven forms and do not add a ControlValueAccessor to Apollo controls.",
+   "source": {
+    "path": "kb/repo-instructions/standards/angular.md",
+    "line": 41
+   }
+  },
+  {
+   "rule": "Use Apollo components instead of hand-rolled markup or raw Angular Material, and keep a tw-reset ancestor for Apollo/Tailwind UI embedded in legacy pages.",
+   "source": {
+    "path": "kb/repo-instructions/standards/design.md",
+    "line": 33
+   }
+  },
+  {
+   "rule": "Inside one library import with relative paths only, and never deep-import past another library's barrel file.",
+   "source": {
+    "path": "kb/repo-instructions/standards/nx.md",
+    "line": 46
+   }
+  },
+  {
+   "rule": "Route user-facing strings through translateWithDefaults or the dgxTranslate pipe with the English default first; never put {{param}} placeholders in a default.",
+   "source": {
+    "path": "kb/repo-instructions/standards/i18n.md",
+    "line": 5
+   }
+  },
+  {
+   "rule": "Sanitize rich HTML with SanitizationService.sanitizeRichHtml(); do not use unsanitized innerHTML, bypassSecurityTrust*, or ElementRef.nativeElement DOM access.",
+   "source": {
+    "path": "kb/repo-instructions/standards/security.md",
+    "line": 7
+   }
+  },
+  {
+   "rule": "Write specs without NO_ERRORS_SCHEMA, CUSTOM_ELEMENTS_SCHEMA, or 'as any', and mock console output in tests.",
+   "source": {
+    "path": "kb/repo-instructions/standards/testing.md",
+    "line": 37
+   }
+  },
+  {
+   "rule": "Write commit messages as conventional commits with a required scope from the commitlint enum (product name, apollo, core, proto, tinymce, repo, release) and a body explaining why.",
+   "source": {
+    "path": ".commitlintrc.js",
+    "line": 46
+   }
+  },
+  {
+   "rule": "Start the PR title with a Jira key, for example 'PD-123: Text here'.",
+   "source": {
+    "path": ".github/pr-title-checker-config.json",
+    "line": 5
+   }
+  },
+  {
+   "rule": "Write code comments, commit messages, PR text and replies in Simplified Technical English (ASD-STE100).",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 60
+   }
+  }
+ ],
+ "browser_verify": {
+  "how": "Use the browser-verify agent (user-invoked): it drives the real LXP app headless with `npx playwright cli` (accessibility-tree snapshots first, screenshots only when visuals matter), reuses an authenticated session via the browser-session skill, and can compare against Figma. Playwright MCP is a last resort.",
+  "source": {
+   "path": ".claude/agents/browser-verify.md",
+   "line": 20
+  }
+ },
+ "never": [
+  {
+   "rule": "Never add an eslint-disable comment to silence an accessibility rule; fix the underlying issue.",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 72
+   }
+  },
+  {
+   "rule": "Never run nx test <project>, npm run test:lxp, nx run-many -t test --all, or nx affected -t test for local verification; use targeted Jest on the affected specs.",
+   "source": {
+    "path": "kb/repo-instructions/lifecycle.md",
+    "line": 170
+   }
+  },
+  {
+   "rule": "Never lint the whole workspace (nx run-many -t lint --all); lint only touched projects.",
+   "source": {
+    "path": "kb/repo-instructions/lifecycle.md",
+    "line": 172
+   }
+  },
+  {
+   "rule": "Never build mid-flight or with run-many --all; run a single nx affected -t build at the end.",
+   "source": {
+    "path": "kb/repo-instructions/lifecycle.md",
+    "line": 173
+   }
+  },
+  {
+   "rule": "Never run nx format:check or prettier manually; formatting is handled at commit time by lint-staged.",
+   "source": {
+    "path": "kb/repo-instructions/lifecycle.md",
+    "line": 174
+   }
+  },
+  {
+   "rule": "Never use Bash cat/grep/find/sed to read or edit files; use Read, Grep, Glob, Edit, Write.",
+   "source": {
+    "path": "kb/repo-instructions/lifecycle.md",
+    "line": 155
+   }
+  },
+  {
+   "rule": "Never treat 'No tests found' from Jest as a pass; it means the wrong config was chosen.",
+   "source": {
+    "path": "kb/repo-instructions/lifecycle.md",
+    "line": 176
+   }
+  },
+  {
+   "rule": "Never loop a failing gate more than twice; on the third failure stop and report what failed and what was tried.",
+   "source": {
+    "path": "kb/repo-instructions/lifecycle.md",
+    "line": 147
+   }
+  },
+  {
+   "rule": "Never hardcode API keys, tokens, passwords or connection strings in source.",
+   "source": {
+    "path": "kb/repo-instructions/standards/security.md",
+    "line": 13
+   }
+  },
+  {
+   "rule": "Never claim work is complete without running and reporting the real verification commands.",
+   "source": {
+    "path": "kb/repo-instructions/lifecycle.md",
+    "line": 127
+   }
+  }
+ ]
+}

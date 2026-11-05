@@ -26,7 +26,9 @@ implements stops verifying. Workers do the work; you decide what is true.
 - New idea: research (`shipwright:research`).
 - Plan (`shipwright:plan`) with one contract for all repos. **Stop for the human's approval in their own words**; record it with
   `shipwright task approve --by NAME ...` only after they said it.
-- Implement: for each repo in order, write a brief file `.shipwright/briefs/<n>-<what>.md` (problem, files in scope,
+- Implement: run `shipwright playbook show` in each repo worktree: it lists that repo's gates (loaded into the task by `task init`),
+  the experts to use, the rules a change must follow and what never to do, each cited to a file. Put the relevant rules and
+  experts into every brief. For each repo in order, write a brief file `.shipwright/briefs/<n>-<what>.md` (problem, files in scope,
   interfaces, the acceptance criteria it serves, the exact check commands, non-goals), then spawn the `implementer` with
   "Read <brief> and do exactly what it says". Bugs: the failing test comes first and must fail
   (`shipwright task repro-test PATH --run "<test command>"` refuses a test that already passes).

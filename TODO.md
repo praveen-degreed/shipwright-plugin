@@ -26,7 +26,8 @@ Learnings from PStack and EGM mapped to layers (see docs/design.md). Status as o
 - [ ] Thin driver (`driver/`, same repo) with Slack/Jira checkpoints for unattended runs
 - [ ] Live run of the chief on a real ticket
 - [ ] Live run 2: the later phases (skip-research, approve, implement, gates, review, finish) with the human's own words
-- [ ] Repo layering: call each repo's own reviewers, test runners, browser-verify
+- [x] Repo playbooks for fe-workspace, Degreed, degreed-coach-builder, degreed-assistant (gates, experts, rules, never, PR title rule, each cited to a file and line; `playbook check` verifies citations on disk and warns when a gate is not near its cited line; `task init` loads safe gates; `task pr` enforces the PR title rule). Drafted by read-only agents from each repo's own files; humans should review them.
+- [ ] Playbook review by each repo's owners, and refresh when repo files change
 - [ ] Evaluate the reviewer and skills with `claude plugin eval`
 - [ ] Managed-settings pack + install guide
 - [ ] Triage end to end on a real bug on staging (AIDATASCI-5418 waiting on the human's answers)

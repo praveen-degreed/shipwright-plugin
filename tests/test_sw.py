@@ -533,3 +533,50 @@ def test_agents_carry_the_verification_rules():
     assert "model: sonnet" in (a / "interrogator.md").read_text() and "model: opus" in (a / "independent-reviewer.md").read_text()
     for f in ("independent-reviewer.md", "interrogator.md", "chief.md"):
         assert "positive" in (a / f).read_text(), f
+
+
+def _pb(tmp_path):
+    (tmp_path / "README.md").write_text("a\nb\nc\n")
+    return {"repo": "r", "base_branch": "main", "pr_title_pattern": r"^PD-\d+: ",
+            "gates": [{"name": "unit", "cmd": "pytest -q", "source": {"path": "README.md", "line": 2}}],
+            "rules": [{"rule": "type everything", "source": {"path": "README.md", "line": 1}}]}
+
+
+def test_playbook_good_and_bad(tmp_path):
+    import copy
+    pb = _pb(tmp_path)
+    assert sw.lint_playbook(pb, tmp_path) == []
+    for mutate, needle in [
+        (lambda p: p["gates"][0].update(cmd="git push origin x"), "must not push"),
+        (lambda p: p["gates"][0]["source"].update(path="nope.md"), "does not exist"),
+        (lambda p: p["gates"][0]["source"].update(line=99), "past the end"),
+        (lambda p: p["rules"][0].pop("source"), "no source"),
+        (lambda p: p.update(gates=[]), "no gates"),
+        (lambda p: p.update(pr_title_pattern="("), "regex"),
+        (lambda p: p["gates"][0].update(cmd="curl -H token=abc"), "credentials"),
+    ]:
+        q = copy.deepcopy(pb)
+        mutate(q)
+        assert any(needle in x for x in sw.lint_playbook(q, tmp_path)), needle
+
+
+def test_task_init_loads_playbook_gates_and_pr_title_rule(tmp_path):
+    repo = tmp_path / "some-clone-name"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/degreed/degreed-assistant.git"], cwd=repo)
+    out = _cli(repo, "task", "init", "AIDATASCI-8", "--kind", "feature")
+    t = taskstate.find_task(repo)[1]
+    assert "playbook degreed-assistant" in out.stdout and t["playbook"] == "degreed-assistant"
+    assert "test" in t["gate_cmds"] and "test-file" not in t["gate_cmds"]  # a single-file command is not an automatic gate
+    t["status"] = "done"
+    with pytest.raises(ValueError):
+        sw.open_draft_pr(t, repo, "Pat", "fix the thing", run=lambda c, **k: subprocess.CompletedProcess(c, 0, stdout="feat\n", stderr=""))
+    assert "degreed-assistant" in _cli(repo, "playbook", "show").stdout
+
+
+def test_playbook_warns_when_a_gate_is_not_near_its_cited_line(tmp_path):
+    pb = _pb(tmp_path)
+    assert sw.playbook_warnings(pb, tmp_path)  # 'pytest -q' is not in README.md
+    (tmp_path / "README.md").write_text("run pytest -q here\n")
+    assert sw.playbook_warnings(pb, tmp_path) == []
