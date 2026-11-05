@@ -31,3 +31,24 @@ trims verification for tiny changes is on the todo.
 
 ## Not shown by this run
 A real repo with a playbook through to a finished change; a UI change (browser verification, Figma, UX critic); a cross-repo delivery; a real approver. Those need real tickets and people.
+
+---
+
+# Second simulation: a UI change in a real browser (same day)
+
+Same setup (throwaway repo, no remote, simulated approver `sim-approver`). **Task:** add a Save button to a static plan-card page: label, a `#status` live region that shows "Saved" on click, keyboard operable with a visible focus
+outline, and a look that matches design values in a file. The Figma values were SIMULATED (a person wrote them by hand) because the Figma MCP is not authenticated here; the browser, the design comparison and the UX review were real.
+
+**Ran with real agents:** `repo-mapper`, `plan-reviewer` (found one blocking issue: padding written as shorthand could not be matched to the design values; fixed before the human saw the plan), `test-author`, `implementer` (twice), `acceptance-verifier`
+(real Chromium via agent-browser, 7 criteria), `design-verifier` (computed styles vs the values file, 7 properties, 0 mismatches at 0px tolerance), `ux-critic`, `independent-reviewer`, `interrogator`. Final state `done`, blast radius level 5.
+
+**The review loop did its job:** both reviewers proved, with mutations, that the static unit tests still passed when the feature was broken. The chief sent that back as a fix brief; afterwards all 17 reported mutations failed the gate.
+
+**Checked independently afterwards:** in a fresh Chromium session the button's computed styles match the values (14px, 600, 8px/16px padding, rgb(26,115,232), 8px radius); Tab focuses the button with a solid 2px blue outline; Enter shows "Saved"; the new tests fail
+against the original files (8 failures) and pass now; the change is 10 lines of markup and CSS.
+
+**Cost:** about $3.50 (cumulative session cost; the driver no longer double-counts).
+
+**Finding:** the test-author wrote 238 test lines for a 10-line change and the fix round made it larger. Guidance on proportionality was added to the `test-author` agent.
+
+**Not shown:** a real Figma file, a real repo with a playbook, a cross-repo delivery, a real approver.

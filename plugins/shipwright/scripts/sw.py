@@ -6,7 +6,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright epic init|status|approve|next|set KEY   an epic's children, order and per-child state (the program view)
-    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|gates|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
     shipwright checkpoint --kind questions|plan|pr|blocked|access --title T --body-file F   hand a decision to the human (driver runs: the run stops here)
     shipwright pack check|status PACK.json         a cited repo knowledge pack (symbols verified near the cited line); status shows staleness
@@ -1062,12 +1062,7 @@ def _task_cmd(a: list) -> int:
             fh.write("- %s [%s] %s\n" % (datetime.date.today().isoformat(), ts.phase(t)[0], note))
         print("noted")
         return 0
-    elif sub == "evidence" and len(a) >= 3:
-        if not (Path(root) / a[2]).exists() and not Path(a[2]).exists():
-            raise ValueError("no such evidence file: %s" % a[2])
-        t.setdefault("evidence", []).append({"path": a[2], "note": _arg(a, "--note", "")})
     elif sub == "mark-ui":
-        t["ui"] = True
         t["verify"] = "full-stack" if ts.verify_mode(t) == "api" else "ui"
     elif sub == "access":
         by, env_url = _arg(a, "--by"), _arg(a, "--env")
@@ -1184,7 +1179,7 @@ def _task_cmd(a: list) -> int:
         print(open_draft_pr(t, root, _arg(a, "--by", ""), _arg(a, "--title", ""), _arg(a, "--base", "main")))
         return 0
     elif sub == "done":
-        ui_files = [] if t.get("ui") else changed_ui_files(t, root)
+        ui_files = [] if ts.verify_mode(t) in ("ui", "full-stack") else changed_ui_files(t, root)
         if ui_files:
             print("this branch changes UI files (%s%s) but the task is not a UI task, so nothing was verified in a browser.\n"
                   "Run `shipwright task mark-ui` (browser verification and UX review become required), or have the human record why it is not UI."
@@ -1228,8 +1223,6 @@ def pr_body(t: dict) -> str:
     lines += ["", "## Review", "- independent review: %s" % (t.get("review") or {}).get("verdict", "none")]
     if t.get("repro_test"):
         lines += ["", "## Failing test first", "- %s" % t["repro_test"]]
-    if t.get("evidence"):
-        lines += ["", "## Evidence"] + ["- %s %s" % (e["path"], e.get("note", "")) for e in t["evidence"]]
     lines += ["", "🤖 Generated with [Claude Code](https://claude.com/claude-code)"]
     return "\n".join(lines)
 

@@ -646,7 +646,7 @@ def test_task_done_refuses_a_ui_diff_without_ui_verification(tmp_path):
     (repo / "x.component.html").write_text("<div></div>")
     g("add", "-A")
     g("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "ui")
-    _cli(repo, "task", "init", "PD-1", "--kind", "feature")
+    _cli(repo, "task", "init", "PD-1", "--kind", "feature", "--verify", "api")  # started as a non-UI task
     r = _cli(repo, "task", "done")
     assert r.returncode == 1 and "changes UI files" in r.stderr
     assert _cli(repo, "task", "mark-ui").returncode == 0

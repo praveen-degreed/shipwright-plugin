@@ -12,7 +12,7 @@ Run the phases in order and stop at each checkpoint for the human. The hooks enf
 so the task is created first.
 
 0. **Create the task before anything else** (even before reading the ticket), in the current worktree or repo:
-   `shipwright task init KEY --kind feature` (or `--kind bug`; add `--ui` for a UI change; add `--research` only when the ticket brings a new capability, a new dependency or service, or the human asks what is available or best; most tickets do not; add `--gate name=command` for each
+   `shipwright task init KEY --kind feature` (or `--kind bug`; add `--verify ui` for a UI change (the repo's playbook usually sets it); add `--research` only when the ticket brings a new capability, a new dependency or service, or the human asks what is available or best; most tickets do not; add `--gate name=command` for each
    check the repo needs). If you do not yet know whether it is a bug, start with `feature` and re-run init with `--kind bug`
    once the ticket says so. Then follow what `shipwright task show` prints under "next": that line is the current phase.
 1. **Intake:** `shipwright triage start KEY` (Jira CLI; otherwise the Atlassian MCP). If the ticket cannot be read, ask the human
@@ -23,8 +23,7 @@ so the task is created first.
    Keep exploration cheap: read the repo's CLAUDE.md and only the files and callers the change touches; never sweep the repo.
 3. **Plan** with the `plan` skill. Checkpoint: the human approves the criteria in their own words.
 4. **Implement** with the `implement` skill (worktree, failing test first for bugs, gates, independent review).
-5. **UI change:** init with `--ui`; verify in a browser on staging (the repo's browser-verify agent or `agent-browser`, in a
-   session the human signed in to) and record `shipwright task evidence SCREENSHOT --note ...`.
+5. **Verify end to end:** a UI change is checked in a real browser (`acceptance-verifier`, `design-verifier` when there is a Figma link, `ux-critic`); a backend change with real requests (`api-verifier`). Every criterion needs a pass with evidence: `shipwright task criteria-check`, `design-check`, `ux-review`.
 6. **Hand-off:** summarise what changed, evidence and what was not checked. Only when the human asks, `shipwright task pr --by <their name> --title "KEY: ..."` opens a draft PR (task must be done).
 
 Rules that always hold: no merge, no deploy, no push to a protected branch, no credentials stored, approvals and answers are the

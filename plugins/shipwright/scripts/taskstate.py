@@ -36,7 +36,7 @@ def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, re
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
-        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "verify": verify or ("ui" if ui else ""), "access": {}, "evidence": [], "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "plan_review": {}, "figma": "", "design_check": {}, "tier": "standard", "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
+        "gates": {}, "review": {}, "repro_test": "", "verify": verify or ("ui" if ui else ""), "access": {}, "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "plan_review": {}, "figma": "", "design_check": {}, "tier": "standard", "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
     }
 
 
@@ -184,7 +184,7 @@ def criteria_items(text: str) -> list:
 
 def verify_mode(t: dict) -> str:
     """How this task's acceptance criteria are verified end to end: ui (browser), api (real requests), full-stack, or '' (not required)."""
-    v = t.get("verify") or ("ui" if t.get("ui") else "")
+    v = t.get("verify") or ""
     return "" if v in ("none", "skipped") else v
 
 

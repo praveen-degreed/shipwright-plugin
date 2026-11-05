@@ -12,7 +12,7 @@ whole codebase. Bugs go through triage instead. If you realise mid-task that a r
 
 Before anyone plans:
 
-1. Create the task in the worktree: `shipwright task init KEY --kind feature --research` (add `--ui` for a UI change). Edits stay refused until research is recorded.
+1. Create the task in the worktree: `shipwright task init KEY --kind feature --research` (add `--verify ui` for a UI change). Edits stay refused until research is recorded.
 2. **Repo first:** spawn the `researcher` agent with the ticket, the repo paths and the output path
    `~/.shipwright/research/<key>.json`. It records what the code already offers and names the questions that need outside sources
    (is there a library for X, what does Y cost, is Z maintained).
