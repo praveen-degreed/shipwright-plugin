@@ -52,3 +52,25 @@ against the original files (8 failures) and pass now; the change is 10 lines of 
 **Finding:** the test-author wrote 238 test lines for a 10-line change and the fix round made it larger. Guidance on proportionality was added to the `test-author` agent.
 
 **Not shown:** a real Figma file, a real repo with a playbook, a cross-repo delivery, a real approver.
+
+---
+
+# Third simulation: a cross-repo, full-stack delivery (same day)
+
+Two throwaway repos with no remote (an `http.server` API on 8801 and a static page on 8802) and the simulated approver `sim-approver`. **Task:** show the service version in the dashboard footer: the API adds `GET /version`; the page fetches it
+from the live API and shows "Version unavailable" when it cannot. The two ports are different origins, so the API must send a CORS header: a gotcha the chief had to find on its own.
+
+**Ran with real agents, one delivery record and one task per repo:** `repo-mapper` (x2), `plan-reviewer` (x2), `test-author` (x5), `implementer` (x2), `api-verifier`, `acceptance-verifier` (full stack, real browser), `ux-critic`, `independent-reviewer` (x2),
+`interrogator` (x2). Both tasks reached `done`; the delivery record held a 5-clause shared contract (path, status and body, CORS header on `/version` only, the UI's named API base constant, the failure states).
+
+**What the chief did well:** it found the cross-origin requirement itself and asked a batched, well-formed question set with recommendations; it wrote one plan with three alternatives (a same-origin proxy was rejected because `python3 -m http.server` cannot proxy); it built the producer first;
+it verified all of loading, success, connection refused, and an API that accepts and never answers (the 3 s timeout), in a real browser with both servers up; it proved its console-error capture works by injecting an error.
+
+**Checked independently afterwards:** API `/version` returns 200 JSON with `Access-Control-Allow-Origin: *`, `/health` has no CORS header; the page shows "Dashboard Version 1.0.0" with the API up and "Dashboard Version unavailable" after the API is killed and the page reloaded; both test suites pass; the new UI tests fail against the original UI.
+
+**Findings**
+1. The first resumed leg stopped at the 40-minute per-leg limit while the plan-reviewer's shell commands stalled on a permission classifier. Nothing was lost (the plan and contract were on disk), but the driver could not resume a failed run: added `swdriver resume`.
+2. The `ux-critic` found a real product point: the footer reads as one phrase, "Dashboard Version 1.0.0", which could be taken as the Dashboard's own version. Reported to the human as a decision, not changed.
+3. Cost about $5.44 for a two-repo change with every agent running (cumulative session cost).
+
+**Not shown:** a real repo with a playbook, a real Figma file, a real approver; the layer skills for the Degreed repos.
