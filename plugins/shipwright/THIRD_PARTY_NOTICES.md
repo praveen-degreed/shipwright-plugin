@@ -1,0 +1,25 @@
+# Third-party notices
+
+Shipwright adapts ideas and text structure from two open-source projects. Each adaptation is rewritten for Shipwright's
+workflow (our phases, hooks, CLI and playbooks); none is a verbatim copy of a whole skill. Read from the projects' own
+repositories on 2026-11-05; the files were reviewed by hand and contain no executable code.
+
+## Elephant-Goldfish Model (EGM)
+- Source: https://github.com/google/elephant-goldfish-model, commit 0dfb5bf (2026-11-04)
+- License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Not an officially supported Google product.
+- Adapted into: `skills/plan/standards.md` (the Alternatives Rule from `resources/document_standards/feature-spec-standard.md`, the
+  Zero-Decision Rule from `implementation-readiness-standard.md`, the zoom-out standard from `zoom-out-standard.md`) and
+  `skills/drift-check/SKILL.md` (from `skills/egm-drift-report/SKILL.md`).
+- Changes: condensed and reworded; tied to Shipwright's plan approval, scope hook and acceptance criteria; the drift check compares
+  the approved plan and criteria with the code, and a repo knowledge pack with the code.
+
+## PStack (cursor/plugins, `pstack`)
+- Source: https://github.com/cursor/plugins/tree/main/pstack, commit bb68f23 (2026-11-03)
+- License: MIT, Copyright (c) 2026 Lauren Tan.
+- Adapted into: `skills/blast-radius/SKILL.md` (from `skills/blast-radius`: the "how sure are you" ladder and proving the one fact
+  by running code), the test-first guardrails in `skills/implement/SKILL.md` (from `skills/tdd`), the proof-by-run rules in
+  `agents/interrogator.md` (from `skills/interrogate`), and the principles added to the reviewer and implementer (from
+  `principle-prove-it-works` and `principle-fix-root-causes`).
+- Changes: removed Cursor-specific steps (arena, worktree fan-out, unslop); rewired to Shipwright's task state, CLI and agents.
+
+The MIT and Apache-2.0 license texts apply to the adapted portions; see the source repositories for the full texts.

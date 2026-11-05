@@ -6,7 +6,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright epic init|status|approve|next|set KEY   an epic's children, order and per-child state (the program view)
-    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
     shipwright checkpoint --kind questions|plan|pr|blocked|access --title T --body-file F   hand a decision to the human (driver runs: the run stops here)
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
@@ -803,6 +803,15 @@ def _task_cmd(a: list) -> int:
             raise ValueError("skipping end-to-end verification is the human's call: --by NAME --reason TEXT")
         t["verify"] = "skipped"
         t["verify_skipped"] = "%s: %s" % (by, why)
+    elif sub == "blast-radius":
+        f, lvl = _arg(a, "--file"), _arg(a, "--level")
+        if not f or not (Path(root) / f).exists() and not Path(f).exists():
+            raise ValueError("--file must be the blast-radius writeup (.shipwright/blast-radius.md)")
+        if not lvl or not lvl.isdigit() or not 1 <= int(lvl) <= 5:
+            raise ValueError("--level 1 to 5: how sure the safety fact is (1 said so, 2 pointed at the line, 3 walked the failure, 4 ran it, 5 reproduced in the app)")
+        if int(lvl) < 3 and "--unproven" not in a:
+            raise ValueError("a safety fact below level 3 is unproven: pass --unproven so it is handed to the human, not hidden")
+        t["blast_radius"] = {"file": f, "level": int(lvl), "unproven": "--unproven" in a or int(lvl) < 3}
     elif sub == "criteria-check":
         ac, result = _arg(a, "--ac"), _arg(a, "--result")
         items = ts.criteria_items((t.get("criteria") or {}).get("text", ""))

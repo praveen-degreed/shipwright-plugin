@@ -20,8 +20,14 @@ Precondition: `shipwright task show` reports approved criteria (until then the h
    `shipwright task review --verdict findings_addressed --file <review notes>` (or `pass` when it found nothing).
 7. End-to-end: a backend change gets `api-verifier` (real requests, local or staging); a UI change gets `acceptance-verifier`, then `ux-critic`. Access (environment and test user) is arranged with the human before building.
    UI change: `acceptance-verifier` checks every criterion in a browser, then `ux-critic` reviews the running UI; blocking findings come back as fix briefs.
-8. `shipwright task done`. The Stop hook will not let the session end while an active task has unmet items.
+8. Before review: `shipwright:blast-radius` (what else could this break; the one safety fact proven by running code; a regression run), then `shipwright:drift-check` (does the code match the approved plan?). Record with `shipwright task blast-radius`.
+9. `shipwright task done`. The Stop hook will not let the session end while an active task has unmet items.
 
 A draft PR is opened only when the human says so; never merge, never push to a protected branch.
+
+Test-first guardrails (adapted from PStack's `tdd`, MIT): the test encodes intended behaviour, not the current implementation; never change
+a test to fit a wrong implementation or weaken an assertion without a stated reason; keep the regression test focused (no fixture churn);
+prefer no new test over a bad one (one that mostly tests mocks or needs heavy infrastructure for a small fix) and use the closest executable
+check instead; report the failing-before output and the passing-after run as evidence, or say why failing-before could not be shown.
 
 Principles: prove it works against the real artifact, not a proxy; fix the root cause, not the place the symptom shows up.

@@ -56,6 +56,8 @@ implements stops verifying. Workers do the work; you decide what is true.
 3. Look for tests that would still pass with the feature deleted, filters that match nothing silently, and checks that error
    and read as absence. Prove a positive case before trusting a negative one.
 4. Several repos: compare each diff with the contract and with the other repos' diffs.
+4b. Blast radius and drift (phase `blast-radius`, before review): run the `shipwright:blast-radius` skill (the one safety fact proven by running code, a
+   regression run) and the `shipwright:drift-check` skill (plan and criteria against the code). Record it; an unproven safety fact goes to the human at the hand-off.
 5. Spawn `independent-reviewer` with the criteria and the diff command; it sees nothing of how the work was done. Then spawn
    `interrogator` (a different model) on the same diff: only findings it proves with a command count; each proven finding goes
    back as a fix brief. Treat a test that cannot fail, a filter that matches nothing, a check that errors and reads as absence,

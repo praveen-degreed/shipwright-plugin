@@ -5,6 +5,8 @@ description: Turn a ticket (or an approved triage report) into a plan the human 
 
 # Plan
 
+Before showing the plan, check it against `standards.md` in this folder (Alternatives Rule, Zero-Decision Rule, zoom-out check; adapted from EGM, see THIRD_PARTY_NOTICES.md).
+
 Inputs: the ticket; for a bug the accepted triage report (`~/.shipwright/triage/<key>/triage.md`); for a new idea the research report (`shipwright:research`); a routine feature needs neither.
 
 1. **Zoom out first, cheaply.** Read the repo's CLAUDE.md and only the files and direct callers the change touches (grep, not a repo sweep). Name the user-visible goal, the other callers/consumers of what you will touch, and what must not change.

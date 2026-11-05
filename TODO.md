@@ -56,6 +56,13 @@ Aim: pick up any work item, understand it with repo knowledge, find surfaces and
 - [ ] `test-author` agent per layer (fails before, passes after)
 - [ ] Rule-conformance checks per repo (design tokens for FE; standards for backend)
 - [ ] `figma-verify` skill + agent: Figma MCP design, token-level comparison and screenshot diff with an agreed tolerance (100% by screenshot is not literally achievable; decide the tolerance with the human)
-- [ ] `blast-radius` skill + agent: callers and consumers found, targeted tests and regression run, proven not asserted
+- [x] (partly) `blast-radius` skill adapted from PStack (how-sure ladder, prove the one fact by running code) with `task blast-radius` gate; `drift-check` skill adapted from EGM; EGM plan standards (Alternatives Rule, Zero-Decision Rule, zoom-out) in `skills/plan/standards.md`; PStack test-first guardrails and interrogate rules folded in; THIRD_PARTY_NOTICES.md. Still to do: wire `nx affected` / `dotnet affected` / testmon commands per repo playbook, and run it live
+- [ ] (original item) `blast-radius` skill + agent: callers and consumers found, targeted tests and regression run, proven not asserted
 - [ ] `pr-update` skill: update an existing PR (body, evidence, checklist) and stop
 - [ ] A real run on one ticket per repo, scored
+
+### Still to pull (read, vet, adapt with attribution)
+- [ ] EGM `egm-bootstrap` (document an existing codebase) -> basis for `understand` / `repo-mapper` knowledge pack
+- [ ] EGM review stages (fresh-context goldfish reviewers: comprehension test, critic, implementation-readiness) -> plan review before approval
+- [ ] EGM `egm-brainstorm` / `egm-draft` / `egm-resolve` for feature design docs (decide which fit)
+- [ ] PStack `in-your-own-words` (restate intent), `correct` / `reflect` (lessons), `show-me-your-work` (proof artifacts)

@@ -36,7 +36,7 @@ def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, re
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
-        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "verify": verify or ("ui" if ui else ""), "access": {}, "evidence": [], "criteria_checks": {}, "ux_review": {}, "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
+        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "verify": verify or ("ui" if ui else ""), "access": {}, "evidence": [], "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
     }
 
 
@@ -62,6 +62,8 @@ def unmet(t: dict) -> list:
             out.append("gate '%s' failed (exit %s)" % (g, r.get("exit")))
     if verify_mode(t):
         out += ui_unmet(t)
+        if not (t.get("blast_radius") or {}).get("file"):
+            out.append("no blast-radius analysis recorded (shipwright:blast-radius skill, then shipwright task blast-radius)")
     if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         out.append("no independent review recorded (shipwright task review)")
     return out
@@ -125,6 +127,8 @@ def phase(t: dict) -> tuple:
         return "verify-ui", "Spawn the shipwright:acceptance-verifier agent: each approved criterion checked in a browser (local dev server or PR preview, read-only, a session the human signed in to), then `shipwright task criteria-check --ac N --result pass|fail|unverified --evidence FILE --env URL` per criterion. A fail goes back to the implementer as a fix brief."
     if verify_mode(t) in ("ui", "full-stack") and any("UX review" in x for x in ui_unmet(t)):
         return "ux-review", "Spawn the shipwright:ux-critic agent on the running UI; fix blocking findings; `shipwright task ux-review --verdict pass|findings_addressed --file NOTES`."
+    if verify_mode(t) and not (t.get("blast_radius") or {}).get("file"):
+        return "blast-radius", "Use the shipwright:blast-radius skill (what else could this break; the one safety fact proven by running code; a regression run) and the shipwright:drift-check skill (does the code match the approved plan?), then `shipwright task blast-radius --file .shipwright/blast-radius.md --level N [--unproven]`."
     if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         return "review", "Spawn the shipwright:independent-reviewer agent with the criteria and the diff; fix findings; `shipwright task review --verdict pass|findings_addressed`."
     return "finish", "Run `shipwright task done`."

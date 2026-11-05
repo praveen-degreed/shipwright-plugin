@@ -309,6 +309,8 @@ def test_ui_task_needs_every_criterion_verified_and_a_ux_review():
     t["criteria_checks"]["2"] = {"result": "pass"}
     assert taskstate.phase(t)[0] == "ux-review"
     t["ux_review"] = {"verdict": "pass"}
+    assert any("blast-radius" in x for x in taskstate.unmet(t))
+    t["blast_radius"] = {"file": "b.md", "level": 4}
     assert taskstate.unmet(t) == []
 
 
@@ -418,10 +420,11 @@ def test_phase_walks_the_levels_with_the_right_trigger():
     step(gates={"unit": {"exit": 0}})
     step(criteria_checks={"1": {"result": "pass"}})
     step(ux_review={"verdict": "pass"})
+    step(blast_radius={"file": "b.md", "level": 4})
     step(review={"verdict": "pass"})
     step(status="done")
-    assert [p for p, _ in seen] == ["triage", "plan", "test-first", "implement", "verify-ui", "ux-review", "review", "finish", "handoff"]
-    assert "shipwright:triage" in seen[0][1] and "independent-reviewer" in seen[6][1] and "acceptance-verifier" in seen[4][1] and "ux-critic" in seen[5][1] and "shipwright:plan" in seen[1][1]
+    assert [p for p, _ in seen] == ["triage", "plan", "test-first", "implement", "verify-ui", "ux-review", "blast-radius", "review", "finish", "handoff"]
+    assert "shipwright:triage" in seen[0][1] and "independent-reviewer" in seen[7][1] and "blast-radius" in seen[6][1] and "acceptance-verifier" in seen[4][1] and "ux-critic" in seen[5][1] and "shipwright:plan" in seen[1][1]
 
 
 def test_post_task_hook_names_next_step(tmp_path):
@@ -652,6 +655,7 @@ def test_backend_task_is_verified_with_api_requests_and_needs_no_ux_review():
     assert taskstate.phase(t)[0] == "verify-api" and "api-verifier" in taskstate.phase(t)[1]
     assert not any("UX" in x for x in taskstate.unmet(t))
     t["criteria_checks"] = {"1": {"result": "pass"}}
+    t["blast_radius"] = {"file": "b.md", "level": 3}
     assert taskstate.unmet(t) == []
 
 
@@ -734,3 +738,26 @@ def test_epic_commands_need_a_named_human_to_approve_scope(tmp_path, monkeypatch
     assert run("set", "PD-1", "PD-2", "--state", "done").returncode == 0
     assert run("next", "PD-1").stdout.strip() == "PD-3"
     assert run("set", "PD-1", "PD-9", "--state", "done").returncode == 1
+
+
+def test_blast_radius_command_rules(tmp_path):
+    _cli(tmp_path, "task", "init", "PD-5", "--kind", "feature", "--verify", "api")
+    (tmp_path / "b.md").write_text("x")
+    run = lambda *a: _cli(tmp_path, "task", "blast-radius", *a)  # noqa: E731
+    assert run("--file", "nope.md", "--level", "4").returncode == 1
+    assert run("--file", "b.md", "--level", "9").returncode == 1
+    assert run("--file", "b.md", "--level", "2").returncode == 1  # below 3 must be declared unproven
+    assert run("--file", "b.md", "--level", "2", "--unproven").returncode == 0
+    assert taskstate.find_task(tmp_path)[1]["blast_radius"]["unproven"] is True
+    assert run("--file", "b.md", "--level", "4").returncode == 0
+    assert taskstate.find_task(tmp_path)[1]["blast_radius"]["unproven"] is False
+
+
+def test_adapted_skills_carry_attribution_and_notices_exist():
+    base = ROOT / "plugins" / "shipwright"
+    notices = (base / "THIRD_PARTY_NOTICES.md").read_text()
+    assert "Apache License 2.0" in notices and "MIT" in notices and "0dfb5bf" in notices and "bb68f23" in notices
+    for f in ("skills/blast-radius/SKILL.md", "skills/drift-check/SKILL.md", "skills/plan/standards.md"):
+        assert "THIRD_PARTY_NOTICES" in (base / f).read_text(), f
+    std = (base / "skills/plan/standards.md").read_text()
+    assert "Alternatives Rule" in std and "Zero-Decision Rule" in std and "Zoom-out" in std
