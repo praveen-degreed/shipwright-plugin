@@ -67,3 +67,4 @@ Aim: pick up any work item, understand it with repo knowledge, find surfaces and
 - [ ] EGM review stages (fresh-context goldfish reviewers: comprehension test, critic, implementation-readiness) -> plan review before approval
 - [ ] EGM `egm-brainstorm` / `egm-draft` / `egm-resolve` for feature design docs (decide which fit)
 - [ ] PStack `in-your-own-words` (restate intent), `correct` / `reflect` (lessons), `show-me-your-work` (proof artifacts)
+- [x] Live-tested `repo-mapper` on a real area (degreed-assistant app entry): checker accepted; found gaps and fixed those a checker can enforce (a "None" needs `lines_read` >= file length; `route` verified near its line; `cross_repo` ends cited and verified; `not_read` and env-dependent behaviour fields). Still not enforceable: completeness of a pack (a mapper can omit things) and that a free-text invariant is true

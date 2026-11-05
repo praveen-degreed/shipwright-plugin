@@ -14,6 +14,7 @@ the areas a ticket touches and live in `~/.shipwright/packs/<repo>/<area>.json`.
 2. **Find the areas:** from the ticket and the repo's CLAUDE.md, pick the smallest set of directories or features (usually 1 to 4).
    Use code intelligence where it is installed (the Anthropic LSP plugins: typescript-lsp, pyright-lsp, csharp-lsp) and ripgrep; prefer
    searching to reading everything. If more than 15 directories look relevant, stop and ask the human to narrow it.
-3. **Map each area** with the `repo-mapper` agent (read-only, fresh context): output `~/.shipwright/packs/<repo>/<area>.json`.
+3. **Map each area** with the `repo-mapper` agent (read-only, fresh context). Give it the repo path, the area, the output path, and the full path of the
+   `shipwright` command (it may not be on the agent's PATH). Output `~/.shipwright/packs/<repo>/<area>.json`.
 4. **Check it:** `shipwright pack check <file> --root <repo>` verifies each citation and that each symbol is near its line. Do not use a pack that fails.
 5. Hand the packs to `shipwright:surface-map`. A pack is evidence about the code at its commit, not a rule: the code wins when they disagree.

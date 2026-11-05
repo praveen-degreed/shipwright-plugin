@@ -860,3 +860,34 @@ def test_task_surfaces_records_a_checked_file_for_this_ticket(tmp_path):
     assert t["surfaces"].endswith("s.json") and t["scope_suggested"] == ["backend/x.py"]
     good.write_text(json.dumps({"ticket": "PD-9", "summary": "s", "surfaces": []}))
     assert _cli(repo, "task", "surfaces", "--file", str(good)).returncode == 1  # wrong ticket
+
+
+def test_pack_none_requires_the_whole_file_to_have_been_read(tmp_path):
+    root = _repo(tmp_path)  # svc/a.py has 3 lines
+    pk = _pack(root)
+    pk["contracts"][0]["path"] = "svc/a.py"
+    pk["contracts"][0]["invariants"] = [{"text": "None"}]
+    assert any("lines_read" in x for x in sw.lint_pack(pk, root))  # None claimed, nothing says the file was read
+    pk["contracts"][0]["lines_read"] = 1
+    assert any("lines_read 1 is less than" in x for x in sw.lint_pack(pk, root))
+    pk["contracts"][0]["lines_read"] = 3
+    assert sw.lint_pack(pk, root) == []
+
+
+def test_pack_route_and_cross_repo_ends_are_checked(tmp_path):
+    root = _repo(tmp_path)
+    (root / "svc" / "r.py").write_text('@router.get("/healthcheck")\nasync def health():\n    pass\n')
+    pk = _pack(root)
+    pk["contracts"][0]["interface"] = [{"symbol": "health", "route": "GET /healthcheck", "cite": {"path": "svc/r.py", "line": 2}}]
+    assert sw.lint_pack(pk, root) == []
+    pk["contracts"][0]["interface"][0]["route"] = "GET /nope"
+    assert any("route" in x for x in sw.lint_pack(pk, root))
+    pk["contracts"][0]["interface"][0]["route"] = "GET /healthcheck"
+    other = tmp_path / "other"
+    (other / "pkg").mkdir(parents=True)
+    (other / "pkg" / "c.cs").write_text("class Proxy {}\n")
+    pk["cross_repo"] = [{"repo": "net", "text": "the proxy that supplies the key", "cite": {"path": "pkg/c.cs", "line": 1}}]
+    assert sw.lint_pack(pk, root, {"net": other}) == []
+    assert any("no checkout" in x for x in sw.lint_pack(pk, root, {}))
+    pk["cross_repo"][0]["cite"]["line"] = 99
+    assert any("past the end" in x for x in sw.lint_pack(pk, root, {"net": other}))

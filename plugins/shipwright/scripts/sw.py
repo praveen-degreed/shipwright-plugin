@@ -541,7 +541,7 @@ def _symbol_near(root, path: str, line, symbol: str, span: int = 5) -> bool:
         return False
 
 
-def lint_pack(pack: dict, root) -> list:
+def lint_pack(pack: dict, root, roots_all: dict = None) -> list:
     """A repo knowledge pack: per area, public interface, invariants and side effects, each cited to file and line, with the
     symbol actually present near the line. Nothing inferred from file or directory names."""
     p = []
@@ -563,6 +563,13 @@ def lint_pack(pack: dict, root) -> list:
                 continue
             for j, it in enumerate(items):
                 if it.get("text") == "None" and len(items) == 1:
+                    # a "None" is a claim about the whole file: prove the whole file was read
+                    try:
+                        total = len((Path(root) / c.get("path", "")).read_text("utf8", "replace").splitlines())
+                    except OSError:
+                        total = None
+                    if total is not None and (not isinstance(c.get("lines_read"), int) or c["lines_read"] < total):
+                        p.append("%s: %s is None, but lines_read %s is less than the file's %d lines (read the whole file, then set lines_read)" % (where, kind, c.get("lines_read"), total))
                     continue
                 cite = it.get("cite") or {}
                 if not (it.get("symbol") or it.get("text")) or not cite.get("path"):
@@ -572,6 +579,22 @@ def lint_pack(pack: dict, root) -> list:
                 sym = it.get("symbol")
                 if sym and cite.get("line") and not _symbol_near(root, cite["path"], cite["line"], sym):
                     p.append("%s: symbol %r is not near %s:%s" % (where, sym, cite["path"], cite["line"]))
+                route = it.get("route")
+                if route and cite.get("line"):
+                    parts = str(route).split()
+                    path_part = parts[-1] if parts else ""
+                    if not path_part or not _symbol_near(root, cite["path"], cite["line"], path_part, span=6):
+                        p.append("%s: route %r (its path %r) is not near %s:%s" % (where, route, path_part, cite["path"], cite["line"]))
+    for i, x in enumerate(pack.get("cross_repo") or []):
+        w = "cross_repo %d" % i
+        cite = x.get("cite") or {}
+        other = (roots_all or {}).get(x.get("repo"))
+        if not x.get("repo") or not x.get("text") or not cite.get("path"):
+            p.append("%s needs repo, text and a cite" % w)
+        elif other is None:
+            p.append("%s: no checkout for repo %r to verify against (say it was not read in not_read instead)" % (w, x.get("repo")))
+        else:
+            p += _check_ref({"repo": x["repo"], "path": cite["path"], "line": cite.get("line")}, {x["repo"]: other}, w)
     if not pack.get("contracts"):
         p.append("no contracts: map at least the area's public interface")
     return p
@@ -1277,7 +1300,7 @@ def main(argv: list) -> int:
                     stale = pack_status(doc, root)
                     print("stale for: %s" % ", ".join(stale) if stale else "fresh: no cited file changed since commit %s" % doc.get("commit"))
                     return 0
-                problems = lint_pack(doc, root)
+                problems = lint_pack(doc, root, roots)
             else:
                 problems = lint_surfaces(doc, roots)
             if problems:
