@@ -6,14 +6,15 @@
  "gates": [
   {
    "name": "unit-tests",
-   "cmd": "PYTHONPATH=backend pytest backend/app/tests/",
+   "cmd": "PYTHONPATH=backend pytest -q --timeout=60 -p no:cacheprovider {changed:backend/*/tests/test_*.py}",
    "cwd": ".",
-   "what": "Backend unit tests (asyncio_mode=auto, conftest auto-mocks Redis/embeddings)",
+   "what": "the test files this change touches (the whole suite is red on main: CI marks it continue-on-error, DV-5067, so a whole-suite gate would fail before any change); blast-radius runs the tests the change could affect",
    "affected_only": false,
    "source": {
     "path": "CLAUDE.md",
     "line": 64
-   }
+   },
+   "auto": true
   },
   {
    "name": "unit-tests-ci-form",
@@ -36,7 +37,8 @@
    "source": {
     "path": ".pre-commit-config.yaml",
     "line": 15
-   }
+   },
+   "auto": false
   },
   {
    "name": "pre-commit",
@@ -47,7 +49,8 @@
    "source": {
     "path": ".pre-commit-config.yaml",
     "line": 1
-   }
+   },
+   "auto": false
   },
   {
    "name": "llm-eval-smoke-local",

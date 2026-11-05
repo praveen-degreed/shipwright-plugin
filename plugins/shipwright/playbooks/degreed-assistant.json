@@ -18,25 +18,27 @@
   },
   {
    "name": "lint",
-   "cmd": "ruff check backend/ tests/",
+   "cmd": "ruff check {changed:*.py}",
    "cwd": ".",
-   "what": "Lint with ruff before commit (documented in CLAUDE.md only; no ruff config file or CI step)",
+   "what": "ruff on the python files this change touches (the whole repo has 1,306 existing findings on main)",
    "affected_only": false,
    "source": {
     "path": "CLAUDE.md",
     "line": 50
-   }
+   },
+   "auto": true
   },
   {
    "name": "test",
-   "cmd": "pytest tests/",
+   "cmd": "pytest -q {changed:tests/test_*.py}",
    "cwd": ".",
-   "what": "Run the full pytest suite (Redis and ddtrace auto-mocked by tests/conftest.py)",
+   "what": "the test files this change touches (the repo's CI runs no tests and one module does not import at baseline)",
    "affected_only": false,
    "source": {
     "path": "CLAUDE.md",
     "line": 40
-   }
+   },
+   "auto": true
   },
   {
    "name": "test-file",

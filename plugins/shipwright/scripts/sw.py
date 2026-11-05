@@ -720,6 +720,34 @@ def added_lines(root, base: str, run=subprocess.run) -> dict:
     return out
 
 
+def changed_files(root, base: str, run=subprocess.run) -> list:
+    """Files this change touches: committed since `base`, modified in the working tree, and new but not yet added."""
+    out = set()
+    for cmd in (["git", "diff", "--name-only", "--diff-filter=d", "%s...HEAD" % base], ["git", "diff", "--name-only", "--diff-filter=d", "HEAD"],
+                ["git", "ls-files", "--others", "--exclude-standard"]):
+        r = run(cmd, cwd=root, capture_output=True, text=True)
+        out.update(x for x in r.stdout.splitlines() if x and not x.startswith(".shipwright/"))
+    return sorted(out)
+
+
+def expand_changed(cmd: str, files: list):
+    """Replace {changed:GLOB} with the changed files that match GLOB (shell-quoted). Returns (command, None) or (None, why) when a placeholder matches no file."""
+    import fnmatch
+    import shlex
+
+    def one(m):
+        pat = m.group(1).replace("**", "*")
+        hit = [f for f in files if fnmatch.fnmatch(f, pat) or fnmatch.fnmatch(os.path.basename(f), pat)]
+        if not hit:
+            raise LookupError("no changed file matches %s" % m.group(1))
+        return " ".join(shlex.quote(f) for f in hit)
+
+    try:
+        return re.sub(r"\{changed:([^}]+)\}", one, cmd), None
+    except LookupError as e:
+        return None, str(e)
+
+
 def conformance_violations(pb: dict, root, base: str, run=subprocess.run) -> list:
     """Check the branch's added lines against the repo's cited, mechanical rules. Returns [(file, line, rule name, why, source)]."""
     found = []
@@ -1163,9 +1191,16 @@ def _task_cmd(a: list) -> int:
     elif sub == "gates":
         import time
 
+        base = "origin/%s" % ((playbook_for(root) or {}).get("base_branch") or "main")
+        files = changed_files(root, base) if any("{changed:" in c for c in t.get("gate_cmds", {}).values()) else []
         for name, cmd in t.get("gate_cmds", {}).items():
-            r = subprocess.run(cmd, shell=True, cwd=root, capture_output=True, text=True)
-            t["gates"][name] = {"cmd": cmd, "exit": r.returncode, "at": int(time.time()), "tail": (r.stdout + r.stderr)[-400:]}
+            real, why = expand_changed(cmd, files) if "{changed:" in cmd else (cmd, None)
+            if real is None:  # a change-scoped gate with nothing to check passes, and says so
+                t["gates"][name] = {"cmd": cmd, "exit": 0, "at": int(time.time()), "tail": "skipped: " + why, "skipped": True}
+                print("%s: pass (skipped: %s)" % (name, why))
+                continue
+            r = subprocess.run(real, shell=True, cwd=root, capture_output=True, text=True)
+            t["gates"][name] = {"cmd": real, "exit": r.returncode, "at": int(time.time()), "tail": (r.stdout + r.stderr)[-400:]}
             print("%s: %s" % (name, "pass" if r.returncode == 0 else "FAIL (exit %d)" % r.returncode))
     elif sub == "review":
         v = _arg(a, "--verdict")

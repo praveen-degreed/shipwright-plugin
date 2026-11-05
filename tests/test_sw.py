@@ -1284,3 +1284,41 @@ def test_ship_skill_is_the_entry_point_and_loads_the_chiefs_playbook():
     assert "epic, story, task, bug" in skill and "Ask the human in chat" in skill and "shipwright triage start" in skill
     chief = (base / "agents" / "chief.md").read_text()
     assert "Interactive" in chief and "shipwright-driver epic run" in chief
+
+
+# ---- change-scoped gates (a baseline that is red must not make every gate red)
+def test_expand_changed_matches_globs_quotes_names_and_reports_no_match():
+    files = ["backend/app/tests/test_a.py", "backend/app/tests/test_b c.py", "backend/app/x.py", "README.md"]
+    cmd, why = sw.expand_changed("pytest {changed:backend/*/tests/test_*.py}", files)
+    assert why is None and cmd == "pytest backend/app/tests/test_a.py 'backend/app/tests/test_b c.py'"
+    assert sw.expand_changed("ruff check {changed:*.py}", files)[0].count("backend") == 3
+    cmd, why = sw.expand_changed("pytest {changed:docs/*.md}", files)
+    assert cmd is None and "no changed file matches docs/*.md" in why
+    assert sw.expand_changed("make test", files) == ("make test", None)
+
+
+def test_changed_files_include_committed_modified_and_new_files_but_not_shipwright_state(tmp_path):
+    repo = _git_repo_with_change(tmp_path, {"a.py": "1\n"}, {"b.py": "2\n"})  # committed on the branch
+    (repo / "a.py").write_text("changed\n")  # modified in the working tree
+    (repo / "c.py").write_text("new\n")  # new and not added
+    (repo / ".shipwright").mkdir()
+    (repo / ".shipwright" / "task.json").write_text("{}")
+    assert sw.changed_files(repo, "origin/main") == ["a.py", "b.py", "c.py"]
+
+
+def test_a_change_scoped_gate_checks_only_touched_files_and_passes_when_nothing_matches(tmp_path):
+    repo = _git_repo_with_change(tmp_path, {}, {"t_ok.py": "pass\n"})
+    run = lambda *a: _cli(repo, "task", *a)  # noqa: E731
+    run("init", "PD-1", "--kind", "feature", "--verify", "none", "--gate", "scoped=test -f {changed:t_ok.py}", "--gate", "none=test -f {changed:nothing_*.py}")
+    out = run("gates").stdout
+    assert "scoped: pass" in out and "none: pass (skipped: no changed file matches nothing_*.py)" in out
+    t = taskstate.find_task(repo)[1]
+    assert t["gates"]["scoped"]["cmd"] == "test -f t_ok.py" and t["gates"]["none"]["skipped"] is True
+
+
+def test_playbooks_do_not_gate_on_a_red_baseline():
+    base = ROOT / "plugins" / "shipwright" / "playbooks"
+    cb = {g["name"]: g for g in json.loads((base / "degreed-coach-builder.json").read_text())["gates"]}
+    assert "{changed:" in cb["unit-tests"]["cmd"] and cb["unit-tests"].get("auto") is True and cb["pre-commit"].get("auto") is False
+    da = {g["name"]: g for g in json.loads((base / "degreed-assistant.json").read_text())["gates"]}
+    assert "{changed:" in da["lint"]["cmd"] and "{changed:" in da["test"]["cmd"]
