@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "driver"))
-spec = importlib.util.spec_from_file_location("slack_bridge", ROOT / "driver" / "slack_bridge.py")
+sys.path.insert(0, str(ROOT / "plugins" / "shipwright" / "driver"))
+spec = importlib.util.spec_from_file_location("slack_bridge", ROOT / "plugins" / "shipwright" / "driver" / "slack_bridge.py")
 sb = importlib.util.module_from_spec(spec)
 sys.modules["slack_bridge"] = sb
 spec.loader.exec_module(sb)

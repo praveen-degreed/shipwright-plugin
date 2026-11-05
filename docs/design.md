@@ -20,7 +20,7 @@ Diagram: `docs/architecture.html`. Research behind the choices: `docs/research/l
 | Skills | `ship`, `triage`, `research`, `understand`, `surface-map`, `plan`, `implement`, `angular-build`, `dotnet-build`, `sql-build`, `python-build`, `blast-radius`, `drift-check`, `figma-verify`, `pr-update` |
 | Agents | `chief` (coordinates and verifies, never implements); `rca`, `claim-verifier`, `reproducer`; `researcher`; `repo-mapper`, `plan-reviewer`; `implementer`, `test-author`; `api-verifier`, `acceptance-verifier`, `design-verifier`, `ux-critic`; `independent-reviewer`, `interrogator` |
 | Playbooks | `plugins/shipwright/playbooks/<repo>.json` for fe-workspace, Degreed, degreed-coach-builder, degreed-assistant |
-| Driver | `driver/swdriver.py` runs the chief headless with limits, stops at checkpoints, resumes with a named human's verbatim answer; `slack_bridge.py` and `jira_listener.py` start runs and relay checkpoints and answers (fail closed without approvers) |
+| Driver | `plugins/shipwright/driver/swdriver.py` (command `shipwright-driver`) runs the chief headless with limits, stops at checkpoints, resumes with a named human's verbatim answer; `slack_bridge.py` and `jira_listener.py` start runs and relay checkpoints and answers (fail closed without approvers) |
 | State | `.shipwright/task.json` per worktree; `~/.shipwright/` for triage, research, packs, surfaces, epics, runs, lessons |
 
 ## Workflow

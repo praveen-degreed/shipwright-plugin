@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "driver"))
-spec = importlib.util.spec_from_file_location("jira_listener", ROOT / "driver" / "jira_listener.py")
+sys.path.insert(0, str(ROOT / "plugins" / "shipwright" / "driver"))
+spec = importlib.util.spec_from_file_location("jira_listener", ROOT / "plugins" / "shipwright" / "driver" / "jira_listener.py")
 jl = importlib.util.module_from_spec(spec)
 sys.modules["jira_listener"] = jl
 spec.loader.exec_module(jl)

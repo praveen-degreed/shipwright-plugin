@@ -10,13 +10,13 @@ Design: `docs/design.md`. Diagram: `docs/architecture.html`. Open work: `TODO.md
 claude plugin marketplace add praveen-degreed/shipwright-plugin
 claude plugin install shipwright@degreed-harness
 ```
-For development: `claude --plugin-dir plugins/shipwright`. Needs the Jira CLI (`jira`, logged in) for ticket intake and `gh` for PRs. Plain Python 3.9+ standard library; no install step.
+For development: `claude --plugin-dir plugins/shipwright`. The driver (`shipwright-driver`) ships inside the plugin, so an installed plugin has it. Needs the Jira CLI (`jira`, logged in) for ticket intake and `gh` for PRs. Plain Python 3.9+ standard library; no install step.
 
 ## Use
 - Whole delivery with the coordinator: `claude --agent shipwright:chief`, then give it a ticket: `Deliver PD-12345. Stop for my approval at the plan and before any draft PR.`
 - In a normal session: `/shipwright:ship KEY`.
-- Unattended, with checkpoints: `python3 driver/swdriver.py start "..."` (see `driver/README.md`), optionally with the Slack bridge or Jira listener.
-- Watch a run: `python3 driver/swdriver.py tail RUN_ID --follow`.
+- Unattended, with checkpoints: `shipwright-driver start "..."` (see `plugins/shipwright/driver/README.md`), optionally with the Slack bridge or Jira listener.
+- Watch a run: `shipwright-driver tail RUN_ID --follow`.
 
 ## What is in it
 15 skills, 15 agents, 5 hook types, the `shipwright` command, playbooks for fe-workspace, Degreed, degreed-coach-builder and degreed-assistant, and the driver. See `docs/design.md` for the table and the workflow.

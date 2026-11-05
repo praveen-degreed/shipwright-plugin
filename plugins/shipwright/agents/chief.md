@@ -28,7 +28,7 @@ implements stops verifying. Workers do the work; you decide what is true.
   3. Propose an order (blockers first, independent children in parallel) and which children are in scope now. Checkpoint
      (`--kind plan`). Only the human approves scope: `shipwright epic approve KEY --by NAME --include K1,K2`.
   4. The driver delivers approved children, each as its own chief session with its own worktree, plan checkpoint and draft PR:
-     `python3 <repo>/driver/swdriver.py epic run KEY --parallel 2 --max-budget-usd N` (call it again to advance as children finish).
+     `shipwright-driver epic run KEY --parallel 2 --max-budget-usd N` (call it again to advance as children finish).
      `shipwright epic status KEY` is the board. Report what shipped, what is blocked and why, what was not verified.
   Never approve an epic's scope or a child's plan yourself, and never merge or deploy.
 

@@ -3,7 +3,7 @@
 ## Open (needs a person, or a real run)
 - [ ] Real runs, scored: a real repo with a playbook to a finished change; a UI change with a real Figma file; a cross-repo delivery; a real approver. (Two simulations, a backend change and a UI change in a real browser, are in `docs/e2e-simulation-2026-11-05.md`.)
 - [ ] Figma plan, seat and rate limit; the pixel tolerance to enforce
-- [ ] Slack app and bot token (`driver/slack-app-manifest.yaml`); approver lists for Slack and Jira; run both listeners against the real services
+- [ ] Slack app and bot token (`plugins/shipwright/driver/slack-app-manifest.yaml`); approver lists for Slack and Jira; run both listeners against the real services
 - [ ] Always-on host, scoped tokens, per-run sandbox. Managed-settings pack and guide are written (`managed-settings/`); to do: move the marketplace repo into the Degreed GitHub org, test on one machine (is Shipwright a `command`-source plugin?), pilot
 - [ ] Install the Anthropic LSP plugins (typescript-lsp, pyright-lsp, csharp-lsp); check csharp-ls on the full Degreed solution
 - [ ] Playbook review by each repo's owners; refresh when repo files change
@@ -12,7 +12,6 @@
 - [ ] Not enforceable by a checker: completeness of a knowledge pack, truth of free-text invariants, quality of agent judgement (needs scored runs)
 
 ## Planned, not built
-- [ ] Move `driver/` into the plugin folder so an installed plugin has the driver (`shipwright-driver`); today only a repo checkout has it
 - [ ] Watches: scheduled read-only investigations (Sentry, logs) and post-deploy monitoring
 - [ ] Full-stack setup (frontend and backend together) for a UI change that needs a backend change
 - [ ] UI detection beyond fe-workspace (only it has `ui_paths`)

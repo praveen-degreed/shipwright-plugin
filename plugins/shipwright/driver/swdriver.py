@@ -27,7 +27,7 @@ import time
 import uuid
 from pathlib import Path
 
-PLUGIN = Path(__file__).resolve().parent.parent / "plugins" / "shipwright"
+PLUGIN = Path(__file__).resolve().parent.parent  # the plugin folder this driver ships inside
 ALLOWED_TOOLS = "Agent,Read,Grep,Glob,Write,Bash(shipwright:*),Bash(git:*),Bash(ls:*),Bash(mkdir:*),Bash(cat:*),Bash(python3:*)"
 DEFAULT_LIMITS = {"max_budget_usd": 10.0, "max_turns": 80, "timeout_min": 45}
 HEADLESS = (

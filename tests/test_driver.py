@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location("swdriver", ROOT / "driver" / "swdriver.py")
+spec = importlib.util.spec_from_file_location("swdriver", ROOT / "plugins" / "shipwright" / "driver" / "swdriver.py")
 drv = importlib.util.module_from_spec(spec)
 sys.modules["swdriver"] = drv
 spec.loader.exec_module(drv)
@@ -181,3 +181,13 @@ def test_resume_refuses_a_run_waiting_for_a_human_and_a_run_with_no_session(env)
     drv.save_meta(r)
     with pytest.raises(ValueError, match="no session"):
         drv.resume(r["id"])
+
+
+def test_the_driver_ships_inside_the_plugin_with_a_command_on_the_path():
+    plugin = ROOT / "plugins" / "shipwright"
+    assert (plugin / "driver" / "swdriver.py").exists() and not (ROOT / "driver").exists()
+    assert drv.PLUGIN == plugin.resolve()
+    wrapper = plugin / "bin" / "shipwright-driver"
+    assert wrapper.exists() and wrapper.stat().st_mode & stat.S_IEXEC
+    out = subprocess.run([str(wrapper), "list"], capture_output=True, text=True, env=dict(__import__("os").environ, SHIPWRIGHT_HOME=str(ROOT / "nonexistent-home")))
+    assert out.returncode == 0
