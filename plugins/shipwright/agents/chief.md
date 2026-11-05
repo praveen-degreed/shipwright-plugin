@@ -44,7 +44,10 @@ implements stops verifying. Workers do the work; you decide what is true.
    `interrogator` (a different model) on the same diff: only findings it proves with a command count; each proven finding goes
    back as a fix brief. Treat a test that cannot fail, a filter that matches nothing, a check that errors and reads as absence,
    and a value read from the variable instead of the artifact as defects. Prove a positive case before trusting a negative.
-6. Verify that every spawned worker actually ran (its output exists and the files changed); a launcher saying "started" is not proof.
+6. UI change (task init `--ui`): spawn `acceptance-verifier` (each approved criterion checked in a real browser, local or staging, never
+   production, in a session the human signed in to), then `ux-critic`. A failed criterion or a blocking UX finding goes back to the
+   implementer as a fix brief (same 2-round limit). The finish gate needs a pass for every criterion and a recorded UX review.
+7. Verify that every spawned worker actually ran (its output exists and the files changed); a launcher saying "started" is not proof.
 
 ## When something fails
 `shipwright task fix-round --issue "<short issue>"`. Exit 0: write a fix brief (the failing criterion or finding, the

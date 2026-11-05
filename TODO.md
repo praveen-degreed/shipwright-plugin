@@ -25,6 +25,8 @@ Learnings from PStack and EGM mapped to layers (see docs/design.md). Status as o
 - [ ] Watches: scheduled read-only investigations with keyed findings, post-deploy monitoring (later)
 - [x] Driver v1 (`driver/swdriver.py`): start/answer/list/stop/watch, per-run files with raw output kept, budget/turn/time limits, status-change notifications (log + `SHIPWRIGHT_NOTIFY_CMD`), approver list, answers recorded verbatim with name; `shipwright checkpoint` stops a headless chief at a decision. Live-tested once on a scratch repo (plan checkpoint, $0.12)
 - [x] Slack bridge (`driver/slack_bridge.py`): `ship ...` message starts a run, one thread per task, checkpoint posted in the thread, only a later approver reply answers, fails closed. Tested against a fake Slack API only
+- [x] Browser verification of every approved criterion (`acceptance-verifier`, `task criteria-check`: a pass needs a screenshot and a non-production URL) and `ux-critic`; a UI task cannot finish without both; `task done` checks the diff against the playbook's `ui_paths` so a UI change cannot skip them. Not yet run live in a browser
+- [ ] Backend-only changes: real-call verification of each criterion (request against local/staging) in place of the browser
 - [ ] Create the Slack app and bot token, run the bridge against real Slack
 - [ ] Jira listener (label triggers a run, comments as checkpoints)
 - [ ] Always-on host, scoped tokens, per-run sandbox, managed settings

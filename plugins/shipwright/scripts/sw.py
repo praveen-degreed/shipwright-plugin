@@ -5,7 +5,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
-    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|mark-ui|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
     shipwright checkpoint --kind K --title T --body-file F   hand a decision to the human (driver runs: the run stops here)
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
@@ -675,6 +675,26 @@ def _task_cmd(a: list) -> int:
         if not (Path(root) / a[2]).exists() and not Path(a[2]).exists():
             raise ValueError("no such evidence file: %s" % a[2])
         t.setdefault("evidence", []).append({"path": a[2], "note": _arg(a, "--note", "")})
+    elif sub == "mark-ui":
+        t["ui"] = True
+    elif sub == "criteria-check":
+        ac, result = _arg(a, "--ac"), _arg(a, "--result")
+        items = ts.criteria_items((t.get("criteria") or {}).get("text", ""))
+        if not ac or not ac.isdigit() or not 1 <= int(ac) <= len(items):
+            raise ValueError("--ac N must be one of the %d approved criteria (1 to %d)" % (len(items), len(items)))
+        if result not in ("pass", "fail", "unverified"):
+            raise ValueError("--result pass|fail|unverified")
+        ev, env_url = _arg(a, "--evidence", ""), _arg(a, "--env", "")
+        if result == "pass" and not (ev and ((Path(root) / ev).exists() or Path(ev).exists()) and env_url):
+            raise ValueError("a pass needs --evidence FILE that exists (a screenshot or recording) and --env URL it was checked on")
+        if "production" in env_url.lower() or re.search(r"(^|//)(www\.)?degreed\.com", env_url):
+            raise ValueError("verification never runs against production")
+        t.setdefault("criteria_checks", {})[ac] = {"criterion": items[int(ac) - 1], "result": result, "evidence": ev, "env": env_url, "at": int(__import__("time").time())}
+    elif sub == "ux-review":
+        v = _arg(a, "--verdict")
+        if v not in ("pass", "findings_addressed"):
+            raise ValueError("--verdict pass|findings_addressed (open blocking findings mean the review is not done)")
+        t["ux_review"] = {"verdict": v, "file": _arg(a, "--file", "")}
     elif sub == "gates":
         import time
 
@@ -691,6 +711,12 @@ def _task_cmd(a: list) -> int:
         print(open_draft_pr(t, root, _arg(a, "--by", ""), _arg(a, "--title", ""), _arg(a, "--base", "main")))
         return 0
     elif sub == "done":
+        ui_files = [] if t.get("ui") else changed_ui_files(t, root)
+        if ui_files:
+            print("this branch changes UI files (%s%s) but the task is not a UI task, so nothing was verified in a browser.\n"
+                  "Run `shipwright task mark-ui` (browser verification and UX review become required), or have the human record why it is not UI."
+                  % (", ".join(ui_files[:3]), "..." if len(ui_files) > 3 else ""), file=sys.stderr)
+            return 1
         left = ts.unmet(t)
         if left:
             print("not done:\n- " + "\n- ".join(left), file=sys.stderr)
@@ -708,6 +734,18 @@ def _task_cmd(a: list) -> int:
     for x in left:
         print("  - " + x)
     return 0
+
+
+def changed_ui_files(t: dict, root, run=subprocess.run) -> list:
+    """Files in this branch's diff that the repo's playbook says are UI. A UI change must not skip browser verification
+    just because the task was started without --ui."""
+    pb = playbook_for(root)
+    marks = pb.get("ui_paths") or []
+    if not marks:
+        return []
+    base = "origin/%s" % pb.get("base_branch", "main")
+    r = run(["git", "diff", "--name-only", "%s...HEAD" % base], cwd=root, capture_output=True, text=True)
+    return [f for f in r.stdout.splitlines() if any(m in f for m in marks)]
 
 
 def pr_body(t: dict) -> str:

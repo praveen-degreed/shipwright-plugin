@@ -296,12 +296,48 @@ def test_task_cli_flow(tmp_path):
     assert run("done").returncode == 0
 
 
-def test_ui_task_needs_evidence():
+def test_ui_task_needs_every_criterion_verified_and_a_ux_review():
     t = _ok_task()
     t["ui"] = True
-    assert any("evidence" in x for x in taskstate.unmet(t))
-    t["evidence"] = [{"path": "a.png"}]
+    t["criteria"]["text"] = "AC1: the chip shows\nAC2: the error is clear"
+    assert len([x for x in taskstate.unmet(t) if "browser" in x]) == 2 and any("UX review" in x for x in taskstate.unmet(t))
+    assert taskstate.phase(t)[0] == "verify-ui"
+    t["criteria_checks"] = {"1": {"result": "pass"}, "2": {"result": "fail"}}
+    assert any("criterion 2 is fail" in x for x in taskstate.unmet(t))
+    t["criteria_checks"]["2"] = {"result": "pass"}
+    assert taskstate.phase(t)[0] == "ux-review"
+    t["ux_review"] = {"verdict": "pass"}
     assert taskstate.unmet(t) == []
+
+
+def test_criteria_items_parsing():
+    assert taskstate.criteria_items("AC1: a\n- b\n3. c\nnot a bullet") == ["a", "b", "c"]
+    assert taskstate.criteria_items("just one sentence") == ["just one sentence"]
+    assert taskstate.criteria_items("") == []
+
+
+def test_criteria_check_cli_rules(tmp_path):
+    _cli(tmp_path, "task", "init", "PD-9", "--kind", "feature", "--ui")
+    _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: a\nAC2: b")
+    shot = tmp_path / "s.png"
+    shot.write_text("x")
+    run = lambda *a: _cli(tmp_path, "task", "criteria-check", *a)  # noqa: E731
+    assert run("--ac", "3", "--result", "pass").returncode == 1  # no such criterion
+    assert run("--ac", "1", "--result", "pass").returncode == 1  # a pass needs evidence and an environment
+    assert run("--ac", "1", "--result", "pass", "--evidence", "nope.png", "--env", "https://stg").returncode == 1
+    assert run("--ac", "1", "--result", "pass", "--evidence", "s.png", "--env", "https://www.degreed.com/x").returncode == 1  # never production
+    assert run("--ac", "1", "--result", "pass", "--evidence", "s.png", "--env", "http://localhost:4200").returncode == 0
+    assert run("--ac", "2", "--result", "unverified").returncode == 0
+    assert "criterion 2 is unverified" in _cli(tmp_path, "task", "show").stdout
+    assert _cli(tmp_path, "task", "ux-review", "--verdict", "findings").returncode == 1
+    assert _cli(tmp_path, "task", "ux-review", "--verdict", "pass").returncode == 0
+
+
+def test_ui_agents_exist_with_the_safety_rules():
+    a = ROOT / "plugins" / "shipwright" / "agents"
+    v, u = (a / "acceptance-verifier.md").read_text(), (a / "ux-critic.md").read_text()
+    assert "Never run against production" in v and "never sign in" in v.lower() and "criteria-check" in v
+    assert "VERDICT: pass" in u and "WCAG" in u and "blocking" in u and "Figma" in u
 
 
 def test_pr_refuses_until_done_named_and_ticket_titled(tmp_path):
@@ -376,11 +412,12 @@ def test_phase_walks_the_levels_with_the_right_trigger():
     step(criteria={"text": "x", "approved_by": "Pat"})
     step(repro_test="t.py")
     step(gates={"unit": {"exit": 0}})
-    step(evidence=[{"path": "a.png"}])
+    step(criteria_checks={"1": {"result": "pass"}})
+    step(ux_review={"verdict": "pass"})
     step(review={"verdict": "pass"})
     step(status="done")
-    assert [p for p, _ in seen] == ["triage", "plan", "test-first", "implement", "verify-ui", "review", "finish", "handoff"]
-    assert "shipwright:triage" in seen[0][1] and "independent-reviewer" in seen[5][1] and "shipwright:plan" in seen[1][1]
+    assert [p for p, _ in seen] == ["triage", "plan", "test-first", "implement", "verify-ui", "ux-review", "review", "finish", "handoff"]
+    assert "shipwright:triage" in seen[0][1] and "independent-reviewer" in seen[6][1] and "acceptance-verifier" in seen[4][1] and "ux-critic" in seen[5][1] and "shipwright:plan" in seen[1][1]
 
 
 def test_post_task_hook_names_next_step(tmp_path):
@@ -580,3 +617,23 @@ def test_playbook_warns_when_a_gate_is_not_near_its_cited_line(tmp_path):
     assert sw.playbook_warnings(pb, tmp_path)  # 'pytest -q' is not in README.md
     (tmp_path / "README.md").write_text("run pytest -q here\n")
     assert sw.playbook_warnings(pb, tmp_path) == []
+
+
+def test_task_done_refuses_a_ui_diff_without_ui_verification(tmp_path):
+    repo = tmp_path / "fe-workspace"
+    repo.mkdir()
+    g = lambda *a: subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True)  # noqa: E731
+    g("init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("1")
+    g("add", "-A")
+    g("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "init")
+    g("update-ref", "refs/remotes/origin/main", "HEAD")
+    g("checkout", "-q", "-b", "feat")
+    (repo / "x.component.html").write_text("<div></div>")
+    g("add", "-A")
+    g("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "ui")
+    _cli(repo, "task", "init", "PD-1", "--kind", "feature")
+    r = _cli(repo, "task", "done")
+    assert r.returncode == 1 and "changes UI files" in r.stderr
+    assert _cli(repo, "task", "mark-ui").returncode == 0
+    assert "no UX review recorded" in _cli(repo, "task", "show").stdout  # now a UI task: UX review is required

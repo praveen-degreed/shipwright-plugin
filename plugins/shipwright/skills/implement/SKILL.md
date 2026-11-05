@@ -18,7 +18,8 @@ Precondition: `shipwright task show` reports approved criteria (until then the h
    that the command did not.
 6. **Review:** run the `independent-reviewer` agent, then the `interrogator` agent (a different model that keeps only findings it can prove), on the diff with the approved criteria. Fix findings, then
    `shipwright task review --verdict findings_addressed --file <review notes>` (or `pass` when it found nothing).
-7. `shipwright task done`. The Stop hook will not let the session end while an active task has unmet items.
+7. UI change: `acceptance-verifier` checks every criterion in a browser, then `ux-critic` reviews the running UI; blocking findings come back as fix briefs.
+8. `shipwright task done`. The Stop hook will not let the session end while an active task has unmet items.
 
 A draft PR is opened only when the human says so; never merge, never push to a protected branch.
 

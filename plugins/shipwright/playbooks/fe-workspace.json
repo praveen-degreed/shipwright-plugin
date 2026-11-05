@@ -400,5 +400,14 @@
     "line": 127
    }
   }
+ ],
+ "ui_paths": [
+  ".component.html",
+  ".component.scss",
+  ".component.css",
+  ".component.ts",
+  ".scss",
+  ".html",
+  ".svg"
  ]
 }

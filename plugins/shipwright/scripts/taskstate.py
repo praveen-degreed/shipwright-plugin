@@ -6,6 +6,7 @@ are recorded from real exit codes, never from what a model claims."""
 from __future__ import annotations
 
 import fnmatch
+import re
 import json
 from pathlib import Path
 
@@ -35,7 +36,7 @@ def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, re
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
-        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "evidence": [], "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
+        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "evidence": [], "criteria_checks": {}, "ux_review": {}, "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
     }
 
 
@@ -59,8 +60,8 @@ def unmet(t: dict) -> list:
             out.append("gate '%s' has not run (shipwright task gates)" % g)
         elif r.get("exit") != 0:
             out.append("gate '%s' failed (exit %s)" % (g, r.get("exit")))
-    if t.get("ui") and not t.get("evidence"):
-        out.append("a UI change needs browser evidence (shipwright task evidence PATH --note TEXT)")
+    if t.get("ui"):
+        out += ui_unmet(t)
     if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         out.append("no independent review recorded (shipwright task review)")
     return out
@@ -114,8 +115,10 @@ def phase(t: dict) -> tuple:
     gates = t.get("gates") or {}
     if any((gates.get(g) or {}).get("exit") != 0 for g in t.get("required_gates", [])):
         return "implement", "Use the shipwright:implement skill and the repo's own experts; then `shipwright task gates` until every gate passes."
-    if t.get("ui") and not t.get("evidence"):
-        return "verify-ui", "Verify in a browser on staging (the repo's browser-verify agent or agent-browser, in a session the human signed in to), then `shipwright task evidence SHOT --note TEXT`."
+    if t.get("ui") and any("browser" in x for x in ui_unmet(t)):
+        return "verify-ui", "Spawn the shipwright:acceptance-verifier agent: each approved criterion checked in a browser (local dev server or PR preview, read-only, a session the human signed in to), then `shipwright task criteria-check --ac N --result pass|fail|unverified --evidence FILE --env URL` per criterion. A fail goes back to the implementer as a fix brief."
+    if t.get("ui") and any("UX review" in x for x in ui_unmet(t)):
+        return "ux-review", "Spawn the shipwright:ux-critic agent on the running UI; fix blocking findings; `shipwright task ux-review --verdict pass|findings_addressed --file NOTES`."
     if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         return "review", "Spawn the shipwright:independent-reviewer agent with the criteria and the diff; fix findings; `shipwright task review --verdict pass|findings_addressed`."
     return "finish", "Run `shipwright task done`."
@@ -140,3 +143,27 @@ def handoff_tail(root, lines: int = 12) -> str:
         return "\n".join(f.read_text().splitlines()[-lines:])
     except OSError:
         return ""
+
+
+AC_LINE = re.compile(r"^\s*(?:[-*]|\d+[.)]|AC\s*\d+[:.)]?)\s+(.*\S)")
+
+
+def criteria_items(text: str) -> list:
+    """The approved criteria as numbered checkable items. Bullet, numbered or 'AC1:' lines each count; free text is one item."""
+    items = [m.group(1) for m in (AC_LINE.match(l) for l in (text or "").splitlines()) if m]
+    return items or ([text.strip()] if (text or "").strip() else [])
+
+
+def ui_unmet(t: dict) -> list:
+    out = []
+    items = criteria_items((t.get("criteria") or {}).get("text", ""))
+    checks = t.get("criteria_checks") or {}
+    for n, item in enumerate(items, 1):
+        c = checks.get(str(n))
+        if not c:
+            out.append("criterion %d has not been verified in the browser: %s (shipwright task criteria-check --ac %d ...)" % (n, item[:70], n))
+        elif c.get("result") != "pass":
+            out.append("criterion %d is %s in the browser: %s" % (n, c.get("result"), item[:70]))
+    if (t.get("ux_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+        out.append("no UX review recorded (ux-critic agent, then shipwright task ux-review)")
+    return out
