@@ -5,9 +5,9 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
-    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|mark-ui|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
-    shipwright checkpoint --kind K --title T --body-file F   hand a decision to the human (driver runs: the run stops here)
+    shipwright checkpoint --kind questions|plan|pr|blocked|access --title T --body-file F   hand a decision to the human (driver runs: the run stops here)
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
@@ -593,12 +593,15 @@ def _task_cmd(a: list) -> int:
         pb = playbook_for(Path.cwd())
         if not gates and pb:
             gates = {g["name"]: g["cmd"] for g in pb.get("gates", []) if g.get("auto", "<" not in g["cmd"] and not g.get("affected_only"))}
-        t = ts.new_task(a[2], kind, scope, gates, "--ui" in a, "--research" in a)
+        mode = _arg(a, "--verify") or ("ui" if "--ui" in a else (pb.get("verify_mode", "") if pb else ""))
+        if mode not in ("", "ui", "api", "full-stack", "none"):
+            raise ValueError("--verify ui|api|full-stack|none")
+        t = ts.new_task(a[2], kind, scope, gates, "--ui" in a, "--research" in a, mode)
         if pb:
             t["playbook"] = pb["repo"]
             t["pr_title_pattern"] = pb.get("pr_title_pattern", "")
         ts.save(Path.cwd(), t)
-        print("task %s (%s) started in %s; scope %s; gates %s%s" % (a[2], kind, Path.cwd(), scope or "any", sorted(gates) or "none", "; playbook %s" % pb["repo"] if pb else "; no playbook for this repo"))
+        print("task %s (%s) started in %s; scope %s; gates %s%s; end-to-end verification: %s" % (a[2], kind, Path.cwd(), scope or "any", sorted(gates) or "none", "; playbook %s" % pb["repo"] if pb else "; no playbook for this repo", ts.verify_mode(t) or "not required"))
         return 0
     root, t = ts.find_task(Path.cwd())
     if not t:
@@ -677,6 +680,23 @@ def _task_cmd(a: list) -> int:
         t.setdefault("evidence", []).append({"path": a[2], "note": _arg(a, "--note", "")})
     elif sub == "mark-ui":
         t["ui"] = True
+        t["verify"] = "full-stack" if ts.verify_mode(t) == "api" else "ui"
+    elif sub == "access":
+        by, env_url = _arg(a, "--by"), _arg(a, "--env")
+        if not by or not env_url:
+            raise ValueError("access needs --by NAME (the human who arranged it) and --env URL (local or staging)")
+        note = " ".join([_arg(a, "--profile", ""), _arg(a, "--note", ""), _arg(a, "--session", "")])
+        if any(w in note.lower() for w in SECRET_WORDS) or re.search(r"(password|passwd|token|secret)\s*[=:]", note, re.IGNORECASE):
+            raise ValueError("access records no credentials: name the profile or browser session, never a password or token")
+        if "production" in env_url.lower() or re.search(r"(^|//)(www\.)?degreed\.com", env_url):
+            raise ValueError("verification never runs against production")
+        t["access"] = {"env": env_url, "profile": _arg(a, "--profile", ""), "session": _arg(a, "--session", ""), "confirmed_by": by, "note": _arg(a, "--note", "")}
+    elif sub == "skip-verify":
+        by, why = _arg(a, "--by"), _arg(a, "--reason")
+        if not by or not why:
+            raise ValueError("skipping end-to-end verification is the human's call: --by NAME --reason TEXT")
+        t["verify"] = "skipped"
+        t["verify_skipped"] = "%s: %s" % (by, why)
     elif sub == "criteria-check":
         ac, result = _arg(a, "--ac"), _arg(a, "--result")
         items = ts.criteria_items((t.get("criteria") or {}).get("text", ""))
@@ -959,7 +979,7 @@ def main(argv: list) -> int:
         if a[:1] == ["checkpoint"]:
             kind, title = _arg(a, "--kind"), _arg(a, "--title")
             body_file = _arg(a, "--body-file")
-            if kind not in ("questions", "plan", "pr", "blocked") or not title or not body_file:
+            if kind not in ("questions", "plan", "pr", "blocked", "access") or not title or not body_file:
                 raise ValueError("checkpoint --kind questions|plan|pr|blocked --title TEXT --body-file FILE")
             body = Path(body_file).read_text()
             run_dir = os.environ.get("SHIPWRIGHT_RUN_DIR")

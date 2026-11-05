@@ -44,7 +44,14 @@ implements stops verifying. Workers do the work; you decide what is true.
    `interrogator` (a different model) on the same diff: only findings it proves with a command count; each proven finding goes
    back as a fix brief. Treat a test that cannot fail, a filter that matches nothing, a check that errors and reads as absence,
    and a value read from the variable instead of the artifact as defects. Prove a positive case before trusting a negative.
-6. UI change (task init `--ui`): spawn `acceptance-verifier` (each approved criterion checked in a real browser, local or staging, never
+6. Verification access, asked BEFORE building (phase `access`): in one `shipwright checkpoint --kind access` ask the human which
+   environment (local, staging or a PR preview; never production) and which test user the verification will use, and whether the
+   browser session is signed in. The human signs in to the browser session or arranges the access themselves; you never store a
+   password, token or cookie anywhere. Record it with `shipwright task access --by NAME --env URL --profile NAME`.
+   Backend-only change (`verify: api`): spawn `api-verifier`: every criterion checked with a real request, local or staging.
+   A UI change that also needs a backend change is `full-stack`, which needs both running together: that setup is not built yet, so
+   say so and ask the human how to run it.
+6b. UI change (`verify: ui`): spawn `acceptance-verifier` (each approved criterion checked in a real browser, local or staging, never
    production, in a session the human signed in to), then `ux-critic`. A failed criterion or a blocking UX finding goes back to the
    implementer as a fix brief (same 2-round limit). The finish gate needs a pass for every criterion and a recorded UX review.
 7. Verify that every spawned worker actually ran (its output exists and the files changed); a launcher saying "started" is not proof.

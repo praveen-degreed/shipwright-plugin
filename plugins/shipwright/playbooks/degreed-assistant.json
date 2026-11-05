@@ -291,5 +291,6 @@
     "line": 24
    }
   }
- ]
+ ],
+ "verify_mode": "api"
 }

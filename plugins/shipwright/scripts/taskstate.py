@@ -32,11 +32,11 @@ def save(root: Path, data: dict) -> None:
     f.write_text(json.dumps(data, indent=2))
 
 
-def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, research_needed: bool = False) -> dict:
+def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, research_needed: bool = False, verify: str = "") -> dict:
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
-        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "evidence": [], "criteria_checks": {}, "ux_review": {}, "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
+        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "verify": verify or ("ui" if ui else ""), "access": {}, "evidence": [], "criteria_checks": {}, "ux_review": {}, "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
     }
 
 
@@ -60,7 +60,7 @@ def unmet(t: dict) -> list:
             out.append("gate '%s' has not run (shipwright task gates)" % g)
         elif r.get("exit") != 0:
             out.append("gate '%s' failed (exit %s)" % (g, r.get("exit")))
-    if t.get("ui"):
+    if verify_mode(t):
         out += ui_unmet(t)
     if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         out.append("no independent review recorded (shipwright task review)")
@@ -92,6 +92,8 @@ def phase_block(rel: str, t: dict):
     c = t.get("criteria") or {}
     if not (c.get("text") and c.get("approved_by")):
         return "plan phase: the criteria are not approved yet, so no files may be edited (shipwright task approve)"
+    if verify_mode(t) and not (t.get("access") or {}).get("confirmed_by"):
+        return "access phase: ask the human which environment and test user the verification will use before building (shipwright task access)"
     if t.get("kind") == "bug" and not t.get("repro_test") and not is_test_path(rel):
         return "bug: write and record the failing test first (shipwright task repro-test); only test files may be edited until then"
     return None
@@ -110,14 +112,18 @@ def phase(t: dict) -> tuple:
         return "research", "Use the shipwright:research skill (researcher agent): what the code already offers, then open-source and paid options, validated; `shipwright research check`, then `shipwright task research REPORT.json`."
     if not (c.get("text") and c.get("approved_by")):
         return "plan", "Use the shipwright:plan skill; present the plan and criteria, stop for the human's approval, then `shipwright task approve --by NAME --criteria TEXT --scope GLOB`."
+    if verify_mode(t) and not (t.get("access") or {}).get("confirmed_by"):
+        return "access", "Ask the human, in one checkpoint (`shipwright checkpoint --kind access`), which environment (local, staging or a PR preview) and which test user the verification will use and whether the browser session is signed in. Never production. Record it with `shipwright task access --by NAME --env URL --profile NAME`."
     if t.get("kind") == "bug" and not t.get("repro_test"):
         return "test-first", "Use the shipwright:implement skill step 2: write the failing test, watch it fail, `shipwright task repro-test PATH`."
     gates = t.get("gates") or {}
     if any((gates.get(g) or {}).get("exit") != 0 for g in t.get("required_gates", [])):
         return "implement", "Use the shipwright:implement skill and the repo's own experts; then `shipwright task gates` until every gate passes."
-    if t.get("ui") and any("browser" in x for x in ui_unmet(t)):
+    if verify_mode(t) == "api" and any("API request" in x for x in ui_unmet(t)):
+        return "verify-api", "Spawn the shipwright:api-verifier agent: each approved criterion checked with a real request against the running service (local or staging, never production), then `shipwright task criteria-check --ac N --result pass|fail|unverified --evidence FILE --env URL` per criterion. A fail goes back to the implementer as a fix brief."
+    if verify_mode(t) in ("ui", "full-stack") and any("browser" in x for x in ui_unmet(t)):
         return "verify-ui", "Spawn the shipwright:acceptance-verifier agent: each approved criterion checked in a browser (local dev server or PR preview, read-only, a session the human signed in to), then `shipwright task criteria-check --ac N --result pass|fail|unverified --evidence FILE --env URL` per criterion. A fail goes back to the implementer as a fix brief."
-    if t.get("ui") and any("UX review" in x for x in ui_unmet(t)):
+    if verify_mode(t) in ("ui", "full-stack") and any("UX review" in x for x in ui_unmet(t)):
         return "ux-review", "Spawn the shipwright:ux-critic agent on the running UI; fix blocking findings; `shipwright task ux-review --verdict pass|findings_addressed --file NOTES`."
     if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         return "review", "Spawn the shipwright:independent-reviewer agent with the criteria and the diff; fix findings; `shipwright task review --verdict pass|findings_addressed`."
@@ -154,16 +160,26 @@ def criteria_items(text: str) -> list:
     return items or ([text.strip()] if (text or "").strip() else [])
 
 
+def verify_mode(t: dict) -> str:
+    """How this task's acceptance criteria are verified end to end: ui (browser), api (real requests), full-stack, or '' (not required)."""
+    v = t.get("verify") or ("ui" if t.get("ui") else "")
+    return "" if v in ("none", "skipped") else v
+
+
 def ui_unmet(t: dict) -> list:
+    mode = verify_mode(t)
     out = []
+    if not (t.get("access") or {}).get("confirmed_by"):
+        out.append("verification access has not been arranged with the human (shipwright task access --by NAME --env URL ...)")
+    how = "in the browser" if mode in ("ui", "full-stack") else "with a real API request"
     items = criteria_items((t.get("criteria") or {}).get("text", ""))
     checks = t.get("criteria_checks") or {}
     for n, item in enumerate(items, 1):
         c = checks.get(str(n))
         if not c:
-            out.append("criterion %d has not been verified in the browser: %s (shipwright task criteria-check --ac %d ...)" % (n, item[:70], n))
+            out.append("criterion %d has not been verified %s: %s (shipwright task criteria-check --ac %d ...)" % (n, how, item[:70], n))
         elif c.get("result") != "pass":
-            out.append("criterion %d is %s in the browser: %s" % (n, c.get("result"), item[:70]))
-    if (t.get("ux_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+            out.append("criterion %d is %s %s: %s" % (n, c.get("result"), how, item[:70]))
+    if mode in ("ui", "full-stack") and (t.get("ux_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         out.append("no UX review recorded (ux-critic agent, then shipwright task ux-review)")
     return out

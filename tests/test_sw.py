@@ -298,8 +298,10 @@ def test_task_cli_flow(tmp_path):
 
 def test_ui_task_needs_every_criterion_verified_and_a_ux_review():
     t = _ok_task()
-    t["ui"] = True
+    t["verify"] = "ui"
     t["criteria"]["text"] = "AC1: the chip shows\nAC2: the error is clear"
+    assert taskstate.phase(t)[0] == "access"  # arranged before anything is built
+    t["access"] = {"confirmed_by": "Pat", "env": "http://localhost:4200"}
     assert len([x for x in taskstate.unmet(t) if "browser" in x]) == 2 and any("UX review" in x for x in taskstate.unmet(t))
     assert taskstate.phase(t)[0] == "verify-ui"
     t["criteria_checks"] = {"1": {"result": "pass"}, "2": {"result": "fail"}}
@@ -319,6 +321,7 @@ def test_criteria_items_parsing():
 def test_criteria_check_cli_rules(tmp_path):
     _cli(tmp_path, "task", "init", "PD-9", "--kind", "feature", "--ui")
     _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: a\nAC2: b")
+    _cli(tmp_path, "task", "access", "--by", "Pat", "--env", "http://localhost:4200", "--profile", "staging-test")
     shot = tmp_path / "s.png"
     shot.write_text("x")
     run = lambda *a: _cli(tmp_path, "task", "criteria-check", *a)  # noqa: E731
@@ -402,6 +405,7 @@ def test_prompt_hint(tmp_path):
 
 def test_phase_walks_the_levels_with_the_right_trigger():
     t = taskstate.new_task("PD-1", "bug", [], {"unit": "true"}, ui=True)
+    t["access"] = {"confirmed_by": "Pat", "env": "http://localhost:4200"}
     seen = []
     def step(**kw):
         for k, v in kw.items():
@@ -637,3 +641,42 @@ def test_task_done_refuses_a_ui_diff_without_ui_verification(tmp_path):
     assert r.returncode == 1 and "changes UI files" in r.stderr
     assert _cli(repo, "task", "mark-ui").returncode == 0
     assert "no UX review recorded" in _cli(repo, "task", "show").stdout  # now a UI task: UX review is required
+
+
+def test_backend_task_is_verified_with_api_requests_and_needs_no_ux_review():
+    t = _ok_task()
+    t["verify"] = "api"
+    t["criteria"]["text"] = "AC1: a 101-char topic returns 400"
+    assert taskstate.phase(t)[0] == "access"
+    t["access"] = {"confirmed_by": "Pat", "env": "https://staging"}
+    assert taskstate.phase(t)[0] == "verify-api" and "api-verifier" in taskstate.phase(t)[1]
+    assert not any("UX" in x for x in taskstate.unmet(t))
+    t["criteria_checks"] = {"1": {"result": "pass"}}
+    assert taskstate.unmet(t) == []
+
+
+def test_access_is_arranged_by_a_named_human_without_credentials_or_production(tmp_path):
+    _cli(tmp_path, "task", "init", "PD-3", "--kind", "feature", "--verify", "api")
+    run = lambda *a: _cli(tmp_path, "task", "access", *a)  # noqa: E731
+    assert run("--env", "https://stg").returncode == 1  # needs a name
+    assert run("--by", "Pat", "--env", "https://www.degreed.com").returncode == 1  # never production
+    assert run("--by", "Pat", "--env", "https://stg", "--note", "password=abc").returncode == 1  # never a credential
+    assert run("--by", "Pat", "--env", "https://stg", "--profile", "staging-test").returncode == 0
+    assert taskstate.find_task(tmp_path)[1]["access"]["confirmed_by"] == "Pat"
+
+
+def test_edits_are_refused_until_access_is_arranged_and_skip_is_the_humans(tmp_path):
+    _cli(tmp_path, "task", "init", "PD-4", "--kind", "feature", "--verify", "api")
+    _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: x")
+    ev = {"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / "src/a.py")}}
+    assert "access phase" in scope_hook.decide(ev)["hookSpecificOutput"]["permissionDecisionReason"]
+    assert _cli(tmp_path, "task", "skip-verify", "--reason", "x").returncode == 1
+    assert _cli(tmp_path, "task", "skip-verify", "--by", "Pat", "--reason", "copy change").returncode == 0
+    assert scope_hook.decide(ev) is None
+
+
+def test_playbooks_set_the_verification_mode_per_repo():
+    import json as _j
+    modes = {r: _j.loads((ROOT / "plugins" / "shipwright" / "playbooks" / ("%s.json" % r)).read_text())["verify_mode"]
+             for r in ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant")}
+    assert modes == {"fe-workspace": "ui", "Degreed": "api", "degreed-coach-builder": "api", "degreed-assistant": "api"}

@@ -409,5 +409,6 @@
   ".scss",
   ".html",
   ".svg"
- ]
+ ],
+ "verify_mode": "ui"
 }

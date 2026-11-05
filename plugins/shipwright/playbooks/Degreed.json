@@ -463,5 +463,6 @@
     "line": 34
    }
   }
- ]
+ ],
+ "verify_mode": "api"
 }

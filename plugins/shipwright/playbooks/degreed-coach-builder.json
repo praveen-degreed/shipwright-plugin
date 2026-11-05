@@ -367,5 +367,6 @@
     "line": 217
    }
   }
- ]
+ ],
+ "verify_mode": "api"
 }

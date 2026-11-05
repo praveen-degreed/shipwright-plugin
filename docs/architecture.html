@@ -111,7 +111,7 @@
     <div class="card built"><b>Bugs</b><div class="chips"><span class="chip">rca</span><span class="chip">claim-verifier</span><span class="chip">reproducer</span></div><span class="t">Find the cause, try to refute it, reproduce on staging read-only.</span></div>
     <div class="card unlive"><b>New ideas</b><div class="chips"><span class="chip">researcher</span><span class="chip">research skill</span></div><span class="t">What the repo has, then open-source and paid options, validated. Opt-in only.</span></div>
     <div class="card unlive"><b>Build</b><div class="chips"><span class="chip">implementer</span></div><span class="t">One brief or one fix brief. Never records gates or approvals.</span></div>
-    <div class="card unlive"><b>Verify</b><div class="chips"><span class="chip">independent-reviewer</span><span class="chip">interrogator</span></div><span class="t">Reviewer sees only diff and criteria. Interrogator is a different model and keeps only findings it can prove.</span></div>
+    <div class="card unlive"><b>Verify</b><div class="chips"><span class="chip">independent-reviewer</span><span class="chip">interrogator</span><span class="chip">api-verifier</span><span class="chip">acceptance-verifier</span><span class="chip">ux-critic</span></div><span class="t">Reviewer sees only diff and criteria. Interrogator is a different model and keeps only provable findings. api-verifier checks each criterion with real requests (backend); acceptance-verifier does it in a browser and ux-critic reviews the UI (fe-workspace). Never production.</span></div>
   </div></div>
   <div class="arrow">every tool call passes through</div>
 
@@ -137,7 +137,7 @@
   <div class="layer"><div class="lname">External tools<small>owned by others</small></div><div class="cards">
     <div class="card unlive"><b>Source control</b><div class="chips"><span class="chip">git worktrees</span><span class="chip">gh (draft PR only)</span></div></div>
     <div class="card built"><b>Tickets</b><div class="chips"><span class="chip">Jira CLI</span><span class="chip">Atlassian MCP (fallback)</span></div></div>
-    <div class="card unlive"><b>Staging verification</b><div class="chips"><span class="chip">agent-browser</span><span class="chip">Playwright MCP</span></div><span class="t">Read-only, in a session the human signed in to.</span></div>
+    <div class="card unlive"><b>End-to-end verification</b><div class="chips"><span class="chip">agent-browser</span><span class="chip">Playwright MCP</span><span class="chip">curl / API calls</span></div><span class="t">Local or staging, never production; read-only unless allowed; in a session the human signed in to. Full-stack setup (UI plus backend together) is not built.</span></div>
     <div class="card unlive"><b>Repo test runners</b><div class="chips"><span class="chip">nx / jest</span><span class="chip">dotnet build / test</span><span class="chip">pytest</span></div><span class="t">Taken from each repo's playbook.</span></div>
     <div class="card unlive"><b>Models</b><span class="t">Claude Code CLI: Opus for chief, RCA, verifier, reviewer; Sonnet for implementer and interrogator.</span></div>
     <div class="card unlive"><b>Repos</b><div class="chips"><span class="chip">fe-workspace</span><span class="chip">Degreed</span><span class="chip">degreed-coach-builder</span><span class="chip">degreed-assistant</span></div></div>
@@ -188,6 +188,7 @@
   <div class="flow">
     <div class="step unlive"><b>Plan</b><div class="t">Alternatives, zero open decisions, one contract across repos</div></div><span class="join">→</span>
     <div class="step human"><b>Human approves criteria</b><div class="t">In their own words, with their name</div></div><span class="join">→</span>
+    <div class="step human"><b>Human arranges access</b><div class="t">Environment, test user, signed-in session; before building; no credentials stored</div></div><span class="join">→</span>
     <div class="step hook"><b>Hook: edits unlocked</b><div class="t">Scope set to the approved files</div></div><span class="join">→</span>
     <div class="step unlive"><b>Failing test first</b><div class="t">Bugs: must fail before the fix. Features: acceptance test</div></div><span class="join">→</span>
     <div class="step unlive"><b>implementer</b><div class="t">One brief per repo, in dependency order</div></div>
@@ -206,7 +207,7 @@
 
   <div class="lane">Finish and hand-off</div>
   <div class="flow">
-    <div class="step unlive"><b>UI evidence</b><div class="t">UI changes: browser proof on staging</div></div><span class="join">→</span>
+    <div class="step unlive"><b>End-to-end verification</b><div class="t">Backend: api-verifier, real requests. UI: acceptance-verifier in a browser plus ux-critic. Every criterion needs a pass with evidence</div></div><span class="join">→</span>
     <div class="step hook"><b>Hook: finish gate</b><div class="t">Session cannot end with a gate, review or evidence missing</div></div><span class="join">→</span>
     <div class="step unlive"><b>task done</b><div class="t">Delivery done when every repo task is done</div></div><span class="join">→</span>
     <div class="step human"><b>Human asks for a PR</b><div class="t">Only then</div></div><span class="join">→</span>

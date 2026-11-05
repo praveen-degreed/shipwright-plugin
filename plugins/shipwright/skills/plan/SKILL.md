@@ -15,7 +15,7 @@ Inputs: the ticket; for a bug the accepted triage report (`~/.shipwright/triage/
 4. **Plan content:** files/areas in scope (becomes the scope hook's globs), the tests that will prove it (for a bug, the failing
    test comes first), risks, and the exact acceptance criteria as numbered, checkable lines (`AC1: ...`), one observable each; for a UI change each one must be something a person can see in a browser.
 5. **Start the task before planning:** in the worktree run `shipwright task init KEY --kind bug|feature --gate name=command...`
-   (add `--ui` for a UI change). Until the criteria are approved the scope hook refuses every file edit, which is the plan phase.
+   (the repo's playbook sets the verification mode: `ui` for fe-workspace, `api` for the backend repos; override with `--verify ui|api|full-stack|none`). Until the criteria are approved the scope hook refuses every file edit, which is the plan phase.
 6. **Stop for approval.** The human approves the criteria in their own words. Then run
    `shipwright task approve --by <their name> --criteria "<their words>" --scope GLOB...` (the scope is the files from step 4).
    Never approve on their behalf; if they changed the criteria, record their version.
