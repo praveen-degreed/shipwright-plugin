@@ -300,6 +300,7 @@ def test_ui_task_needs_every_criterion_verified_and_a_ux_review():
     t = _ok_task()
     t["verify"] = "ui"
     t["surfaces"] = "s.json"
+    t["plan_review"] = {"verdict": "pass"}
     t["criteria"]["text"] = "AC1: the chip shows\nAC2: the error is clear"
     assert taskstate.phase(t)[0] == "access"  # arranged before anything is built
     t["access"] = {"confirmed_by": "Pat", "env": "http://localhost:4200"}
@@ -323,6 +324,8 @@ def test_criteria_items_parsing():
 
 def test_criteria_check_cli_rules(tmp_path):
     _cli(tmp_path, "task", "init", "PD-9", "--kind", "feature", "--ui")
+    (tmp_path / "plan.md").write_text("plan")
+    _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass")
     _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: a\nAC2: b")
     _cli(tmp_path, "task", "access", "--by", "Pat", "--env", "http://localhost:4200", "--profile", "staging-test")
     shot = tmp_path / "s.png"
@@ -417,6 +420,7 @@ def test_phase_walks_the_levels_with_the_right_trigger():
     step()
     step(triage="r.json")
     step(surfaces="s.json")
+    step(plan_review={"verdict": "pass"})
     step(criteria={"text": "x", "approved_by": "Pat"})
     step(repro_test="t.py")
     step(gates={"unit": {"exit": 0}})
@@ -425,9 +429,9 @@ def test_phase_walks_the_levels_with_the_right_trigger():
     step(blast_radius={"file": "b.md", "level": 4})
     step(review={"verdict": "pass"})
     step(status="done")
-    assert [p for p, _ in seen] == ["triage", "surface-map", "plan", "test-first", "implement", "verify-ui", "ux-review", "blast-radius", "review", "finish", "handoff"]
-    assert "shipwright:triage" in seen[0][1] and "surface-map" in seen[1][1] and "shipwright:plan" in seen[2][1]
-    assert "acceptance-verifier" in seen[5][1] and "ux-critic" in seen[6][1] and "blast-radius" in seen[7][1] and "independent-reviewer" in seen[8][1]
+    assert [p for p, _ in seen] == ["triage", "surface-map", "plan", "plan", "test-first", "implement", "verify-ui", "ux-review", "blast-radius", "review", "finish", "handoff"]
+    assert "shipwright:triage" in seen[0][1] and "surface-map" in seen[1][1] and "plan-reviewer" in seen[2][1] and "approve" in seen[3][1]
+    assert "acceptance-verifier" in seen[6][1] and "ux-critic" in seen[7][1] and "blast-radius" in seen[8][1] and "independent-reviewer" in seen[9][1]
 
 
 def test_post_task_hook_names_next_step(tmp_path):
@@ -653,6 +657,7 @@ def test_backend_task_is_verified_with_api_requests_and_needs_no_ux_review():
     t = _ok_task()
     t["verify"] = "api"
     t["surfaces"] = "s.json"
+    t["plan_review"] = {"verdict": "pass"}
     t["criteria"]["text"] = "AC1: a 101-char topic returns 400"
     assert taskstate.phase(t)[0] == "access"
     t["access"] = {"confirmed_by": "Pat", "env": "https://staging"}
@@ -675,6 +680,8 @@ def test_access_is_arranged_by_a_named_human_without_credentials_or_production(t
 
 def test_edits_are_refused_until_access_is_arranged_and_skip_is_the_humans(tmp_path):
     _cli(tmp_path, "task", "init", "PD-4", "--kind", "feature", "--verify", "api")
+    (tmp_path / "plan.md").write_text("plan")
+    _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass")
     _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: x")
     root, tt = taskstate.find_task(tmp_path)
     tt["surfaces"] = "s.json"
@@ -891,3 +898,79 @@ def test_pack_route_and_cross_repo_ends_are_checked(tmp_path):
     assert any("no checkout" in x for x in sw.lint_pack(pk, root, {}))
     pk["cross_repo"][0]["cite"]["line"] = 99
     assert any("past the end" in x for x in sw.lint_pack(pk, root, {"net": other}))
+
+
+# ---- conformance: each rule fires on a violation and stays quiet on clean code
+def _git_repo_with_change(tmp_path, files_before, files_after):
+    repo = tmp_path / "r"
+    repo.mkdir(parents=True)
+    g = lambda *a: subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True)  # noqa: E731
+    g("init", "-q", "-b", "main")
+    (repo / "keep.txt").write_text("k")
+    for f, c in files_before.items():
+        (repo / f).parent.mkdir(parents=True, exist_ok=True)
+        (repo / f).write_text(c)
+    g("add", "-A")
+    g("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "base")
+    g("update-ref", "refs/remotes/origin/main", "HEAD")
+    g("checkout", "-q", "-b", "feat")
+    for f, c in files_after.items():
+        (repo / f).parent.mkdir(parents=True, exist_ok=True)
+        (repo / f).write_text(c)
+    g("add", "-A")
+    g("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "change")
+    return repo
+
+
+def _rule(repo_name, name):
+    pb = json.loads((ROOT / "plugins" / "shipwright" / "playbooks" / ("%s.json" % repo_name)).read_text())
+    return {"conformance": [c for c in pb["conformance"] if c["name"] == name]}
+
+
+@pytest.mark.parametrize("repo_name,rule,fname,bad,good", [
+    ("fe-workspace", "no-ngClass-ngStyle", "a.component.html", '<div [ngClass]="x"></div>\n', '<div [class.on]="x"></div>\n'),
+    ("fe-workspace", "no-explicit-standalone-true", "a.component.ts", "@Component({ standalone: true })\n", "@Component({})\n"),
+    ("fe-workspace", "no-test-schema-escapes", "a.component.spec.ts", "x as any\n", "x as Foo\n"),
+    ("fe-workspace", "no-a11y-eslint-disable", "a.component.html", "<!-- eslint-disable @angular-eslint/template/alt-text -->\n", "<img alt='x'>\n"),
+    ("fe-workspace", "no-unsanitized-html", "a.component.ts", "el.innerHTML = x\n", "el.textContent = x\n"),
+    ("Degreed", "no-inline-package-version", "X/X.csproj", '<PackageReference Include="A" Version="1.0" />\n', '<PackageReference Include="A" />\n'),
+    ("Degreed", "async-needs-cancellation-token", "Svc.cs", "public async Task Save(int id)\n", "public async Task Save(int id, CancellationToken cancellationToken = default)\n"),
+    ("Degreed", "no-naked-insert", "a.sql", "insert into dbo.T values (1)\n", "insert into dbo.T (A) values (1)\n"),
+    ("Degreed", "no-tbl-sp-prefix", "a.sql", "create table dbo.TBL_Users (a int)\n", "create table dbo.Users (a int)\n"),
+    ("degreed-coach-builder", "no-print", "a.py", "print('x')\n", "log_info('x')\n"),
+    ("degreed-assistant", "no-print", "a.py", "    print(x)\n", "    log_info(x)\n"),
+    ("degreed-coach-builder", "endpoint-is-async", "r.py", '@router.get("/x")\ndef h():\n    pass\n', '@router.get("/x")\nasync def h():\n    pass\n'),
+    ("degreed-assistant", "endpoint-is-traced", "r.py", '@app.get("/x")\nasync def h():\n    pass\n', '@tracer.wrap()\n@app.get("/x")\nasync def h():\n    pass\n'),
+])
+def test_conformance_rule_fires_on_a_violation_and_not_on_clean_code(tmp_path, repo_name, rule, fname, bad, good):
+    pb = _rule(repo_name, rule)
+    repo_bad = _git_repo_with_change(tmp_path / "bad", {}, {fname: bad})
+    repo_good = _git_repo_with_change(tmp_path / "good", {}, {fname: good})
+    assert [v[2] for v in sw.conformance_violations(pb, repo_bad, "origin/main")] == [rule]
+    assert sw.conformance_violations(pb, repo_good, "origin/main") == []
+
+
+def test_conformance_only_judges_lines_the_branch_added(tmp_path):
+    pb = _rule("degreed-assistant", "no-print")
+    repo = _git_repo_with_change(tmp_path, {"old.py": "print('legacy')\n"}, {"old.py": "print('legacy')\nlog_info('new')\n"})
+    assert sw.conformance_violations(pb, repo, "origin/main") == []  # the old print is not this branch's
+
+
+def test_task_init_adds_the_conformance_gate_and_conform_command_exits_nonzero(tmp_path):
+    repo = _git_repo_with_change(tmp_path, {}, {"a.py": "print('x')\n"})
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/degreed/degreed-assistant.git"], cwd=repo)
+    out = _cli(repo, "task", "init", "PD-1", "--kind", "feature")
+    assert "conformance" in taskstate.find_task(repo)[1]["gate_cmds"]
+    r = _cli(repo, "conform")
+    assert r.returncode == 1 and "no-print" in r.stderr and "CLAUDE.md:107" in r.stderr
+
+
+def test_plan_review_gates_approval_for_playbook_repos(tmp_path):
+    _cli(tmp_path, "task", "init", "PD-6", "--kind", "feature", "--verify", "api")
+    r = _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: x")
+    assert r.returncode == 1 and "plan-reviewer" in r.stderr
+    (tmp_path / "plan.md").write_text("plan")
+    assert _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "findings").returncode == 1
+    assert _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass").returncode == 0
+    assert _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: x").returncode == 0
+    assert "VERDICT: findings" in (ROOT / "plugins" / "shipwright" / "agents" / "plan-reviewer.md").read_text()

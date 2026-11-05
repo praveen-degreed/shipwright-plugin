@@ -292,5 +292,54 @@
    }
   }
  ],
- "verify_mode": "api"
+ "verify_mode": "api",
+ "conformance": [
+  {
+   "name": "no-print",
+   "files": [
+    ".py"
+   ],
+   "forbid": "(?<![\\w.])print\\(",
+   "why": "use the log_* helpers",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 107
+   }
+  },
+  {
+   "name": "endpoint-is-async",
+   "files": [
+    ".py"
+   ],
+   "exclude": [
+    "test_"
+   ],
+   "trigger": "@(?:\\w+\\.)?(?:router|app)\\.(?:get|post|put|patch|delete)\\(",
+   "require": "async\\s+def",
+   "look": "after",
+   "window": 4,
+   "why": "every endpoint is async def",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 105
+   }
+  },
+  {
+   "name": "endpoint-is-traced",
+   "files": [
+    ".py"
+   ],
+   "exclude": [
+    "test_"
+   ],
+   "trigger": "@(?:\\w+\\.)?(?:router|app)\\.(?:get|post|put|patch|delete)\\(",
+   "require": "@tracer\\.wrap",
+   "window": 4,
+   "why": "every endpoint carries @tracer.wrap",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 106
+   }
+  }
+ ]
 }

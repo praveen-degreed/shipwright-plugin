@@ -410,5 +410,79 @@
   ".html",
   ".svg"
  ],
- "verify_mode": "ui"
+ "verify_mode": "ui",
+ "conformance": [
+  {
+   "name": "no-ngClass-ngStyle",
+   "files": [
+    ".html",
+    ".ts"
+   ],
+   "exclude": [
+    ".spec."
+   ],
+   "forbid": "\\b(ngClass|ngStyle)\\b|\\[ngClass\\]|\\[ngStyle\\]",
+   "why": "use class/style bindings",
+   "source": {
+    "path": "kb/repo-instructions/standards/angular.md",
+    "line": 34
+   }
+  },
+  {
+   "name": "no-explicit-standalone-true",
+   "files": [
+    ".ts"
+   ],
+   "exclude": [
+    ".spec."
+   ],
+   "forbid": "standalone:\\s*true",
+   "why": "standalone is the default in Angular 22",
+   "source": {
+    "path": "kb/repo-instructions/standards/angular.md",
+    "line": 13
+   }
+  },
+  {
+   "name": "no-test-schema-escapes",
+   "files": [
+    ".spec.ts"
+   ],
+   "forbid": "NO_ERRORS_SCHEMA|CUSTOM_ELEMENTS_SCHEMA|\\bas any\\b",
+   "why": "specs must not use schema escapes or 'as any'",
+   "source": {
+    "path": "kb/repo-instructions/standards/testing.md",
+    "line": 37
+   }
+  },
+  {
+   "name": "no-a11y-eslint-disable",
+   "files": [
+    ".ts",
+    ".html"
+   ],
+   "forbid": "eslint-disable[^\\n]*(a11y|template/)",
+   "why": "fix the accessibility issue, do not silence it",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 71
+   }
+  },
+  {
+   "name": "no-unsanitized-html",
+   "files": [
+    ".ts",
+    ".html"
+   ],
+   "exclude": [
+    ".spec."
+   ],
+   "forbid": "bypassSecurityTrust|\\.innerHTML\\s*=",
+   "why": "sanitize with SanitizationService.sanitizeRichHtml()",
+   "source": {
+    "path": "kb/repo-instructions/standards/security.md",
+    "line": 7
+   }
+  }
+ ]
 }

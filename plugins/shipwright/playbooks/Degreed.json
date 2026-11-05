@@ -464,5 +464,60 @@
    }
   }
  ],
- "verify_mode": "api"
+ "verify_mode": "api",
+ "conformance": [
+  {
+   "name": "no-inline-package-version",
+   "files": [
+    ".csproj"
+   ],
+   "forbid": "<PackageReference[^>]*\\bVersion\\s*=",
+   "why": "declare versions in Directory.Packages.props (Central Package Management)",
+   "source": {
+    "path": "CLAUDE.md",
+    "line": 57
+   }
+  },
+  {
+   "name": "async-needs-cancellation-token",
+   "files": [
+    ".cs"
+   ],
+   "exclude": [
+    "Test",
+    ".Tests",
+    "/Migrations/"
+   ],
+   "forbid": "async\\s+(?:Task|ValueTask)(?:<[^>]+>)?\\s+\\w+\\((?![^)]*CancellationToken)[^)]*\\)",
+   "why": "new async methods take a last CancellationToken parameter",
+   "source": {
+    "path": "trunk/CLAUDE.md",
+    "line": 29
+   }
+  },
+  {
+   "name": "no-naked-insert",
+   "files": [
+    ".sql"
+   ],
+   "forbid": "(?i)insert\\s+into\\s+[\\w\\.\\[\\]]+\\s*(values|select)\\b",
+   "why": "list the columns in every insert",
+   "source": {
+    "path": "trunk/Degreed.SqlDb/CLAUDE.md",
+    "line": 143
+   }
+  },
+  {
+   "name": "no-tbl-sp-prefix",
+   "files": [
+    ".sql"
+   ],
+   "forbid": "(?i)\\b(create\\s+(table|procedure|proc))\\s+[\\w\\.\\[\\]]*\\b(TBL_|SP_)",
+   "why": "no TBL_ or SP_ prefixes",
+   "source": {
+    "path": "trunk/Degreed.SqlDb/CLAUDE.md",
+    "line": 143
+   }
+  }
+ ]
 }

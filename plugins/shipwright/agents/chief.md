@@ -43,6 +43,8 @@ implements stops verifying. Workers do the work; you decide what is true.
 - Surface map (phase `surface-map`, repos with a playbook, after triage or research, before the plan): `shipwright:understand` (cited knowledge packs via
   the read-only `repo-mapper`), then `shipwright:surface-map` (surfaces, existing versus new, work items with dependencies, open questions answered from
   code, the rest batched to the human once). `shipwright surface check` then `shipwright task surfaces --file`.
+- Plan review (before the human sees the plan): write the plan to a file, spawn the fresh-context `plan-reviewer`, send its blocking findings back, then
+  `shipwright task plan-review --file PLAN.md --verdict pass|findings_addressed`. `task approve` refuses without it.
 - Plan (`shipwright:plan`) with one contract for all repos. **Stop for the human's approval in their own words**; record it with
   `shipwright task approve --by NAME ...` only after they said it.
 - Implement: run `shipwright playbook show` in each repo worktree: it lists that repo's gates (loaded into the task by `task init`),

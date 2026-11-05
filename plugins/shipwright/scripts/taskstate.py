@@ -36,7 +36,7 @@ def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, re
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
-        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "verify": verify or ("ui" if ui else ""), "access": {}, "evidence": [], "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
+        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "verify": verify or ("ui" if ui else ""), "access": {}, "evidence": [], "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "plan_review": {}, "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
     }
 
 
@@ -60,6 +60,8 @@ def unmet(t: dict) -> list:
             out.append("gate '%s' has not run (shipwright task gates)" % g)
         elif r.get("exit") != 0:
             out.append("gate '%s' failed (exit %s)" % (g, r.get("exit")))
+    if verify_mode(t) and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+        out.append("the plan has not been reviewed by a fresh-context plan-reviewer (shipwright task plan-review)")
     if verify_mode(t) and not t.get("surfaces"):
         out.append("no surface map recorded (shipwright:surface-map skill, then shipwright task surfaces)")
     if verify_mode(t):
@@ -118,6 +120,8 @@ def phase(t: dict) -> tuple:
         return "research", "Use the shipwright:research skill (researcher agent): what the code already offers, then open-source and paid options, validated; `shipwright research check`, then `shipwright task research REPORT.json`."
     if verify_mode(t) and not t.get("surfaces"):
         return "surface-map", "Use the shipwright:understand skill (repo knowledge pack) and the shipwright:surface-map skill: which FE, API, DB and test surfaces the ticket changes, existing versus new, work items with dependencies, and open questions answered from code or handed to the human in one batch; `shipwright surface check FILE`, then `shipwright task surfaces --file FILE`."
+    if verify_mode(t) and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed") and not (c.get("text") and c.get("approved_by")):
+        return "plan", "Use the shipwright:plan skill and write the plan to a file; spawn the shipwright:plan-reviewer agent (fresh context, sees only the plan and the code it cites); fix its blocking findings; `shipwright task plan-review --file PLAN.md --verdict pass|findings_addressed`. Only then present the plan to the human."
     if not (c.get("text") and c.get("approved_by")):
         return "plan", "Use the shipwright:plan skill; present the plan and criteria, stop for the human's approval, then `shipwright task approve --by NAME --criteria TEXT --scope GLOB`."
     if verify_mode(t) and not (t.get("access") or {}).get("confirmed_by"):

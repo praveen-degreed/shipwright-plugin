@@ -6,11 +6,12 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright epic init|status|approve|next|set KEY   an epic's children, order and per-child state (the program view)
-    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
     shipwright checkpoint --kind questions|plan|pr|blocked|access --title T --body-file F   hand a decision to the human (driver runs: the run stops here)
     shipwright pack check|status PACK.json         a cited repo knowledge pack (symbols verified near the cited line); status shows staleness
     shipwright surface check FILE.json            a ticket's surfaces, work items and open questions, citations verified
+    shipwright conform [--base REF]               check the branch's added lines against the repo's cited rules (an automatic gate)
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
@@ -508,6 +509,21 @@ def lint_playbook(pb: dict, root) -> list:
                 p.append("%s cites no source" % where)
             else:
                 p += _check_ref({"repo": repo, "path": src["path"], "line": src.get("line")}, roots, where)
+    for i, c in enumerate(pb.get("conformance") or []):
+        w = "conformance %d" % i
+        if not c.get("name") or not (c.get("forbid") or (c.get("trigger") and c.get("require"))):
+            p.append("%s needs a name and either forbid, or trigger plus require" % w)
+        for key in ("forbid", "trigger", "require"):
+            if c.get(key):
+                try:
+                    re.compile(c[key])
+                except re.error as e:
+                    p.append("%s: %s is not a valid regex: %s" % (w, key, e))
+        src = c.get("source") or {}
+        if not src.get("path"):
+            p.append("%s cites no source rule" % w)
+        else:
+            p += _check_ref({"repo": repo, "path": src["path"], "line": src.get("line")}, roots, w)
     if not pb.get("gates"):
         p.append("no gates: a playbook with nothing to run locally is not useful (say why in ci_only)")
     bv = pb.get("browser_verify") or {}
@@ -686,6 +702,49 @@ def lint_surfaces(r: dict, roots: dict) -> list:
     return p
 
 
+def added_lines(root, base: str, run=subprocess.run) -> dict:
+    """{file: {line_number: text}} for the lines this branch adds relative to `base` (git diff -U0)."""
+    r = run(["git", "diff", "-U0", "--no-color", "%s...HEAD" % base], cwd=root, capture_output=True, text=True)
+    out, cur, ln = {}, None, 0
+    for line in r.stdout.splitlines():
+        if line.startswith("+++ b/"):
+            cur = line[6:]
+            out.setdefault(cur, {})
+        elif line.startswith("@@"):
+            m = re.search(r"\+(\d+)", line)
+            ln = int(m.group(1)) if m else 0
+        elif line.startswith("+") and not line.startswith("+++") and cur:
+            out[cur][ln] = line[1:]
+            ln += 1
+    return out
+
+
+def conformance_violations(pb: dict, root, base: str, run=subprocess.run) -> list:
+    """Check the branch's added lines against the repo's cited, mechanical rules. Returns [(file, line, rule name, why, source)]."""
+    found = []
+    added = added_lines(root, base, run)
+    for chk in pb.get("conformance") or []:
+        marks, skip = chk.get("files") or [""], chk.get("exclude") or []
+        for f, lines in added.items():
+            if not any(m in f for m in marks) or any(x in f for x in skip):
+                continue
+            text = None
+            for n, ln in lines.items():
+                if chk.get("forbid") and re.search(chk["forbid"], ln):
+                    found.append((f, n, chk["name"], chk.get("why", ""), chk.get("source")))
+                if chk.get("trigger") and re.search(chk["trigger"], ln):
+                    if text is None:
+                        try:
+                            text = (Path(root) / f).read_text("utf8", "replace").splitlines()
+                        except OSError:
+                            text = []
+                    w = int(chk.get("window", 4))
+                    span = text[max(0, n - 1 - (w if chk.get("look") != "after" else 0)): n + (w if chk.get("look") != "before" else 0)]
+                    if chk.get("require") and not re.search(chk["require"], "\n".join(span)):
+                        found.append((f, n, chk["name"], chk.get("why", ""), chk.get("source")))
+    return found
+
+
 def playbook_for(repo_dir) -> dict:
     """The playbook shipped for the repo a directory belongs to (works from a worktree), or {}."""
     names = []
@@ -857,6 +916,8 @@ def _task_cmd(a: list) -> int:
         mode = _arg(a, "--verify") or ("ui" if "--ui" in a else (pb.get("verify_mode", "") if pb else ""))
         if mode not in ("", "ui", "api", "full-stack", "none"):
             raise ValueError("--verify ui|api|full-stack|none")
+        if pb and pb.get("conformance") and "conformance" not in gates:
+            gates["conformance"] = '"%s" "%s" conform' % (sys.executable, Path(__file__).resolve())
         t = ts.new_task(a[2], kind, scope, gates, "--ui" in a, "--research" in a, mode)
         if pb:
             t["playbook"] = pb["repo"]
@@ -872,6 +933,8 @@ def _task_cmd(a: list) -> int:
         by, text = _arg(a, "--by"), _arg(a, "--criteria")
         if not by or not text:
             raise ValueError("approve needs --by NAME (the human) and --criteria TEXT (their words)")
+        if ts.verify_mode(t) and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+            raise ValueError("the plan has not been through the plan-reviewer: run it before asking the human to approve")
         t["criteria"] = {"text": text, "approved_by": by}
         scope = [x for i, x in enumerate(a) if i and a[i - 1] == "--scope"]
         if scope:
@@ -958,6 +1021,13 @@ def _task_cmd(a: list) -> int:
             raise ValueError("skipping end-to-end verification is the human's call: --by NAME --reason TEXT")
         t["verify"] = "skipped"
         t["verify_skipped"] = "%s: %s" % (by, why)
+    elif sub == "plan-review":
+        f, v = _arg(a, "--file"), _arg(a, "--verdict")
+        if not f or not (Path(root) / f).exists() and not Path(f).exists():
+            raise ValueError("--file must be the plan that was reviewed")
+        if v not in ("pass", "findings_addressed"):
+            raise ValueError("--verdict pass|findings_addressed (a plan with open blocking findings is not reviewed)")
+        t["plan_review"] = {"file": f, "verdict": v}
     elif sub == "surfaces":
         f = _arg(a, "--file")
         if not f or not Path(f).is_file():
@@ -1330,6 +1400,18 @@ def main(argv: list) -> int:
             for w in playbook_warnings(pb, root):
                 print("  warning: " + w)
             return 0
+        if a[:1] == ["conform"]:
+            d = Path(_arg(a, "--dir") or Path.cwd())
+            pb = playbook_for(d)
+            if not pb or not pb.get("conformance"):
+                print("no conformance rules for this repo")
+                return 0
+            base = _arg(a, "--base") or "origin/%s" % pb.get("base_branch", "main")
+            bad = conformance_violations(pb, d, base)
+            for f, n, name, why, src in bad:
+                print("%s:%d  %s%s  [rule: %s:%s]" % (f, n, name, (" - " + why) if why else "", (src or {}).get("path"), (src or {}).get("line")), file=sys.stderr)
+            print("conformance: %s" % ("%d violation(s) against the repo's own rules" % len(bad) if bad else "no violations in the added lines (%d rules)" % len(pb["conformance"])))
+            return 1 if bad else 0
         if a[:2] == ["playbook", "show"]:
             pb = playbook_for(Path(_arg(a, "--dir") or Path.cwd()))
             if not pb:
