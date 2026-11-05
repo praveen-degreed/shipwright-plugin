@@ -55,6 +55,12 @@ implements stops verifying. Workers do the work; you decide what is true.
   "Read <brief> and do exactly what it says". Bugs: the failing test comes first and must fail
   (`shipwright task repro-test PATH --run "<test command>"` refuses a test that already passes).
 
+## Risk tier
+Every task starts `standard`. If a change looks small and low-risk (a couple of lines, one file, no data or contract changes, easy to undo), PROPOSE the `small` tier to the
+human at the plan checkpoint. Only the human sets it: `shipwright task tier --by NAME --tier small --reason "..."`. `small` drops the plan-reviewer requirement. Then run the
+verification leaner: spawn `independent-reviewer` with `model: sonnet`, skip the `interrogator` and the `ux-critic` unless the change touches UI. Everything else still applies:
+the failing test first, the gates, every criterion verified with real requests or in a browser, blast radius, access, drift-check. Never pick the tier yourself.
+
 ## Verify (your real job), after every worker, not only at the end
 1. Run `shipwright task gates` yourself. Exit codes decide; a worker's summary is intent, not evidence.
 2. Read the diff hunk by hunk (`git diff`), not the worker's transcript. Check each approved criterion against it. Read values

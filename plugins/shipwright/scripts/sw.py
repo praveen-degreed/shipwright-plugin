@@ -997,7 +997,7 @@ def _task_cmd(a: list) -> int:
         by, text = _arg(a, "--by"), _arg(a, "--criteria")
         if not by or not text:
             raise ValueError("approve needs --by NAME (the human) and --criteria TEXT (their words)")
-        if ts.verify_mode(t) and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+        if ts.verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
             raise ValueError("the plan has not been through the plan-reviewer: run it before asking the human to approve")
         t["criteria"] = {"text": text, "approved_by": by}
         scope = [x for i, x in enumerate(a) if i and a[i - 1] == "--scope"]
@@ -1106,6 +1106,13 @@ def _task_cmd(a: list) -> int:
         if "production" in str(env["url"]).lower() or re.search(r"(^|//)(www\.)?degreed\.com", str(env["url"])):
             raise ValueError("verification never runs against production")
         t["design_check"] = {"file": f, "checked": rep["summary"]["checked"], "tolerance": rep.get("tolerance")}
+    elif sub == "tier":
+        by, tier, why = _arg(a, "--by"), _arg(a, "--tier"), _arg(a, "--reason")
+        if tier not in ("standard", "small"):
+            raise ValueError("--tier standard|small")
+        if tier == "small" and (not by or not why):
+            raise ValueError("a lighter tier is the human's call: --by NAME --reason TEXT (what makes this change small and low-risk)")
+        t["tier"], t["tier_set_by"], t["tier_reason"] = tier, by or "", why or ""
     elif sub == "plan-review":
         f, v = _arg(a, "--file"), _arg(a, "--verdict")
         if not f or not (Path(root) / f).exists() and not Path(f).exists():

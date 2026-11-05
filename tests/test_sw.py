@@ -1203,3 +1203,19 @@ def test_criteria_written_inline_on_one_line_are_still_separate_criteria():
     assert taskstate.criteria_items("AC1: it returns 200. AC2: it reads the constant; AC3: /health is unchanged") == ["it returns 200.", "it reads the constant", "/health is unchanged"]
     assert taskstate.criteria_items("AC1: only one") == ["only one"]
     assert taskstate.criteria_items("AC1: a\nAC2: b") == ["a", "b"]
+
+
+def test_small_tier_is_the_humans_call_and_drops_only_the_plan_review(tmp_path):
+    run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
+    run("init", "PD-3", "--kind", "feature", "--verify", "api")
+    assert taskstate.find_task(tmp_path)[1]["tier"] == "standard"
+    assert run("tier", "--tier", "small").returncode == 1  # a name and a reason are required
+    assert run("tier", "--by", "Pat", "--tier", "small").returncode == 1
+    assert run("approve", "--by", "Pat", "--criteria", "AC1: x").returncode == 1  # standard still needs the plan review
+    assert run("tier", "--by", "Pat", "--tier", "small", "--reason", "two lines, one file, easy to undo").returncode == 0
+    t = taskstate.find_task(tmp_path)[1]
+    assert t["tier"] == "small" and t["tier_set_by"] == "Pat"
+    assert not any("plan has not been reviewed" in x for x in taskstate.unmet(t))
+    assert any("surface map" in x for x in taskstate.unmet(t)) and any("blast-radius" in x for x in taskstate.unmet(t))  # everything else still applies
+    assert any("access" in x for x in taskstate.unmet(t))
+    assert run("tier", "--tier", "standard").returncode == 0  # going back to full verification needs no justification
