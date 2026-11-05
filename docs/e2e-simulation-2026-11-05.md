@@ -82,3 +82,26 @@ it verified all of loading, success, connection refused, and an API that accepts
 In a plain `claude -p` session with the plugin loaded (no `--agent`, no slash command), the prompt "Use shipwright to deliver SCRATCH-7: add a farewell() function to app.py that returns 'bye'." produced: the `shipwright:ship` skill invoked first, the chief playbook
 (`agents/chief.md`) read, `shipwright triage start` run, and a stop at the first human checkpoint with a question in chat (the Jira CLI could not read the made-up key, so it treated the prompt as the description, proposed the `small` tier without setting it, and asked
 for the name to record for approvals). 5 turns, about $0.10. This is the intended terminal experience: mention Shipwright with a ticket or request and the full delivery starts in the same session.
+
+---
+
+# Fourth run: a real bug in a real repo with its real playbook (same day)
+
+A throwaway clone of **degreed-coach-builder** (origin URL set to the real repo so its playbook loaded; push target disabled), real Python 3.12 dependencies, a **real, pre-existing bug**, and the simulated approver `sim-approver` (the human was simulated, the repo and the bug were not).
+**Bug:** `TestStartupGate::test_other_providers_unchanged` passes on a developer machine but fails whenever `AZURE_GPT_5_1_DEPLOYMENT_NAME` (or the 4O variant) is set, as in CI's env block: `LLMSettings._resolve_model` fills blank models from that environment, so the test's "no models configured" case is not empty.
+
+**Ran with real agents:** `rca` and `claim-verifier` (triage, reproduced three times, could not refute), `repo-mapper`, `plan-reviewer` (pass), `test-author`, `api-verifier` (the plan correctly said no endpoint was affected; verification was local pytest, arranged as access `local`),
+`independent-reviewer` on Sonnet. The human set the **`small` tier** (first real use): reviewer on Sonnet, no interrogator. Gates loaded from the playbook (`unit-tests` scoped to the changed file, `conformance` with 3 rules) both passed. State `done`, blast radius level 4.
+
+**What the chief did well:** it corrected the (deliberately sloppy) ticket text: the test is in `TestStartupGate`, not the class the ticket named; it found that sibling tests already isolate these variables, that CI's `unit-tests.yml` does not even collect `ask_maestro/tests`, and that the cause is in the test and not in production code; it proved the new assertions are load-bearing by mutation and then re-ran that proof itself instead of trusting the report.
+
+**Checked independently afterwards:** only the one test file changed (9 lines added, 1 removed); the fixed test passes with the Azure variable set, with only the 4O variable set, and with neither; the original test from `main` fails with the variable set; the whole file passes (31) with the variable set; the 3 conformance rules found no violations.
+
+**Cost:** about $5.00 (cumulative session cost).
+
+**Real-repo findings (all fixed)**
+1. The playbook's lint gate for degreed-assistant failed on untouched `main` (`ruff` would reformat 148 files and reports 1,306 errors); the coach-builder suite has about 812 failures and 120 errors on `main`, and CI marks it continue-on-error (DV-5067). A whole-suite gate is red before any change.
+   Fix: change-scoped gates (`{changed:GLOB}`): a gate runs only on files the change touches and passes with a note when nothing matches.
+2. degreed-assistant cannot serve as a verified-delivery base here: its app needs a live Redis to start, one test module fails to import, and its pytest session exits at baseline. Recorded as a repo finding.
+
+**Still not shown:** a real Figma file, a real approver, a real PR on a real ticket, and the Angular and .NET layer skills on their real repos (fe-workspace needs a large Node install and a running app; .NET needs the dotnet SDK, which is not installed here).

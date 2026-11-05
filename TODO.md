@@ -1,7 +1,7 @@
 # Shipwright: todo
 
 ## Open (needs a person, or a real run)
-- [ ] Real runs, scored: a real repo with a playbook to a finished change; a UI change with a real Figma file; a cross-repo delivery; a real approver. (Two simulations, a backend change and a UI change in a real browser, are in `docs/e2e-simulation-2026-11-05.md`.)
+- [ ] Real runs, scored, with a REAL approver: a UI change with a real Figma file (fe-workspace), a .NET change (needs the dotnet SDK), a real PR on a real ticket. (Done with a simulated approver: a real bug in a real coach-builder clone with its playbook, a backend feature, a UI feature, a cross-repo full-stack feature.) (Two simulations, a backend change and a UI change in a real browser, are in `docs/e2e-simulation-2026-11-05.md`.)
 - [ ] Figma plan, seat and rate limit; the pixel tolerance to enforce
 - [ ] Slack app and bot token (`plugins/shipwright/driver/slack-app-manifest.yaml`); approver lists for Slack and Jira; run both listeners against the real services
 - [ ] Always-on host, scoped tokens, per-run sandbox. Managed-settings pack and guide are written (`managed-settings/`); to do: move the marketplace repo into the Degreed GitHub org, test on one machine (is Shipwright a `command`-source plugin?), pilot
