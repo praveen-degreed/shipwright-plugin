@@ -1040,6 +1040,7 @@ def _task_cmd(a: list) -> int:
             t["route"] = route
             if route["tier"] == "small":
                 t["tier"], t["tier_set_by"], t["tier_reason"] = "small", "router", "; ".join(route["reasons"])
+            record_route_budget(a[2], route["budget_usd"])
             print(rt.summary(route))
         if pb:
             t["playbook"] = pb["repo"]
@@ -1175,6 +1176,7 @@ def _task_cmd(a: list) -> int:
                 t["triage"] = ""
             if t.get("verify") == "none":
                 t["verify"] = (playbook_for(root) or {}).get("verify_mode", "")
+        record_route_budget(t["ticket"], t["route"]["budget_usd"])
         print(rt.summary(t["route"]))
     elif sub == "tier":
         by, tier, why = _arg(a, "--by"), _arg(a, "--tier"), _arg(a, "--reason")
@@ -1608,6 +1610,20 @@ def _delivery_cmd(a: list) -> int:
         return 0
     print(__doc__, file=sys.stderr)
     return 2
+
+
+def record_route_budget(ticket: str, usd: float) -> None:
+    """Under the driver, tell it what this ticket's route may spend (SHIPWRIGHT_RUN_DIR/budget.json, one entry per ticket; the driver sums them)."""
+    d = os.environ.get("SHIPWRIGHT_RUN_DIR")
+    if not d or not Path(d).is_dir():
+        return
+    f = Path(d) / "budget.json"
+    try:
+        data = json.loads(f.read_text())
+    except (OSError, ValueError):
+        data = {}
+    data.setdefault("tickets", {})[ticket] = float(usd)
+    f.write_text(json.dumps(data, indent=2))
 
 
 def _arg(args: list, flag: str, default=None):

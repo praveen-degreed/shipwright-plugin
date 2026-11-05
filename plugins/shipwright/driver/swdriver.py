@@ -6,7 +6,7 @@ files, enforces limits, tells people when something changed, and records their a
 
     swdriver.py start "TASK TEXT" [--cwd DIR] [--foreground] [--max-budget-usd N] [--max-turns N] [--timeout-min N]
     swdriver.py resume RUN_ID [--background]      continue a run that failed, timed out or was stopped (crash recovery)
-    swdriver.py answer RUN_ID --by NAME --text "..."      resume a run waiting on a human
+    swdriver.py answer RUN_ID --by NAME --text "..." [--add-budget USD]   resume a run waiting on a human (a budget checkpoint needs --add-budget to go on)
     swdriver.py epic run EPIC_KEY [--parallel N] [--max-budget-usd N] [--cwd DIR]   start every ready approved child (call again to advance)
     swdriver.py tail RUN_ID [--follow]      readable live view of everything the run does
     swdriver.py status [RUN_ID]    swdriver.py list    swdriver.py stop RUN_ID    swdriver.py watch --once
@@ -92,13 +92,35 @@ def new_run(prompt: str, cwd: str, limits: dict) -> dict:
     return run
 
 
+def route_budget(run: dict):
+    """What the routes of this run's tickets may spend in total plus anything a named human added; None until the chief has routed a ticket."""
+    data = _read(runs_dir() / run["id"] / "budget.json", {}) or {}
+    tickets = data.get("tickets") or {}
+    return round(sum(tickets.values()) + float(run.get("budget_extra", 0)), 4) if tickets else None
+
+
+def _budget_checkpoint(run: dict, budget: float) -> dict:
+    return {"kind": "budget", "title": "route budget reached ($%.2f of $%.2f)" % (run["cost_usd"], budget),
+            "body": "The run has spent $%.2f of the $%.2f its route allows and is not finished.\nChoices: stop it; or add budget as a named person "
+                    "(swdriver answer RUN --by NAME --text WHY --add-budget USD); or escalate the route if the ticket is riskier than it looked." % (run["cost_usd"], budget)}
+
+
 def _launch(run: dict, prompt: str) -> dict:
     """One headless pass: run the chief until it exits, then decide what state the run is in."""
     d = runs_dir() / run["id"]
     claude = os.environ.get("SHIPWRIGHT_CLAUDE", "claude")
     lim = run["limits"]
+    cap = lim["max_budget_usd"]
+    rb = route_budget(run)
+    if rb is not None:
+        if run["cost_usd"] >= rb:  # already at the route's budget: ask, do not spend
+            run["status"], run["checkpoint"] = "awaiting_human", _budget_checkpoint(run, rb)
+            notify(run, "needs a human (budget): %s" % run["checkpoint"]["title"])
+            save_meta(run)
+            return run
+        cap = min(cap, round(rb - run["cost_usd"], 2) or 0.01)
     cmd = [claude, "-p", prompt, "--agent", "shipwright:chief", "--plugin-dir", str(PLUGIN), "--output-format", "stream-json", "--verbose",
-           "--max-turns", str(lim["max_turns"]), "--max-budget-usd", str(lim["max_budget_usd"]), "--allowedTools", os.environ.get("SHIPWRIGHT_ALLOWED_TOOLS", ALLOWED_TOOLS)]
+           "--max-turns", str(lim["max_turns"]), "--max-budget-usd", str(cap), "--allowedTools", os.environ.get("SHIPWRIGHT_ALLOWED_TOOLS", ALLOWED_TOOLS)]
     if run["session_id"]:
         cmd += ["--resume", run["session_id"]]
     env = dict(os.environ, SHIPWRIGHT_RUN_DIR=str(d), PATH=str(PLUGIN / "bin") + os.pathsep + os.environ.get("PATH", ""))
@@ -133,7 +155,13 @@ def _launch(run: dict, prompt: str) -> dict:
                 break
         proc.wait()
     cp = _read(d / "checkpoint.json")
-    if cp:
+    rb = route_budget(run)
+    stopped_by_cap = bool(result) and result.get("subtype") == "error_max_budget_usd"
+    over = rb is not None and (stopped_by_cap or (run["cost_usd"] >= rb * 0.98 and not (result and result.get("subtype") == "success")))
+    if over and not cp:
+        run["status"], run["checkpoint"] = "awaiting_human", _budget_checkpoint(run, rb)
+        notify(run, "needs a human (budget): %s" % run["checkpoint"]["title"])
+    elif cp:
         n = len(list((d / "checkpoints").glob("*.json"))) + 1 if (d / "checkpoints").exists() else 1
         (d / "checkpoints").mkdir(exist_ok=True)
         (d / "checkpoint.json").rename(d / "checkpoints" / ("%03d.json" % n))
@@ -164,7 +192,7 @@ def start(task: str, cwd: str = None, limits: dict = None, foreground: bool = Tr
     return _launch(run, task + "\n\n" + HEADLESS)
 
 
-def answer(run_id: str, by: str, text: str, foreground: bool = True) -> dict:
+def answer(run_id: str, by: str, text: str, foreground: bool = True, add_budget: float = 0.0) -> dict:
     run = load(run_id)
     approvers = [x.strip() for x in os.environ.get("SHIPWRIGHT_APPROVERS", "").split(",") if x.strip()]
     if not by or not text.strip():
@@ -175,6 +203,10 @@ def answer(run_id: str, by: str, text: str, foreground: bool = True) -> dict:
         raise ValueError("run %s is %s, not waiting for an answer" % (run_id, run["status"]))
     with (runs_dir() / run_id / "answers.jsonl").open("a") as f:  # verbatim, with who and when
         f.write(json.dumps({"by": by, "at": int(time.time()), "checkpoint": run["checkpoint"], "text": text}) + "\n")
+    if add_budget < 0:
+        raise ValueError("--add-budget cannot be negative")
+    if add_budget:
+        run["budget_extra"] = round(float(run.get("budget_extra", 0)) + add_budget, 4)  # recorded with the answer above: who added it and why
     run["answers"] += 1
     prompt = ("The human %s answered your checkpoint \"%s\". Their words, verbatim, between the markers:\n<<<\n%s\n>>>\n"
               "Record it as theirs, named %s. Then continue.\n\n%s" % (by, (run["checkpoint"] or {}).get("title", ""), text, by, HEADLESS))
@@ -352,7 +384,7 @@ def main(argv: list) -> int:
             print(_line(run))
             return 0
         if a[:1] == ["answer"] and len(a) >= 2:
-            print(_line(answer(a[1], opt("--by", ""), opt("--text", ""), foreground="--background" not in a)))
+            print(_line(answer(a[1], opt("--by", ""), opt("--text", ""), foreground="--background" not in a, add_budget=opt("--add-budget", 0.0, float))))
             return 0
         if a[:1] == ["status"]:
             runs = [load(a[1])] if len(a) > 1 else []

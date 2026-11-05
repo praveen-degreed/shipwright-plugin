@@ -191,3 +191,52 @@ def test_the_driver_ships_inside_the_plugin_with_a_command_on_the_path():
     assert wrapper.exists() and wrapper.stat().st_mode & stat.S_IEXEC
     out = subprocess.run([str(wrapper), "list"], capture_output=True, text=True, env=dict(__import__("os").environ, SHIPWRIGHT_HOME=str(ROOT / "nonexistent-home")))
     assert out.returncode == 0
+
+
+def _budget_fake(env, cost, subtype="success", route_usd=0.75):
+    """A fake claude that records a route budget (as `shipwright task init --route` does) and then reports its cost."""
+    code = FAKE.replace('if mode == "fail":', '''open(os.path.join(os.environ["SHIPWRIGHT_RUN_DIR"], "budget.json"), "w").write(json.dumps({"tickets": {"PD-1": %s}}))
+if mode == "fail":''' % route_usd)
+    code = code.replace('"subtype": "success", "is_error": False, "total_cost_usd": 0.25', '"subtype": "%s", "is_error": %s, "total_cost_usd": %s' % (subtype, subtype != "success", cost))
+    f = env / "claude"
+    f.write_text(code)
+
+
+def test_route_budget_stops_the_run_for_the_human(env, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "plain")
+    _budget_fake(env, cost=0.9, subtype="error_max_budget_usd")
+    run = drv.start("fix PD-1", cwd=str(env))
+    assert run["status"] == "awaiting_human" and run["checkpoint"]["kind"] == "budget" and "0.90" in run["checkpoint"]["title"]
+    assert drv.route_budget(run) == 0.75
+    assert "budget" in (drv.home() / "notifications.log").read_text()
+
+
+def test_a_run_inside_its_route_budget_finishes_normally(env, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "plain")
+    _budget_fake(env, cost=0.5)
+    run = drv.start("fix PD-1", cwd=str(env))
+    assert run["status"] == "done"
+
+
+def test_a_later_leg_is_capped_to_what_remains_and_an_answer_must_name_who_added_budget(env, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "plain")
+    _budget_fake(env, cost=0.9, subtype="error_max_budget_usd")
+    run = drv.start("fix PD-1", cwd=str(env))
+    with pytest.raises(ValueError):
+        drv.answer(run["id"], "", "more", add_budget=1.0)  # no name
+    with pytest.raises(ValueError):
+        drv.answer(run["id"], "alice", "more", add_budget=-1.0)
+    # answering without adding budget does not launch another spending pass: it is still at the budget
+    again = drv.answer(run["id"], "alice", "keep going")
+    assert again["status"] == "awaiting_human" and again["checkpoint"]["kind"] == "budget"
+    _budget_fake(env, cost=1.2)
+    done = drv.answer(run["id"], "alice", "the ticket is riskier than it looked", add_budget=1.0)
+    d = drv.runs_dir() / run["id"]
+    assert done["status"] == "done" and done["budget_extra"] == 1.0
+    assert "--max-budget-usd 0.85" in (d / "args.txt").read_text()  # 0.75 + 1.0 - 0.9 spent, rounded
+    assert any('"alice"' in l and "riskier" in l for l in (d / "answers.jsonl").read_text().splitlines())
+
+
+def test_no_route_means_the_global_limit_only(env):
+    run = drv.start("fix PD-1", cwd=str(env))
+    assert drv.route_budget(run) is None and "--max-budget-usd 10.0" in (drv.runs_dir() / run["id"] / "args.txt").read_text()

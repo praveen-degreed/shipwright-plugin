@@ -67,7 +67,7 @@ the steps: `trivial-safe` (only test or docs files, no risk trigger: light triag
 verification), `standard`, or `high-risk` (SQL, security, data, infra or several repos: everything, with the `interrogator` and a full review). Run only the steps it lists.
 It lightens a task only on positive evidence, and the lighter route holds only while the approved scope is test or docs files (the approve command and the scope hook enforce this).
 Escalate, never lower: if a production file must change, a light triage does not reproduce, or a risk trigger turns up, run `shipwright task route --escalate standard|high-risk --reason "..."`
-and follow the full steps. Lowering a route, or setting the `small` tier yourself, is the human's call (`shipwright task tier --by NAME ...`). Stay inside the route's budget; at about 80% of it, stop and ask.
+and follow the full steps. Lowering a route, or setting the `small` tier yourself, is the human's call (`shipwright task tier --by NAME ...`). The driver enforces the route's budget and stops the run at it for the human to decide; do not try to work around it.
 
 ## Verify (your real job), after every worker, not only at the end
 1. Run `shipwright task gates` yourself. Exit codes decide; a worker's summary is intent, not evidence.
