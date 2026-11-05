@@ -299,6 +299,7 @@ def test_task_cli_flow(tmp_path):
 def test_ui_task_needs_every_criterion_verified_and_a_ux_review():
     t = _ok_task()
     t["verify"] = "ui"
+    t["surfaces"] = "s.json"
     t["criteria"]["text"] = "AC1: the chip shows\nAC2: the error is clear"
     assert taskstate.phase(t)[0] == "access"  # arranged before anything is built
     t["access"] = {"confirmed_by": "Pat", "env": "http://localhost:4200"}
@@ -415,6 +416,7 @@ def test_phase_walks_the_levels_with_the_right_trigger():
         seen.append(taskstate.phase(t))
     step()
     step(triage="r.json")
+    step(surfaces="s.json")
     step(criteria={"text": "x", "approved_by": "Pat"})
     step(repro_test="t.py")
     step(gates={"unit": {"exit": 0}})
@@ -423,8 +425,9 @@ def test_phase_walks_the_levels_with_the_right_trigger():
     step(blast_radius={"file": "b.md", "level": 4})
     step(review={"verdict": "pass"})
     step(status="done")
-    assert [p for p, _ in seen] == ["triage", "plan", "test-first", "implement", "verify-ui", "ux-review", "blast-radius", "review", "finish", "handoff"]
-    assert "shipwright:triage" in seen[0][1] and "independent-reviewer" in seen[7][1] and "blast-radius" in seen[6][1] and "acceptance-verifier" in seen[4][1] and "ux-critic" in seen[5][1] and "shipwright:plan" in seen[1][1]
+    assert [p for p, _ in seen] == ["triage", "surface-map", "plan", "test-first", "implement", "verify-ui", "ux-review", "blast-radius", "review", "finish", "handoff"]
+    assert "shipwright:triage" in seen[0][1] and "surface-map" in seen[1][1] and "shipwright:plan" in seen[2][1]
+    assert "acceptance-verifier" in seen[5][1] and "ux-critic" in seen[6][1] and "blast-radius" in seen[7][1] and "independent-reviewer" in seen[8][1]
 
 
 def test_post_task_hook_names_next_step(tmp_path):
@@ -649,6 +652,7 @@ def test_task_done_refuses_a_ui_diff_without_ui_verification(tmp_path):
 def test_backend_task_is_verified_with_api_requests_and_needs_no_ux_review():
     t = _ok_task()
     t["verify"] = "api"
+    t["surfaces"] = "s.json"
     t["criteria"]["text"] = "AC1: a 101-char topic returns 400"
     assert taskstate.phase(t)[0] == "access"
     t["access"] = {"confirmed_by": "Pat", "env": "https://staging"}
@@ -672,6 +676,9 @@ def test_access_is_arranged_by_a_named_human_without_credentials_or_production(t
 def test_edits_are_refused_until_access_is_arranged_and_skip_is_the_humans(tmp_path):
     _cli(tmp_path, "task", "init", "PD-4", "--kind", "feature", "--verify", "api")
     _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: x")
+    root, tt = taskstate.find_task(tmp_path)
+    tt["surfaces"] = "s.json"
+    taskstate.save(root, tt)
     ev = {"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / "src/a.py")}}
     assert "access phase" in scope_hook.decide(ev)["hookSpecificOutput"]["permissionDecisionReason"]
     assert _cli(tmp_path, "task", "skip-verify", "--reason", "x").returncode == 1
@@ -761,3 +768,95 @@ def test_adapted_skills_carry_attribution_and_notices_exist():
         assert "THIRD_PARTY_NOTICES" in (base / f).read_text(), f
     std = (base / "skills/plan/standards.md").read_text()
     assert "Alternatives Rule" in std and "Zero-Decision Rule" in std and "Zoom-out" in std
+
+
+# ---- knowledge packs, surface maps
+def _repo(tmp_path):
+    (tmp_path / "svc").mkdir()
+    (tmp_path / "svc" / "a.py").write_text("class Quiz:\n    def save(self):\n        publish()\n")
+    return tmp_path
+
+
+def _pack(root):
+    return {"repo": "r", "commit": "abc", "area": "svc", "summary": "s", "contracts": [{
+        "path": "svc", "interface": [{"symbol": "Quiz", "cite": {"path": "svc/a.py", "line": 1}}],
+        "invariants": [{"text": "None"}], "side_effects": [{"text": "publishes an event", "cite": {"path": "svc/a.py", "line": 3}}]}]}
+
+
+def test_pack_rules(tmp_path):
+    import copy
+    root = _repo(tmp_path)
+    pk = _pack(root)
+    assert sw.lint_pack(pk, root) == []
+    for mutate, needle in [
+        (lambda p: p["contracts"][0]["interface"][0]["cite"].update(path="nope.py"), "does not exist"),
+        (lambda p: p["contracts"][0]["interface"][0].update(symbol="Ghost"), "not near"),
+        (lambda p: p["contracts"][0].update(invariants=[]), "invariants is empty"),
+        (lambda p: p["contracts"][0]["side_effects"][0].pop("cite"), "needs a symbol or text and a cite"),
+        (lambda p: p.pop("commit"), "missing 'commit'"),
+        (lambda p: p.update(contracts=[]), "no contracts"),
+    ]:
+        q = copy.deepcopy(pk)
+        mutate(q)
+        assert any(needle in x for x in sw.lint_pack(q, root)), needle
+
+
+def test_pack_status_names_changed_cited_files(tmp_path):
+    root = _repo(tmp_path)
+    out = sw.pack_status(_pack(root), root, run=lambda c, **k: subprocess.CompletedProcess(c, 0, stdout="svc/a.py\nother.py\n", stderr=""))
+    assert out == ["svc/a.py"]
+
+
+def test_surface_map_rules(tmp_path):
+    import copy
+    root = _repo(tmp_path)
+    roots = {"r": root}
+    doc = {"ticket": "PD-1", "summary": "s",
+           "surfaces": [{"layer": "api", "repo": "r", "path": "svc/a.py", "change": "modify", "why": "limit", "cite": {"path": "svc/a.py", "line": 2}},
+                        {"layer": "test", "repo": "r", "path": "svc/test_a.py", "change": "create", "why": "covers it"}],
+           "work_items": [{"id": "W1", "title": "a", "surfaces": [0, 1], "depends_on": []}, {"id": "W2", "title": "b", "surfaces": [], "depends_on": ["W1"]}],
+           "open_questions": [{"question": "where is it saved?", "answer": "svc/a.py save()", "cite": {"path": "svc/a.py", "line": 2}, "repo": "r"},
+                              {"question": "which behaviour do we want?", "ask_human": True}]}
+    assert sw.lint_surfaces(doc, roots) == []
+    for mutate, needle in [
+        (lambda d: d["surfaces"][0].update(path="svc/missing.py"), "does not exist"),
+        (lambda d: d["surfaces"][1].update(path="svc/a.py"), "already exists"),
+        (lambda d: d["surfaces"][1].update(path="nodir/x.py"), "folder does not"),
+        (lambda d: d["surfaces"][0].update(layer="ui"), "layer must be"),
+        (lambda d: d["work_items"][0].update(depends_on=["W2"]), "cycle"),
+        (lambda d: d["work_items"][1].update(depends_on=["W9"]), "does not exist"),
+        (lambda d: d["work_items"][0].update(surfaces=[7]), "surface 7"),
+        (lambda d: d["open_questions"].append({"question": "unanswered"}), "neither answered"),
+        (lambda d: d.update(surfaces=[]), "no surfaces"),
+    ]:
+        q = copy.deepcopy(doc)
+        mutate(q)
+        assert any(needle in x for x in sw.lint_surfaces(q, roots)), needle
+
+
+def test_surface_map_is_a_phase_before_the_plan_for_playbook_repos():
+    t = taskstate.new_task("PD-1", "feature", [], {}, verify="api")
+    assert taskstate.phase(t)[0] == "surface-map" and "surface-map" in taskstate.phase(t)[1]
+    assert "surface-map" in taskstate.phase_block("src/a.py", t)
+    t["surfaces"] = "s.json"
+    assert taskstate.phase(t)[0] == "plan"
+    t2 = taskstate.new_task("PD-2", "bug", [], {}, verify="api")
+    assert taskstate.phase(t2)[0] == "triage"  # a bug is triaged first, then mapped
+    assert taskstate.phase(taskstate.new_task("PD-3", "feature", [], {}))[0] == "plan"  # no playbook, no requirement
+
+
+def test_task_surfaces_records_a_checked_file_for_this_ticket(tmp_path):
+    repo = tmp_path / "work"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/degreed/degreed-assistant.git"], cwd=repo)
+    (repo / "backend").mkdir()
+    (repo / "backend" / "x.py").write_text("x = 1\n")
+    _cli(repo, "task", "init", "PD-4", "--kind", "feature")
+    good = repo / "s.json"
+    good.write_text(json.dumps({"ticket": "PD-4", "summary": "s", "surfaces": [{"layer": "api", "repo": "degreed-assistant", "path": "backend/x.py", "change": "modify", "why": "w", "cite": {"path": "backend/x.py", "line": 1}}]}))
+    assert _cli(repo, "task", "surfaces", "--file", str(good)).returncode == 0
+    t = taskstate.find_task(repo)[1]
+    assert t["surfaces"].endswith("s.json") and t["scope_suggested"] == ["backend/x.py"]
+    good.write_text(json.dumps({"ticket": "PD-9", "summary": "s", "surfaces": []}))
+    assert _cli(repo, "task", "surfaces", "--file", str(good)).returncode == 1  # wrong ticket

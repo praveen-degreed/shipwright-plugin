@@ -9,8 +9,11 @@ repositories on 2026-11-05; the files were reviewed by hand and contain no execu
 - License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Not an officially supported Google product.
 - Adapted into: `skills/plan/standards.md` (the Alternatives Rule from `resources/document_standards/feature-spec-standard.md`, the
   Zero-Decision Rule from `implementation-readiness-standard.md`, the zoom-out standard from `zoom-out-standard.md`) and
-  `skills/drift-check/SKILL.md` (from `skills/egm-drift-report/SKILL.md`).
-- Changes: condensed and reworded; tied to Shipwright's plan approval, scope hook and acceptance criteria; the drift check compares
+  `skills/drift-check/SKILL.md` (from `skills/egm-drift-report/SKILL.md`), and `skills/understand/SKILL.md` with `agents/repo-mapper.md` (from
+  `skills/egm-bootstrap/SKILL.md`: per-area contracts of interface, invariants and side effects, every entry cited, nothing inferred from
+  names, a read-only scout, leaves first).
+- Changes: for bootstrap, packs are scoped to a ticket's areas and stored outside the repo (no README files are written into repositories) and a
+  checker verifies each cited symbol on disk; condensed and reworded; tied to Shipwright's plan approval, scope hook and acceptance criteria; the drift check compares
   the approved plan and criteria with the code, and a repo knowledge pack with the code.
 
 ## PStack (cursor/plugins, `pstack`)

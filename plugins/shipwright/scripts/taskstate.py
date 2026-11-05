@@ -36,7 +36,7 @@ def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, re
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
-        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "verify": verify or ("ui" if ui else ""), "access": {}, "evidence": [], "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
+        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "verify": verify or ("ui" if ui else ""), "access": {}, "evidence": [], "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
     }
 
 
@@ -60,6 +60,8 @@ def unmet(t: dict) -> list:
             out.append("gate '%s' has not run (shipwright task gates)" % g)
         elif r.get("exit") != 0:
             out.append("gate '%s' failed (exit %s)" % (g, r.get("exit")))
+    if verify_mode(t) and not t.get("surfaces"):
+        out.append("no surface map recorded (shipwright:surface-map skill, then shipwright task surfaces)")
     if verify_mode(t):
         out += ui_unmet(t)
         if not (t.get("blast_radius") or {}).get("file"):
@@ -89,6 +91,8 @@ def phase_block(rel: str, t: dict):
         return None
     if t.get("kind") == "bug" and not t.get("triage"):
         return "triage phase: a bug is triaged before anything is edited (shipwright task triage REPORT.json)"
+    if verify_mode(t) and not t.get("surfaces") and not (t.get("kind") == "bug" and not t.get("triage")) and not (t.get("research_needed") and not t.get("research")):
+        return "surface-map phase: map what the ticket changes (surfaces, work items, open questions) before the plan (shipwright task surfaces)"
     if t.get("research_needed") and not t.get("research"):
         return "research phase: a feature looks at what exists and at better options before it is planned (shipwright task research REPORT.json)"
     c = t.get("criteria") or {}
@@ -112,6 +116,8 @@ def phase(t: dict) -> tuple:
         return "triage", "Use the shipwright:triage skill (agents rca, claim-verifier, reproducer; one batched Q&A with the human), then `shipwright task triage REPORT.json`."
     if t.get("research_needed") and not t.get("research"):
         return "research", "Use the shipwright:research skill (researcher agent): what the code already offers, then open-source and paid options, validated; `shipwright research check`, then `shipwright task research REPORT.json`."
+    if verify_mode(t) and not t.get("surfaces"):
+        return "surface-map", "Use the shipwright:understand skill (repo knowledge pack) and the shipwright:surface-map skill: which FE, API, DB and test surfaces the ticket changes, existing versus new, work items with dependencies, and open questions answered from code or handed to the human in one batch; `shipwright surface check FILE`, then `shipwright task surfaces --file FILE`."
     if not (c.get("text") and c.get("approved_by")):
         return "plan", "Use the shipwright:plan skill; present the plan and criteria, stop for the human's approval, then `shipwright task approve --by NAME --criteria TEXT --scope GLOB`."
     if verify_mode(t) and not (t.get("access") or {}).get("confirmed_by"):

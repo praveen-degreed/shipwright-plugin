@@ -6,9 +6,11 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright epic init|status|approve|next|set KEY   an epic's children, order and per-child state (the program view)
-    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
     shipwright checkpoint --kind questions|plan|pr|blocked|access --title T --body-file F   hand a decision to the human (driver runs: the run stops here)
+    shipwright pack check|status PACK.json         a cited repo knowledge pack (symbols verified near the cited line); status shows staleness
+    shipwright surface check FILE.json            a ticket's surfaces, work items and open questions, citations verified
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
@@ -531,6 +533,136 @@ def playbook_warnings(pb: dict, root) -> list:
     return out
 
 
+def _symbol_near(root, path: str, line, symbol: str, span: int = 5) -> bool:
+    try:
+        lines = (Path(root) / path).read_text("utf8", "replace").splitlines()
+        return symbol in " ".join(lines[max(0, int(line) - 1 - span): int(line) + span])
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def lint_pack(pack: dict, root) -> list:
+    """A repo knowledge pack: per area, public interface, invariants and side effects, each cited to file and line, with the
+    symbol actually present near the line. Nothing inferred from file or directory names."""
+    p = []
+    if not isinstance(pack, dict):
+        return ["the pack must be a JSON object"]
+    repo = pack.get("repo")
+    for f in ("repo", "commit", "area", "summary"):
+        if not pack.get(f):
+            p.append("missing %r" % f)
+    roots = {repo: root}
+    for i, c in enumerate(pack.get("contracts") or []):
+        where = "contract %d (%s)" % (i, c.get("path", "?"))
+        if not c.get("path"):
+            p.append("%s has no path" % where)
+        for kind in ("interface", "invariants", "side_effects"):
+            items = c.get(kind)
+            if not items:
+                p.append("%s: %s is empty (write [{\"text\": \"None\"}] when the code has none)" % (where, kind))
+                continue
+            for j, it in enumerate(items):
+                if it.get("text") == "None" and len(items) == 1:
+                    continue
+                cite = it.get("cite") or {}
+                if not (it.get("symbol") or it.get("text")) or not cite.get("path"):
+                    p.append("%s: %s %d needs a symbol or text and a cite" % (where, kind, j))
+                    continue
+                p += _check_ref({"repo": repo, "path": cite["path"], "line": cite.get("line")}, roots, "%s %s %d" % (where, kind, j))
+                sym = it.get("symbol")
+                if sym and cite.get("line") and not _symbol_near(root, cite["path"], cite["line"], sym):
+                    p.append("%s: symbol %r is not near %s:%s" % (where, sym, cite["path"], cite["line"]))
+    if not pack.get("contracts"):
+        p.append("no contracts: map at least the area's public interface")
+    return p
+
+
+def pack_status(pack: dict, root, run=subprocess.run) -> list:
+    """Cited files that changed since the commit the pack was made from: the pack is stale for those."""
+    r = run(["git", "diff", "--name-only", "%s..HEAD" % pack.get("commit", "")], cwd=root, capture_output=True, text=True)
+    if r.returncode != 0:
+        return ["cannot compare with commit %s: %s" % (pack.get("commit"), (r.stderr or "").strip()[:100])]
+    changed = set(r.stdout.split())
+    cited = {c.get("path") for c in pack.get("contracts", [])}
+    for c in pack.get("contracts", []):
+        for kind in ("interface", "invariants", "side_effects"):
+            cited |= {(it.get("cite") or {}).get("path") for it in c.get(kind, [])}
+    return sorted(x for x in cited if x in changed)
+
+
+SURFACE_LAYERS = ("fe", "api", "db", "test", "config", "docs", "infra")
+
+
+def lint_surfaces(r: dict, roots: dict) -> list:
+    """Ticket -> surfaces it changes, work items with dependencies, and open questions answered from code or handed to the human."""
+    p = []
+    if not isinstance(r, dict):
+        return ["the file must be a JSON object"]
+    for f in ("ticket", "summary"):
+        if not r.get(f):
+            p.append("missing %r" % f)
+    surfaces = r.get("surfaces") or []
+    if not surfaces:
+        p.append("no surfaces: say what this ticket changes (or that it changes nothing in code)")
+    for i, sf in enumerate(surfaces):
+        w = "surface %d" % i
+        if sf.get("layer") not in SURFACE_LAYERS:
+            p.append("%s: layer must be one of %s" % (w, ", ".join(SURFACE_LAYERS)))
+        if sf.get("change") not in ("modify", "create", "delete"):
+            p.append("%s: change must be modify, create or delete" % w)
+        root = roots.get(sf.get("repo"))
+        if root is None or not _safe_rel(sf.get("path", "")):
+            p.append("%s: needs a known repo and a safe relative path" % w)
+            continue
+        target = Path(root) / sf["path"]
+        if sf.get("change") in ("modify", "delete") and not target.is_file():
+            p.append("%s: %s %s does not exist (it is not an existing file: use create)" % (w, sf.get("change"), sf["path"]))
+        if sf.get("change") == "create" and (target.exists() or not target.parent.exists()):
+            p.append("%s: create %s, but it already exists or its folder does not" % (w, sf["path"]))
+        if not sf.get("why"):
+            p.append("%s has no reason" % w)
+        if sf.get("change") != "create":
+            p += _check_ref({"repo": sf.get("repo"), "path": (sf.get("cite") or {}).get("path", ""), "line": (sf.get("cite") or {}).get("line")}, roots, w + " cite")
+    items = r.get("work_items") or []
+    ids = [it.get("id") for it in items]
+    if len(set(ids)) != len(ids) or not all(ids):
+        p.append("work item ids must be present and unique")
+    for it in items:
+        for d in it.get("depends_on") or []:
+            if d not in ids:
+                p.append("work item %s depends on %s, which does not exist" % (it.get("id"), d))
+        for n in it.get("surfaces") or []:
+            if not isinstance(n, int) or not 0 <= n < len(surfaces):
+                p.append("work item %s refers to surface %s, which does not exist" % (it.get("id"), n))
+    state = {i: 0 for i in ids}
+
+    def cyc(n):
+        if state.get(n) == 1:
+            return True
+        if state.get(n) == 2 or n not in state:
+            return False
+        state[n] = 1
+        dep = next((x for x in items if x.get("id") == n), {})
+        if any(cyc(d) for d in dep.get("depends_on") or []):
+            return True
+        state[n] = 2
+        return False
+
+    if any(cyc(i) for i in ids):
+        p.append("work items have a dependency cycle")
+    for i, q in enumerate(r.get("open_questions") or []):
+        w = "question %d" % i
+        if not q.get("question"):
+            p.append("%s has no text" % w)
+        elif q.get("ask_human") is True:
+            continue
+        elif not (q.get("answer") and (q.get("cite") or {}).get("path")):
+            p.append("%s is neither answered from code (answer plus cite) nor handed to the human (ask_human: true)" % w)
+        else:
+            p += _check_ref({"repo": q.get("repo"), "path": q["cite"]["path"], "line": q["cite"].get("line")}, roots, w + " cite")
+    return p
+
+
 def playbook_for(repo_dir) -> dict:
     """The playbook shipped for the repo a directory belongs to (works from a worktree), or {}."""
     names = []
@@ -803,6 +935,24 @@ def _task_cmd(a: list) -> int:
             raise ValueError("skipping end-to-end verification is the human's call: --by NAME --reason TEXT")
         t["verify"] = "skipped"
         t["verify_skipped"] = "%s: %s" % (by, why)
+    elif sub == "surfaces":
+        f = _arg(a, "--file")
+        if not f or not Path(f).is_file():
+            raise ValueError("--file must be the surfaces file (shipwright surface check passes first)")
+        doc = json.loads(Path(f).read_text())
+        if doc.get("ticket") != t["ticket"]:
+            raise ValueError("the file is for %s, not this task (%s)" % (doc.get("ticket"), t["ticket"]))
+        own = (playbook_for(root) or {}).get("repo")
+        roots = dict(find_repos())
+        if own:
+            roots[own] = str(root)  # this task's repo is checked against its own worktree
+        problems = lint_surfaces(doc, roots)
+        if problems:
+            raise ValueError("not ready: " + "; ".join(problems[:5]))
+        t["surfaces"] = str(Path(f).resolve())
+        mine = sorted({x["path"] for x in doc.get("surfaces", []) if x.get("repo") == own})
+        if mine and not t.get("scope"):
+            t["scope_suggested"] = mine[:50]
     elif sub == "blast-radius":
         f, lvl = _arg(a, "--file"), _arg(a, "--level")
         if not f or not (Path(root) / f).exists() and not Path(f).exists():
@@ -1108,6 +1258,34 @@ def main(argv: list) -> int:
                 return 0
             Path(run_dir, "checkpoint.json").write_text(json.dumps({"kind": kind, "title": title, "body": body, "at": int(__import__("time").time())}, indent=2))
             print("checkpoint written; stop now and wait for the human")
+            return 0
+        if a[:2] in (["pack", "check"], ["pack", "status"], ["surface", "check"]) and len(a) >= 3:
+            try:
+                doc = json.loads(Path(a[2]).read_text())
+            except (OSError, ValueError) as e:
+                print("not readable: %s" % e, file=sys.stderr)
+                return 1
+            roots = {k: v for k, v in (x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--root" and "=" in x)}
+            for name, path in find_repos().items():
+                roots.setdefault(name, path)
+            if a[0] == "pack":
+                root = _arg(a, "--root") or roots.get(doc.get("repo", ""))
+                if not root:
+                    print("no checkout for repo %r: pass --root PATH" % doc.get("repo"), file=sys.stderr)
+                    return 1
+                if a[1] == "status":
+                    stale = pack_status(doc, root)
+                    print("stale for: %s" % ", ".join(stale) if stale else "fresh: no cited file changed since commit %s" % doc.get("commit"))
+                    return 0
+                problems = lint_pack(doc, root)
+            else:
+                problems = lint_surfaces(doc, roots)
+            if problems:
+                print("not ready:", file=sys.stderr)
+                for x in problems:
+                    print("  - " + x, file=sys.stderr)
+                return 1
+            print("accepted: %s" % (doc.get("area") or doc.get("ticket")))
             return 0
         if a[:2] == ["playbook", "check"] and len(a) >= 3:
             try:

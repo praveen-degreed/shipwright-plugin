@@ -62,7 +62,8 @@ Aim: pick up any work item, understand it with repo knowledge, find surfaces and
 - [ ] A real run on one ticket per repo, scored
 
 ### Still to pull (read, vet, adapt with attribution)
-- [ ] EGM `egm-bootstrap` (document an existing codebase) -> basis for `understand` / `repo-mapper` knowledge pack
+- [x] EGM `egm-bootstrap` -> `understand` skill + `repo-mapper` agent + `pack check|status`; `surface-map` skill + `surface check` + `task surfaces` (surfaces, existing vs new, work items with dependencies and cycle check, open questions answered from code or handed to the human); surface-map is a phase before the plan for playbook repos. Not yet run live on a real ticket
+- [ ] Install/adopt the Anthropic LSP plugins (typescript-lsp, pyright-lsp, csharp-lsp) where available and check csharp-ls on the full Degreed solution
 - [ ] EGM review stages (fresh-context goldfish reviewers: comprehension test, critic, implementation-readiness) -> plan review before approval
 - [ ] EGM `egm-brainstorm` / `egm-draft` / `egm-resolve` for feature design docs (decide which fit)
 - [ ] PStack `in-your-own-words` (restate intent), `correct` / `reflect` (lessons), `show-me-your-work` (proof artifacts)

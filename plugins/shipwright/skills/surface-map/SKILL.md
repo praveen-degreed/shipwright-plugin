@@ -1,0 +1,23 @@
+---
+name: surface-map
+description: Map a ticket to the surfaces it changes (frontend, API, database, tests, config), what already exists versus what is new, the work items with dependencies, and the open questions answered from code or handed to the human in one batch. Use after triage or research and before planning.
+---
+
+# Surface map
+
+Input: the ticket, the triage or research report if any, and the knowledge packs from `shipwright:understand`.
+
+1. **Surfaces.** Every place the ticket changes, one entry each: `layer` (fe, api, db, test, config, docs, infra), `repo`, `path`, `change`
+   (modify, create, delete), `why`, and a `cite` for anything that already exists. `modify` and `delete` must be existing files; `create` must be a new
+   file in an existing folder. This is the exists-versus-new analysis: if the thing is already there, say so and cite it instead of re-building it.
+   Cross-repo changes (an API shape the frontend or coach-builder consumes) list both ends.
+2. **Work items.** Group surfaces into work items (`id`, `title`, `surfaces`, `depends_on`): producers (API, database) before consumers (UI, agents); tests belong with the
+   item they prove. No cycles. A story or task is usually one to three items; an epic child is one.
+3. **Open questions.** Write down every question the work raises. Answer each from the code first (`answer` plus `cite`). Only what the code cannot answer
+   (product intent, data you cannot see, a decision that is the human's) gets `ask_human: true`, and all of those go to the human in one checkpoint.
+4. **Check and record:**
+   - write `~/.shipwright/surfaces/<ticket>.json` (`ticket`, `summary`, `surfaces`, `work_items`, `open_questions`);
+   - `shipwright surface check <file>` must accept it (paths and citations verified on disk);
+   - `shipwright task surfaces --file <file>`.
+5. **Hand off:** a short summary to the plan: what changes where, the order, what exists, and the questions asked of the human. The plan's scope
+   (the allowed files) comes from these surfaces.

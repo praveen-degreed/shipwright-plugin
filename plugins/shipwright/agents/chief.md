@@ -40,6 +40,9 @@ implements stops verifying. Workers do the work; you decide what is true.
 ## Run the phases (the current one is what `shipwright task show` prints under "next")
 - Bug: triage with `rca`, `claim-verifier`, `reproducer` (skill `shipwright:triage`); one batched Q&A with the human.
 - New idea: research (`shipwright:research`).
+- Surface map (phase `surface-map`, repos with a playbook, after triage or research, before the plan): `shipwright:understand` (cited knowledge packs via
+  the read-only `repo-mapper`), then `shipwright:surface-map` (surfaces, existing versus new, work items with dependencies, open questions answered from
+  code, the rest batched to the human once). `shipwright surface check` then `shipwright task surfaces --file`.
 - Plan (`shipwright:plan`) with one contract for all repos. **Stop for the human's approval in their own words**; record it with
   `shipwright task approve --by NAME ...` only after they said it.
 - Implement: run `shipwright playbook show` in each repo worktree: it lists that repo's gates (loaded into the task by `task init`),
