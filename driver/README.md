@@ -7,6 +7,7 @@ human answers. It holds no engineering logic; phases, hooks and checks live in `
 python3 driver/swdriver.py start "Ticket PD-1 (feature): ..." --cwd ~/Degreed/shipwright-workspace --max-budget-usd 5
 python3 driver/swdriver.py list
 python3 driver/swdriver.py answer RUN_ID --by "Your Name" --text "your words, recorded verbatim"
+python3 driver/swdriver.py resume RUN_ID    # continue a run that failed, timed out or was stopped (same session; records no human words)
 python3 driver/swdriver.py watch --once     # flags runs whose process died or went silent
 python3 driver/swdriver.py stop RUN_ID
 ```

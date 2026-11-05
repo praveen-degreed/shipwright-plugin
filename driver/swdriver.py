@@ -5,6 +5,7 @@ Stdlib only. It has no engineering logic: the phases, hooks and checks live in t
 files, enforces limits, tells people when something changed, and records their answers verbatim with their name.
 
     swdriver.py start "TASK TEXT" [--cwd DIR] [--foreground] [--max-budget-usd N] [--max-turns N] [--timeout-min N]
+    swdriver.py resume RUN_ID [--background]      continue a run that failed, timed out or was stopped (crash recovery)
     swdriver.py answer RUN_ID --by NAME --text "..."      resume a run waiting on a human
     swdriver.py epic run EPIC_KEY [--parallel N] [--max-budget-usd N] [--cwd DIR]   start every ready approved child (call again to advance)
     swdriver.py tail RUN_ID [--follow]      readable live view of everything the run does
@@ -184,6 +185,24 @@ def answer(run_id: str, by: str, text: str, foreground: bool = True) -> dict:
     return _launch(run, prompt)
 
 
+def resume(run_id: str, foreground: bool = True) -> dict:
+    """Crash recovery: continue the same session of a run that failed, timed out or was stopped. It is not an answer and records no human words."""
+    run = load(run_id)
+    if run["status"] not in ("failed", "stopped"):
+        raise ValueError("run %s is %s: only a failed or stopped run is resumed this way (a waiting run takes an answer)" % (run_id, run["status"]))
+    if not run["session_id"]:
+        raise ValueError("run %s has no session to continue; start it again" % run_id)
+    run["resumes"] = run.get("resumes", 0) + 1
+    prompt = ("Your previous pass was interrupted (it failed, timed out or was stopped). Nothing the human said has changed. Continue from where you left off: "
+              "check `shipwright task show` in each repo (and `shipwright delivery status` or `shipwright epic status` if you are coordinating several), "
+              "do not redo finished phases, and carry on to the next one.\n\n%s" % HEADLESS)
+    if not foreground:
+        save_meta(run)
+        subprocess.Popen([sys.executable, __file__, "_resume", run_id, prompt], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return run
+    return _launch(run, prompt)
+
+
 def stop(run_id: str) -> dict:
     run = load(run_id)
     if run.get("pid"):
@@ -355,6 +374,9 @@ def main(argv: list) -> int:
             print("started: %s · spent $%s of $%s" % (", ".join(e["_started"]) or "nothing", e["_spent"], budget))
             for c in e["children"]:
                 print("  %-12s %-15s %s" % (c["key"], c["state"], c.get("run_id", "")))
+            return 0
+        if a[:1] == ["resume"] and len(a) >= 2:
+            print(_line(resume(a[1], foreground="--background" not in a)))
             return 0
         if a[:1] == ["stop"] and len(a) >= 2:
             print(_line(stop(a[1])))

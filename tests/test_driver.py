@@ -154,3 +154,30 @@ def test_epic_run_starts_ready_children_within_limits(env, monkeypatch):
         c["cost_usd"] = 60
     f.write_text(json.dumps(saved))
     assert drv.epic_step("PD-1", str(env), parallel=5, max_budget_usd=100)["_started"] == []  # budget spent: nothing new starts
+
+
+def test_resume_continues_a_failed_run_in_the_same_session_without_recording_any_answer(env, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "fail")
+    run = drv.start("x", cwd=str(env))
+    assert run["status"] == "failed" and run["session_id"] == "sess-1"
+    monkeypatch.setenv("FAKE_MODE", "ok")
+    done = drv.resume(run["id"])
+    assert done["status"] == "done" and done.get("resumes") == 1
+    d = drv.runs_dir() / run["id"]
+    args = (d / "args.txt").read_text()
+    assert "--resume sess-1" in args and "interrupted" in args
+    assert not (d / "answers.jsonl").exists()  # a recovery is not a human answer
+    with pytest.raises(ValueError, match="only a failed or stopped"):
+        drv.resume(run["id"])  # a finished run is not resumed
+
+
+def test_resume_refuses_a_run_waiting_for_a_human_and_a_run_with_no_session(env):
+    waiting = drv.start("x", cwd=str(env))
+    assert waiting["status"] == "awaiting_human"
+    with pytest.raises(ValueError, match="takes an answer"):
+        drv.resume(waiting["id"])
+    r = drv.new_run("y", str(env), dict(drv.DEFAULT_LIMITS))
+    r["status"] = "failed"
+    drv.save_meta(r)
+    with pytest.raises(ValueError, match="no session"):
+        drv.resume(r["id"])
