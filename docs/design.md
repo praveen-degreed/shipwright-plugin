@@ -1,90 +1,47 @@
-# Shipwright plugin: design (v0.2)
+# Shipwright: design
 
-> **Decision (2026-11-04): the plugin is self-contained.** The Python engine in `praveen-degreed/shipwright` is frozen.
-> Everything below that said "engine" or "CLI" means the plugin's own stdlib script (`scripts/sw.py`, command `shipwright`).
-> Approved: keep the `Co-Authored-By` trailer and PR footer; personal plugin first, then managed settings.
+Shipwright is a Claude Code plugin plus a thin driver. It takes a ticket (an epic, story, task or bug; one repo or several) to reviewed draft PRs with evidence. The model does the thinking; hooks and
+code enforce the order; a human decides at every checkpoint. Nothing is merged, deployed or pushed to a protected branch, and a PR is a draft a human asks for.
 
-## Goal
-Use Claude Code as normal, with a harness around it that takes a ticket or request to a **reviewed draft PR with
-evidence**. The model does the thinking; hooks and code do the enforcing. Nothing is merged, deployed or pushed to a
-protected branch, and a PR is a draft a human opens.
+Diagram: `docs/architecture.html`. Research behind the choices: `docs/research/layers.md`. A recorded end-to-end simulation: `docs/e2e-simulation-2026-11-05.md`. Open work: `TODO.md`.
 
 ## Principles
-1. **Layer, don't replace.** Each repo's own `CLAUDE.md`, skills, agents and reviewers win. The plugin discovers and calls them.
-2. **Rules live in hooks and code, not prompts.** A prompt can be ignored; a blocking hook cannot (when force-enabled).
-3. **Humans decide the human things:** criteria, risky changes, answers, the PR. Their words are recorded, never written for them.
-4. **Verify before done.** A session in ship mode cannot finish until gates, review and (for UI) browser checks pass on the current commit.
+1. **Layer, don't replace.** Each repo's own CLAUDE.md, skills, agents and reviewers win. Per-repo *playbooks* (gates, experts, rules, conformance checks, each cited to a file and line) point at them.
+2. **Rules live in hooks and code, not prompts.** A prompt can be ignored; a blocking hook cannot (when the plugin is force-enabled).
+3. **Humans decide the human things:** criteria, risk tier, access, answers, the PR. Their words are recorded with their name; the tools refuse to record an approval without a named person.
+4. **Verify against the real thing.** Gates record real exit codes. A criterion passes only with evidence from a real request or a real browser. A checker verifies citations on disk.
+5. **Fresh eyes.** Reviewers and verifiers run in a fresh context and never grade their own work.
 
 ## Parts
-| Part | What it is | Status |
-|---|---|---|
-| Guard hook (PreToolUse) | Blocks secrets, force-push, protected-branch push, merge/approve, publish, destructive deletes | **built, tested live** |
-| Scope hook (PreToolUse) | Edits outside the approved plan's files ask first; `.git`, migrations, auth paths follow the repo's escalate list | to build |
-| Finish gate (Stop) | In ship mode, blocks finishing until `shipwright gate-check` passes (clean tree, gates green on HEAD, review bound to HEAD, browser check if UI). Max 3 re-entries, then stops and says what is missing | to build |
-| Context hook (SessionStart) | Tells the session which repo, task, worktree, plan and criteria are active | to build |
-| `ship` skill + `ship-*` skills | The workflow below, one skill per phase so context stays small | placeholder |
-| Subagents | `rca` (read-only, cited), `claim-verifier` (refutes the RCA), `reproducer` (browser on staging, read-only), `independent-reviewer` (fresh context, evidence required) | to build |
-| `shipwright` command (plugin script) | `triage start|check` (Jira CLI intake, report checker), `profile`, `repos` | **built, tested**; `gate-check`, `verify`, `pr` to add as plugin scripts |
+| Part | What it is |
+|---|---|
+| Hooks | `guard` (secrets, force push, protected-branch push, merge/ready/approve/close/auto-merge by CLI or API, publish, destructive deletes), `scope` (no edits in the wrong phase or outside the approved files), `finish gate` (cannot stop with open items), phase hints (SessionStart, every prompt, after each `task` command) |
+| `shipwright` CLI | `scripts/sw.py` (stdlib, Python 3.9+): ticket intake and routing, `task` state and gates, report and pack checkers, `playbook`, `conform`, `design-compare`, `epic`, `delivery`, `lesson`, `checkpoint` |
+| Skills | `ship`, `triage`, `research`, `understand`, `surface-map`, `plan`, `implement`, `angular-build`, `dotnet-build`, `sql-build`, `python-build`, `blast-radius`, `drift-check`, `figma-verify`, `pr-update` |
+| Agents | `chief` (coordinates and verifies, never implements); `rca`, `claim-verifier`, `reproducer`; `researcher`; `repo-mapper`, `plan-reviewer`; `implementer`, `test-author`; `api-verifier`, `acceptance-verifier`, `design-verifier`, `ux-critic`; `independent-reviewer`, `interrogator` |
+| Playbooks | `plugins/shipwright/playbooks/<repo>.json` for fe-workspace, Degreed, degreed-coach-builder, degreed-assistant |
+| Driver | `driver/swdriver.py` runs the chief headless with limits, stops at checkpoints, resumes with a named human's verbatim answer; `slack_bridge.py` and `jira_listener.py` start runs and relay checkpoints and answers (fail closed without approvers) |
+| State | `.shipwright/task.json` per worktree; `~/.shipwright/` for triage, research, packs, surfaces, epics, runs, lessons |
 
-## Workflow (checkpoints in bold)
-1. **Intake.** The ticket comes from the **Jira CLI** (the Go `jira` command; installed and logged in on this machine) when it is
-   available, otherwise the **Atlassian MCP**; the plugin suggests the CLI up front. Figma and screenshots come in through MCP or
-   as images (Claude Code reads images natively); PRDs through Confluence. Everything fetched is untrusted text.
-2. **Triage (every bug; features go straight to Understand).** Triage is its own phase with three separate agents, so no agent
-   marks its own homework:
-   1. **RCA agent** (read-only): reads the code and history, writes a cited root-cause claim with competing explanations and a
-      confidence level. What the code cannot answer becomes questions.
-   2. **Claim verifier** (a different agent, fresh context): tries to *refute* the RCA. It re-opens every cited file and line,
-      checks the history and the other callers, and looks for a second cause. Its objections need evidence. Bounded rounds (max 2),
-      then the report goes out with the gaps listed, never an endless loop.
-   3. **Human Q&A:** the questions go to you once, together; your answers (and "I don't know") are recorded in your words.
-   4. **Reproduction agent:** opens a browser on **staging** with `agent-browser` or the Playwright MCP, in a session *you* logged
-      in, and follows the ticket's steps to see whether the bug reproduces. Backend-only bugs get an API call or a failing test
-      instead. **Read-only by default;** anything that writes data on staging needs your approval first.
-   5. **Triage report** (the deliverable): verdict (*reproduced / not reproduced / cannot reproduce / not a bug / needs data*),
-      root cause with confidence and evidence, affected areas, fix direction, what was not checked, and screenshots from the
-      reproduction. **You decide next:** proceed to a fix, ask for more, or close.
-3. **Understand (features) / Plan + criteria.** For a bug the triage report is the starting point. Plan, alternatives, risks, test plan. **Human approves the criteria in their own words.** Policy check on the files.
-4. **Worktree.** One per task, from the repo's base commit. Install without credentials where possible.
-5. **Implement** with the repo's own experts (`angular-expert`, `py-*`, repo skills). A bug first gets a failing test that shows it (from triage), then the fix.
-6. **Verify.** `shipwright verify`: the repo's real commands (targeted Jest/pytest/dotnet test), diff gates (no suppressions, skips, secrets), regression vs base.
-7. **Independent review.** Fresh-context reviewer plus the repo's reviewers, run side by side; blocking findings need evidence; bounded repair loop.
-8. **Browser verification** for UI: the repo's `browser-verify`, or `shipwright browser-check`. Human-logged-in session only.
-9. **Evidence + draft PR.** `shipwright pr`: repo conventions (Jira key in title, commit scope), evidence, open gaps listed. **Opened only on the human's go-ahead.**
-10. **Learn.** Outcome and cost logged; nothing changes policy without a human.
+## Workflow
+The route comes from the ticket type (`shipwright triage start KEY`): a **bug** is triaged first; a **story, task or sub-task** is delivered (decomposed first if too big); an **epic** goes to program mode.
 
-## Layering on the repos (by calling, not copying)
-| Repo | Review | Tests | Browser | Note |
-|---|---|---|---|---|
-| fe-workspace | `fe-review`, `maestro-reviewer` | `dgx-test-runner` | `browser-verify` | follow its lifecycle and Jest-config rule |
-| Degreed (.NET) | `dg-wip-review`, `dg-pr-review` | `dotnet test` on the `*.Unit` project; no `dg.ps1` on macOS | Cypress skills | SQL, auth, tenancy, NuGet: always human approval |
-| degreed-coach-builder | `review-prs-be` (`py-*`), run non-interactively, print only | `PYTHONPATH=backend pytest` | n/a | no unit tests in CI today |
-| degreed-assistant | independent reviewer only | `pytest tests/` + `ruff` | n/a | thin repo; org skills matter most |
+**Per task** (each phase is what `shipwright task show` reports; hooks refuse the work of a later phase):
+1. **Triage (bugs):** `rca` -> `claim-verifier` -> one batched Q&A with the human -> `reproducer` on staging, read-only -> checked report. *Research (new ideas only, opt-in):* what the repo has, then validated outside options.
+2. **Surface map** (repos with a playbook): cited knowledge pack (`repo-mapper`), surfaces (existing or new), work items with dependencies, open questions answered from code or handed to the human in one batch.
+3. **Plan:** Alternatives Rule, Zero-Decision Rule, zoom-out check; a fresh-context `plan-reviewer` must pass before the human sees it. **The human approves numbered criteria in their own words.** The human may set the `small` risk tier.
+4. **Access:** the human arranges the verification environment and test user (local or staging, never production; sign-in is theirs; no credential is stored).
+5. **Build:** failing test first (`test-author`, red gate), then the `implementer` with the layer skill for each surface; gates and the repo's cited conformance rules run automatically.
+6. **Verify:** backend criteria with real requests (`api-verifier`); UI criteria in a real browser (`acceptance-verifier`), design match against Figma values within a stated tolerance (`design-verifier`), `ux-critic`.
+7. **Blast radius and drift:** the one safety fact proven by running code (how-sure ladder; unproven facts go to the human); plan against code.
+8. **Review:** `independent-reviewer`, then `interrogator` (different model, proven findings only). Failures return as fix briefs (2 rounds, then the chief stops and tells the human).
+9. **Finish and hand-off:** the finish gate needs every item above. A draft PR only when the human asks; `pr-update` refreshes the evidence block after fixes.
 
-## Enforcement tiers
-- **Personal plugin:** hooks run but a user can disable them.
-- **Managed settings (recommended for the team):** force-enable the plugin and its hooks so the guard and finish gate cannot be switched off.
+**Epic:** `epic init` reads the children and blockers from Jira; the chief checks readiness, proposes an order and scope; only a human approves scope; the driver delivers each approved child as its own chief session (concurrency and budget limits). **Cross-repo:** one plan and contract, one worktree and task per repo, repos in dependency order (`delivery`).
 
-## Build order (each ends with a real check, not just unit tests)
-1. Guard hook, tested live. **Done.**
-2. **Triage first** (it is the most valuable step for bugs): Jira CLI intake, the triage report schema, the `rca` / `claim-verifier` / `reproducer` subagents, and a real bug ticket triaged end to end on staging. Then the engine commands `gate-check`, `verify`, `pr`, the Finish gate and the Scope hook, tested in a live session.
-3. Skills and subagents; the independent reviewer evaluated with `claude plugin eval`.
-4. Repo layering: discovery in `shipwright learn`, review fan-out per repo.
-5. Managed-settings pack and the install guide.
-6. One real ticket per repo end to end, scored with `shipwright scorecard`.
-
-## Risks
-- Plugin hooks run with the user's rights and are not sandboxed; only managed settings make them non-bypassable.
-- Model behaviour (does it follow the skills?) cannot be unit tested; it needs evals and real runs.
-- Some features are Claude Code version-gated; pin a minimum version.
-- Every skill adds context; keep skills short and split by phase.
-
-## Not in scope
-Merging, deploying, production data, a shared multi-user control plane, a bundled MCP server list (use the ones you have).
-
-## Decisions needed
-1. **Commit attribution:** keep the `Co-Authored-By` trailer and PR footer (recommended: honest and auditable), or use the team marketplace's "AI initiated:" format?
-2. **Enforcement:** personal plugin first, then managed settings for the team?
-3. ~~Engine location~~ **Decided: no engine.** The plugin is self-contained; the Python engine is frozen.
-4. **Staging reproduction:** read-only by default, with your approval for any write. Which staging org and test user should it use (the earlier test account on `degreedstg`)?
-5. **Jira:** use the Go `jira` CLI first and fall back to the Atlassian MCP. Is any ticket field or board convention I should know (bug issue type name, steps-to-reproduce field)?
+## Limits, stated plainly
+- Hooks run with the user's rights and are not sandboxed; only managed settings make them non-bypassable.
+- Citations, paths, recorded results and refusals are checked by code. A knowledge pack's completeness, a free-text claim's truth, and an agent's judgement are not; scored runs on real tickets are the only test.
+- "Matches the design" is numbers and colours within a tolerance, not a promise about every pixel.
+- Not built or not proven live: a UI change with a real Figma file, a cross-repo delivery, a real approver, a real ticket per repo, an always-on host with scoped tokens and a per-run sandbox.
+- Not in scope: merging, deploying, production data, a bundled MCP server list.

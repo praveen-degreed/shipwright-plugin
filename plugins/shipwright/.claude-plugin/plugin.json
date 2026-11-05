@@ -1,8 +1,15 @@
 {
   "name": "shipwright",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Engineering harness: guard rails that block dangerous actions, the end-to-end delivery workflow, and the Shipwright CLI for gates, review, evidence and draft PRs.",
-  "author": { "name": "praveen-degreed" },
+  "author": {
+    "name": "praveen-degreed"
+  },
   "license": "UNLICENSED",
-  "keywords": ["harness", "gates", "review", "delivery"]
+  "keywords": [
+    "harness",
+    "gates",
+    "review",
+    "delivery"
+  ]
 }

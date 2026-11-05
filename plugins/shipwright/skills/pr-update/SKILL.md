@@ -5,7 +5,7 @@ description: Refresh the evidence in an existing PR after fixes (criteria result
 
 # PR update
 
-Adapted pattern from the PR-update research (see docs/research-layers.md): `gh` only, an idempotent evidence block, never merge.
+Adapted pattern from the PR-update research (see docs/research/layers.md): `gh` only, an idempotent evidence block, never merge.
 
 1. Preconditions: the task has no open items (`shipwright task show`), the PR already exists for this branch (`shipwright task pr` opened it, only when the human asked), and the human asked for the update.
 2. `shipwright task pr-update --by <their name> [--push]`:

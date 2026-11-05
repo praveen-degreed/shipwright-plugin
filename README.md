@@ -1,32 +1,34 @@
-# Shipwright plugin (degreed-harness marketplace)
+# Shipwright (degreed-harness marketplace)
 
-A Claude Code plugin that wraps normal sessions with Degreed's engineering harness: enforced guard rails, bug triage,
-and (next) the end-to-end delivery workflow. It is **self-contained**: no Python install, no second repo. The earlier Python
-engine (`praveen-degreed/shipwright`) is frozen and is not used.
+A Claude Code plugin and a thin driver that take a ticket (epic, story, task or bug; one repo or several) to reviewed draft PRs with evidence, the way Degreed's engineers work. Hooks enforce the order,
+checkers verify the evidence, and a human decides at every checkpoint. Nothing is merged, deployed or pushed to a protected branch.
 
-**Status: v0.2.** Works now:
-- **Guard hook:** blocks secrets, force pushes, pushes to protected branches, merging, publishing, destructive deletes.
-- **Bug triage:** the `triage` skill with three agents (`rca`, `claim-verifier`, `reproducer`), Jira CLI intake, a report
-  checker that verifies every citation against the real files, and test-user profiles that never hold a secret.
-- **`shipwright` command** (bare, on the Bash PATH while the plugin is enabled): `triage start|check`, `profile ...`, `repos`.
-  Plain Python 3.9+ standard library.
-
-Next: the delivery workflow (gates, independent review, draft PR) and the finish-gate hook.
+Design: `docs/design.md`. Diagram: `docs/architecture.html`. Open work: `TODO.md`.
 
 ## Install
 ```
 claude plugin marketplace add praveen-degreed/shipwright-plugin
 claude plugin install shipwright@degreed-harness
 ```
-or for development: `claude --plugin-dir plugins/shipwright`.
+For development: `claude --plugin-dir plugins/shipwright`. Needs the Jira CLI (`jira`, logged in) for ticket intake and `gh` for PRs. Plain Python 3.9+ standard library; no install step.
 
-Needs the Jira CLI (`jira`, logged in) for ticket intake. State (profiles, triage folders) lives in `~/.shipwright`
-(`SHIPWRIGHT_HOME` to change it); the repos are found under `~/Degreed` (`SHIPWRIGHT_REPOS_ROOT` to change it).
+## Use
+- Whole delivery with the coordinator: `claude --agent shipwright:chief`, then give it a ticket: `Deliver PD-12345. Stop for my approval at the plan and before any draft PR.`
+- In a normal session: `/shipwright:ship KEY`.
+- Unattended, with checkpoints: `python3 driver/swdriver.py start "..."` (see `driver/README.md`), optionally with the Slack bridge or Jira listener.
+- Watch a run: `python3 driver/swdriver.py tail RUN_ID --follow`.
+
+## What is in it
+15 skills, 15 agents, 5 hook types, the `shipwright` command, playbooks for fe-workspace, Degreed, degreed-coach-builder and degreed-assistant, and the driver. See `docs/design.md` for the table and the workflow.
+
+## State and configuration
+`~/.shipwright/` (`SHIPWRIGHT_HOME` to change): triage, research, knowledge packs, surfaces, epics, runs, lessons. Per worktree: `.shipwright/task.json`. Repos are found under `~/Degreed` (`SHIPWRIGHT_REPOS_ROOT` to change).
 
 ## Principles
-- The repo's own `CLAUDE.md`, skills and reviewers win; this plugin calls them and does not copy them.
-- Rules live in hooks and code, not in prompts.
-- Nothing is merged, deployed or pushed to a protected branch. PRs are drafts a human opens.
+- The repo's own CLAUDE.md, skills and reviewers win; the plugin calls them and does not copy them.
+- Rules live in hooks and code, not prompts.
+- Approvals and answers are the human's own words, recorded with their name.
+- Third-party ideas are adapted with attribution: `plugins/shipwright/THIRD_PARTY_NOTICES.md`.
 
 ## Test
-`python3 -m pytest tests -q`
+`python3 -m pytest tests -q` (needs pytest; `uv run --no-project --with pytest python -m pytest tests -q` works too).
