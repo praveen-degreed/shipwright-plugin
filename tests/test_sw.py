@@ -1240,3 +1240,47 @@ def test_marketplace_and_plugin_versions_agree():
     m = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())["plugins"][0]["version"]
     p = json.loads((ROOT / "plugins" / "shipwright" / ".claude-plugin" / "plugin.json").read_text())["version"]
     assert m == p
+
+
+# ---- the terminal entry point: mention Shipwright with work and the full delivery starts
+def _hint(prompt, tmp_path, monkeypatch=None, env=None):
+    ph = _load("prompt_hint")
+    return ph.decide({"prompt": prompt, "cwd": str(tmp_path)})
+
+
+def test_mentioning_shipwright_with_a_ticket_starts_the_full_delivery(tmp_path, monkeypatch):
+    monkeypatch.delenv("SHIPWRIGHT_RUN_DIR", raising=False)
+    for prompt in ("shipwright PD-123", "Use Shipwright to deliver PD-123 and PD-124", "please run shipwright on AIDATASCI-5418, it's a bug", "shipwright: add a version endpoint"):
+        text = _hint(prompt, tmp_path)["hookSpecificOutput"]["additionalContext"]
+        assert "shipwright:ship" in text and "Do NOT just answer" in text and "chief" in text, prompt
+    assert "PD-123, PD-124" in _hint("Use Shipwright to deliver PD-123 and PD-124", tmp_path)["hookSpecificOutput"]["additionalContext"]
+
+
+def test_other_prompts_do_not_start_a_delivery(tmp_path, monkeypatch):
+    monkeypatch.delenv("SHIPWRIGHT_RUN_DIR", raising=False)
+    assert _hint("what does PD-123 say about the cache?", tmp_path)["hookSpecificOutput"]["additionalContext"].startswith("The prompt mentions ticket")  # only a nudge
+    assert _hint("how is the weather", tmp_path) is None
+    assert _hint("run `shipwright task show` and tell me the phase", tmp_path) is None  # a CLI command is not a request
+    assert _hint("look at plugins/shipwright/scripts", tmp_path) is None  # a path is not a request
+    assert _hint("/shipwright:ship PD-1", tmp_path) is None  # the skill itself is already starting
+
+
+def test_a_driver_run_never_starts_a_second_delivery(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_RUN_DIR", str(tmp_path))
+    assert _hint("Use Shipwright to deliver PD-123", tmp_path) is None
+    assert _hint("Deliver XR-1; run shipwright task init", tmp_path) is None
+
+
+def test_an_active_task_still_gets_its_phase_hint_first(tmp_path, monkeypatch):
+    monkeypatch.delenv("SHIPWRIGHT_RUN_DIR", raising=False)
+    taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))
+    assert "plan phase" in _hint("shipwright PD-1 go on", tmp_path)["hookSpecificOutput"]["additionalContext"]
+
+
+def test_ship_skill_is_the_entry_point_and_loads_the_chiefs_playbook():
+    base = ROOT / "plugins" / "shipwright"
+    skill = (base / "skills" / "ship" / "SKILL.md").read_text()
+    assert "../../agents/chief.md" in skill and (base / "agents" / "chief.md").exists()
+    assert "epic, story, task, bug" in skill and "Ask the human in chat" in skill and "shipwright triage start" in skill
+    chief = (base / "agents" / "chief.md").read_text()
+    assert "Interactive" in chief and "shipwright-driver epic run" in chief

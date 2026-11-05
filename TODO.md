@@ -12,6 +12,7 @@
 - [ ] Not enforceable by a checker: completeness of a knowledge pack, truth of free-text invariants, quality of agent judgement (needs scored runs)
 
 ## Planned, not built
+- [ ] Move `driver/` into the plugin folder so an installed plugin has the driver (`shipwright-driver`); today only a repo checkout has it
 - [ ] Watches: scheduled read-only investigations (Sentry, logs) and post-deploy monitoring
 - [ ] Full-stack setup (frontend and backend together) for a UI change that needs a backend change
 - [ ] UI detection beyond fe-workspace (only it has `ui_paths`)
