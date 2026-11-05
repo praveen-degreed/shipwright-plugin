@@ -28,5 +28,18 @@ The tool itself was read, not audited in full; its own verification table says t
 The access phase may offer it (see the repo playbook's `local_env`). The stack uses the SHARED remote Dev or Staging database, so verification is read-only unless the human allows writes; cookies are per host, not per port, so use one browser session per stack;
 a stack checks out refs, so commit the task's work locally (nothing pushed) before `stack.py up <task> --py <branch>`; processes die with the session (`start <name>` brings a stack back).
 
+## Verified end to end (2026-11-05)
+Run on this Mac after the developer steps above (valid GitHub token with SSO, `az login`), with `stack.py` directly on `main` (no task, no Shipwright approver):
+
+`python3 -I tools/local-stack/stack.py up sw-check --db dev --no-worker --timeout 900`
+
+- Started in about 341 s: .NET `dg BuildvNext` (0 warnings, 0 errors, about 95 s), then Python with App Config secrets from the developer's `az` login.
+- .NET at `https://localhost:44300`: `/` redirects to `/me`, then to `/account/login`; the log shows EF connecting to the shared `degreeddbdev`.
+- Python at `http://localhost:8000`: `/docs` and `/openapi.json` return 200 (72 routes); `/health` and `/healthz` return 401 (auth required).
+- Not covered: login, a chat turn, voice (no worker, no `LIVEKIT_*`), and a task branch (both layers were detached `main`).
+- Harmless warnings seen: FastAPI duplicate operation IDs; `requirements.txt` differs from the shared venv's source.
+- Gotcha: a token that is only exported in a shell profile is invisible to an already-running session. Source the profile (or put it in `<ai_native>/.env`) before running `doctor`.
+- Stop with `stack.py down sw-check`; remove with `stack.py rm sw-check`.
+
 ## Undo
 `rm -rf ~/.dotnet <ai_native checkout> <coach-builder>/venv`; `colima stop && brew uninstall colima docker`; `docker context use default`.

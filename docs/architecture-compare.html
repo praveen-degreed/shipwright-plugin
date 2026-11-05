@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shipwright vs ai_native: architecture as of 2026-11-05</title>
+<style>
+:root{
+  color-scheme:light dark;
+  --bg:#f6f7f9; --ink:#1b2330; --mute:#5b6676; --line:#d5dae2; --card:#fff; --lane:#1b2330; --lane-ink:#fff;
+  --built:#1f8a5b; --built-bg:#e6f5ee;
+  --unlive:#2b6cb0; --unlive-bg:#e8f0fb;
+  --todo:#8a94a6; --todo-bg:#f0f2f5;
+  --human:#c2570c; --human-bg:#fdeede;
+  --hook:#7a3fb5; --hook-bg:#f1e9fa;
+  --warn:#b7791f; --warn-bg:#fff7e0;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0f141b; --ink:#e6eaf0; --mute:#9aa6b6; --line:#2d3646; --card:#161d27; --lane:#2a3446; --lane-ink:#e6eaf0;
+    --built:#4cc38a; --built-bg:#12301f;
+    --unlive:#6aa9ec; --unlive-bg:#13263d;
+    --todo:#8a94a6; --todo-bg:#1b2330;
+    --human:#f08a3c; --human-bg:#3a2210;
+    --hook:#b58be0; --hook-bg:#271a38;
+    --warn:#e0a800; --warn-bg:#35290a;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:28px 20px 48px}
+h1{margin:0 0 6px;font-size:26px}
+h2{margin:44px 0 6px;font-size:19px;padding-bottom:6px;border-bottom:2px solid var(--line)}
+p.lead,p.sub{margin:0 0 12px;color:var(--mute);max-width:960px}
+code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--todo-bg);border:1px solid var(--line);border-radius:5px;padding:0 5px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin:14px 0 4px;font-size:12.5px;color:var(--mute)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:14px;height:14px;border-radius:4px;border:2px solid;display:inline-block}
+.sw.built{background:var(--built-bg);border-color:var(--built)}
+.sw.unlive{background:var(--unlive-bg);border-color:var(--unlive)}
+.sw.todo{background:var(--todo-bg);border:2px dashed var(--todo)}
+.sw.human{background:var(--human-bg);border-color:var(--human);border-radius:50%}
+.sw.hook{background:var(--hook-bg);border-color:var(--hook)}
+.sw.warn{background:var(--warn-bg);border-color:var(--warn)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;margin:18px 0 6px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.stat h3{margin:0 0 8px;font-size:15px}
+.stat dl{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin:0;font-size:13.5px}
+.stat dt{color:var(--mute)}.stat dd{margin:0;font-weight:600}
+figure{margin:12px 0 4px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;overflow-x:auto}
+figure svg{display:block;width:100%;min-width:760px;height:auto}
+svg text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif}
+.b{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+.b.built{fill:var(--built-bg);stroke:var(--built)}
+.b.unlive{fill:var(--unlive-bg);stroke:var(--unlive)}
+.b.todo{fill:var(--todo-bg);stroke:var(--todo);stroke-dasharray:6 4}
+.b.human{fill:var(--human-bg);stroke:var(--human)}
+.b.hook{fill:var(--hook-bg);stroke:var(--hook)}
+.b.warn{fill:var(--warn-bg);stroke:var(--warn)}
+.t{font-size:13px;font-weight:600;fill:var(--ink)}
+.s{font-size:11.5px;fill:var(--mute)}
+.lane{fill:var(--lane)}
+.lt{font-size:13px;font-weight:600;fill:var(--lane-ink)}
+.ls{font-size:10.5px;fill:var(--lane-ink);opacity:.72}
+.ar{fill:none;stroke:var(--mute);stroke-width:1.6}
+.ar.loop{stroke:var(--hook);stroke-dasharray:5 4}
+.ar.dash{stroke-dasharray:5 4}
+.al{font-size:11px;fill:var(--mute);font-style:italic}
+.badge.human{fill:var(--human);stroke:none}
+.badge.hook{fill:var(--hook);stroke:none}
+.bt{font-size:10px;font-weight:700;fill:#fff}
+#ah path{fill:var(--mute)}
+table{border-collapse:collapse;width:100%;margin:12px 0;background:var(--card);font-size:13.5px}
+th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+th{background:var(--todo-bg)}
+td:first-child{font-weight:600;white-space:nowrap}
+.note{background:var(--warn-bg);border-left:4px solid var(--warn);padding:10px 14px;margin:14px 0;border-radius:0 8px 8px 0;font-size:13.5px}
+.note ul{margin:6px 0 0;padding-left:20px}
+footer{margin-top:36px;color:var(--mute);font-size:12.5px}
+@media (max-width:700px){main{padding:18px 12px 36px}td:first-child{white-space:normal}}
+</style></head><body><main>
+<h1>Shipwright vs ai_native: architecture</h1>
+<p class="lead">As of 2026-11-05. Shipwright is read from <code>plugins/shipwright/</code> at commit 9770f9e. ai_native (<code>.claude/</code>, <code>.mcp.json</code>, <code>tools/</code>) is as read at 35a2df3 and is not re-checked here. Everything is inline SVG, so the page works offline.</p>
+<div class="legend">
+  <span><i class="sw built"></i> built, unit-tested</span>
+  <span><i class="sw unlive"></i> built, not yet proven on a real ticket or service</span>
+  <span><i class="sw hook"></i> enforced by a hook</span>
+  <span><i class="sw human"></i> human checkpoint</span>
+  <span><i class="sw warn"></i> unverified or outside Shipwright's scope</span>
+  <span><i class="sw todo"></i> proposed or not built</span>
+</div>
+
+<div class="stats">
+  <div class="stat"><h3>Shipwright</h3><dl><dt>Agents</dt><dd>15 (7 opus, 8 sonnet)</dd><dt>Skills</dt><dd>15</dd><dt>Hooks</dt><dd>6</dd><dt>Playbooks</dt><dd>4 repos</dd><dt>Stops at</dt><dd>Draft PR</dd></dl></div>
+  <div class="stat"><h3>ai_native</h3><dl><dt>Agents</dt><dd>7 (2 opus, 5 sonnet)</dd><dt>Skills</dt><dd>52</dd><dt>Commands</dt><dd>9</dd><dt>MCP servers</dt><dd>11</dd><dt>Stops at</dt><dd>Deploy and monitor</dd></dl></div>
+</div>
+
+<h2>1. Shipwright: layers</h2>
+<p class="sub">Top to bottom: who starts work, the driver for unattended runs, the named human, the chief, the workers it dispatches, the hooks every tool call passes through, the core scripts and knowledge, state, and the tools it calls. Nothing here merges or deploys.</p>
+<figure><svg viewBox="0 0 1100 1111.5" role="img" aria-labelledby="t2441780515518182478 d2441780515518182478" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker></defs><title id="t2441780515518182478">Shipwright layers</title><desc id="d2441780515518182478">Layered architecture of Shipwright from triggers down to external tools.</desc><rect class="lane" x="0" y="0" width="132" height="96.0" rx="8"/><text class="lt" x="10" y="52.0">Triggers</text><text class="ls" x="10" y="68.0">who starts work</text><rect class="b unlive" x="145.0" y="0" width="305.7" height="96.0" rx="8"/>
+<text class="t" x="155.0" y="22">Terminal</text>
+<text class="s" x="155.0" y="40">Interactive session: say 'shipwright PD-123'</text>
+<text class="s" x="155.0" y="54.5">or /shipwright:ship KEY. Starts the chief</text>
+<text class="s" x="155.0" y="69.0">directly, no driver.</text><rect class="b unlive" x="464.7" y="0" width="305.7" height="96.0" rx="8"/>
+<text class="t" x="474.7" y="22">slack_bridge.py (optional)</text>
+<text class="s" x="474.7" y="40">A 'ship ...' message from a named approver</text>
+<text class="s" x="474.7" y="54.5">starts a run; thread replies are the answers.</text>
+<text class="s" x="474.7" y="69.0">Fails closed with no approvers. Tested</text>
+<text class="s" x="474.7" y="83.5">against a fake Slack only.</text><rect class="b unlive" x="784.3" y="0" width="305.7" height="96.0" rx="8"/>
+<text class="t" x="794.3" y="22">jira_listener.py (optional)</text>
+<text class="s" x="794.3" y="40">A ticket label starts a run. Fails closed</text>
+<text class="s" x="794.3" y="54.5">without named approvers. Unit-tested; not run</text>
+<text class="s" x="794.3" y="69.0">against real Jira.</text><path class="ar" d="M622.5 99.0 V121.0" marker-end="url(#ah)"/><text class="al" x="632.5" y="114.0">start / answer</text><rect class="lane" x="0" y="124.0" width="132" height="81.5" rx="8"/><text class="lt" x="10" y="168.75">Driver</text><text class="ls" x="10" y="184.75">unattended runs</text><rect class="b unlive" x="145" y="124.0" width="945" height="81.5" rx="8"/>
+<text class="t" x="155" y="146.0">shipwright-driver (swdriver.py)</text>
+<text class="s" x="155" y="164.0">Runs the chief headless with budget, turn and time limits. Stops at a checkpoint, marks the run awaiting_human, resumes the same session with a</text>
+<text class="s" x="155" y="178.5">named human's verbatim answer. Also runs an epic child by child (concurrency and budget limits). Raw CLI output is kept untouched under</text>
+<text class="s" x="155" y="193.0">~/.shipwright/runs/.</text><path class="ar" d="M622.5 208.5 V224.5" marker-end="url(#ah)"/><rect class="lane" x="0" y="227.5" width="132" height="67.0" rx="8"/><text class="lt" x="10" y="265.0">Human</text><text class="ls" x="10" y="281.0">named, recorded</text><rect class="b human" x="145" y="227.5" width="945" height="67.0" rx="22"/>
+<text class="t" x="155" y="249.5">Named human</text>
+<text class="s" x="155" y="267.5">Approves numbered criteria in their own words, may set the 'small' risk tier, arranges the verification environment, answers batched questions,</text>
+<text class="s" x="155" y="282.0">and is the only one who asks for the draft PR. The tools refuse to record an approval without a name.</text><path class="ar" d="M622.5 297.5 V313.5" marker-end="url(#ah)" marker-start="url(#ah)"/><text class="al" x="632.5" y="309.5">checkpoints</text><rect class="lane" x="0" y="316.5" width="132" height="81.5" rx="8"/><text class="lt" x="10" y="361.25">Chief</text><text class="ls" x="10" y="377.25">13 KB prompt</text><rect class="b unlive" x="145" y="316.5" width="945" height="81.5" rx="8"/>
+<text class="t" x="155" y="338.5">chief (opus)</text>
+<text class="s" x="155" y="356.5">Coordinates and verifies; never implements. Sets up the task and worktrees, dispatches workers with brief files, re-runs the gates itself, reads</text>
+<text class="s" x="155" y="371.0">the diffs, sends failures back as fix briefs (2 rounds, then stops and tells the human), keeps handoff notes and lessons. Cross-repo: one plan and</text>
+<text class="s" x="155" y="385.5">contract, one worktree and task per repo, in dependency order.</text><path class="ar" d="M622.5 401.0 V423.0" marker-end="url(#ah)"/><text class="al" x="632.5" y="416.0">brief file in, report out (fresh context each time)</text><rect class="lane" x="0" y="426.0" width="132" height="125.0" rx="8"/><text class="lt" x="10" y="492.5">14 workers</text><text class="ls" x="10" y="508.5">6 opus, 8 sonnet</text><rect class="b built" x="145" y="426.0" width="165" height="125.0" rx="8"/>
+<text class="t" x="155" y="448.0">Bugs</text>
+<text class="s" x="155" y="466.0">rca · opus</text>
+<text class="s" x="155" y="480.5">claim-verifier · opus</text>
+<text class="s" x="155" y="495.0">reproducer · sonnet</text>
+<text class="s" x="155" y="509.5">Cause, try to refute</text>
+<text class="s" x="155" y="524.0">it, reproduce on</text>
+<text class="s" x="155" y="538.5">staging read-only.</text><rect class="b unlive" x="320" y="426.0" width="140" height="125.0" rx="8"/>
+<text class="t" x="330" y="448.0">New ideas</text>
+<text class="s" x="330" y="466.0">researcher · opus</text>
+<text class="s" x="330" y="480.5">Opt-in. Repo</text>
+<text class="s" x="330" y="495.0">first, then</text>
+<text class="s" x="330" y="509.5">validated outside</text>
+<text class="s" x="330" y="524.0">options.</text><rect class="b unlive" x="470" y="426.0" width="175" height="125.0" rx="8"/>
+<text class="t" x="480" y="448.0">Understand and plan</text>
+<text class="s" x="480" y="466.0">repo-mapper · sonnet</text>
+<text class="s" x="480" y="480.5">plan-reviewer · opus</text>
+<text class="s" x="480" y="495.0">Cited knowledge pack;</text>
+<text class="s" x="480" y="509.5">fresh-context plan gate.</text><rect class="b unlive" x="655" y="426.0" width="175" height="125.0" rx="8"/>
+<text class="t" x="665" y="448.0">Build</text>
+<text class="s" x="665" y="466.0">test-author · sonnet</text>
+<text class="s" x="665" y="480.5">implementer · sonnet</text>
+<text class="s" x="665" y="495.0">The only agents with</text>
+<text class="s" x="665" y="509.5">Edit and Write. Never</text>
+<text class="s" x="665" y="524.0">record gates or</text>
+<text class="s" x="665" y="538.5">approvals.</text><rect class="b unlive" x="840" y="426.0" width="250" height="125.0" rx="8"/>
+<text class="t" x="850" y="448.0">Verify</text>
+<text class="s" x="850" y="466.0">independent-reviewer · opus</text>
+<text class="s" x="850" y="480.5">interrogator · sonnet</text>
+<text class="s" x="850" y="495.0">api-verifier · sonnet</text>
+<text class="s" x="850" y="509.5">acceptance-verifier · sonnet</text>
+<text class="s" x="850" y="524.0">design-verifier · sonnet</text>
+<text class="s" x="850" y="538.5">ux-critic · opus</text><path class="ar" d="M622.5 554.0 V576.0" marker-end="url(#ah)"/><text class="al" x="632.5" y="569.0">every tool call passes through</text><rect class="lane" x="0" y="579.0" width="132" height="139.5" rx="8"/><text class="lt" x="10" y="652.75">6 hooks</text><text class="ls" x="10" y="668.75">run by Claude Code,</text><text class="ls" x="10" y="681.75">not the model</text><rect class="b hook" x="145.0" y="579.0" width="150.8" height="139.5" rx="8"/>
+<text class="t" x="155.0" y="601.0">guard.py</text>
+<text class="s" x="155.0" y="619.0">PreToolUse: Bash,</text>
+<text class="s" x="155.0" y="633.5">Read, Write, Edit.</text>
+<text class="s" x="155.0" y="648.0">Blocks merges, force</text>
+<text class="s" x="155.0" y="662.5">and protected-branch</text>
+<text class="s" x="155.0" y="677.0">pushes, publishing,</text>
+<text class="s" x="155.0" y="691.5">secret reads,</text>
+<text class="s" x="155.0" y="706.0">destructive deletes.</text><rect class="b hook" x="303.8" y="579.0" width="150.8" height="139.5" rx="8"/>
+<text class="t" x="313.8" y="601.0">scope.py</text>
+<text class="s" x="313.8" y="619.0">PreToolUse: Write,</text>
+<text class="s" x="313.8" y="633.5">Edit. Refuses edits</text>
+<text class="s" x="313.8" y="648.0">in the wrong phase</text>
+<text class="s" x="313.8" y="662.5">or outside the</text>
+<text class="s" x="313.8" y="677.0">approved files.</text><rect class="b hook" x="462.7" y="579.0" width="150.8" height="139.5" rx="8"/>
+<text class="t" x="472.7" y="601.0">finish_gate.py</text>
+<text class="s" x="472.7" y="619.0">Stop. Cannot stop</text>
+<text class="s" x="472.7" y="633.5">with a gate, review</text>
+<text class="s" x="472.7" y="648.0">or evidence item</text>
+<text class="s" x="472.7" y="662.5">unmet (loop guard).</text><rect class="b hook" x="621.5" y="579.0" width="150.8" height="139.5" rx="8"/>
+<text class="t" x="631.5" y="601.0">prompt_hint.py</text>
+<text class="s" x="631.5" y="619.0">UserPromptSubmit.</text>
+<text class="s" x="631.5" y="633.5">Routes 'shipwright +</text>
+<text class="s" x="631.5" y="648.0">ticket' to ship;</text>
+<text class="s" x="631.5" y="662.5">phase hints.</text><rect class="b hook" x="780.3" y="579.0" width="150.8" height="139.5" rx="8"/>
+<text class="t" x="790.3" y="601.0">session_start.py</text>
+<text class="s" x="790.3" y="619.0">SessionStart. Loads</text>
+<text class="s" x="790.3" y="633.5">task context and</text>
+<text class="s" x="790.3" y="648.0">lessons.</text><rect class="b hook" x="939.2" y="579.0" width="150.8" height="139.5" rx="8"/>
+<text class="t" x="949.2" y="601.0">post_task.py</text>
+<text class="s" x="949.2" y="619.0">PostToolUse: Bash.</text>
+<text class="s" x="949.2" y="633.5">Records results</text>
+<text class="s" x="949.2" y="648.0">after a task</text>
+<text class="s" x="949.2" y="662.5">command.</text><path class="ar" d="M622.5 721.5 V741.5" marker-end="url(#ah)" marker-start="url(#ah)"/><text class="al" x="632.5" y="735.5">read and write</text><rect class="lane" x="0" y="744.5" width="132" height="139.5" rx="8"/><text class="lt" x="10" y="818.25">Core</text><text class="ls" x="10" y="834.25">plugins/shipwright</text><rect class="b built" x="145.0" y="744.5" width="227.2" height="139.5" rx="8"/>
+<text class="t" x="155.0" y="766.5">sw.py CLI</text>
+<text class="s" x="155.0" y="784.5">Ticket intake and routing, task</text>
+<text class="s" x="155.0" y="799.0">gates (real exit codes), report</text>
+<text class="s" x="155.0" y="813.5">and citation checkers, conform,</text>
+<text class="s" x="155.0" y="828.0">design-compare, epic, stack, pr.</text>
+<text class="s" x="155.0" y="842.5">Refuses approvals without a</text>
+<text class="s" x="155.0" y="857.0">named person. One 1,790-line</text>
+<text class="s" x="155.0" y="871.5">file.</text><rect class="b built" x="384.2" y="744.5" width="227.2" height="139.5" rx="8"/>
+<text class="t" x="394.2" y="766.5">taskstate.py</text>
+<text class="s" x="394.2" y="784.5">The phase machine and the unmet-</text>
+<text class="s" x="394.2" y="799.0">item computation behind the</text>
+<text class="s" x="394.2" y="813.5">scope and finish hooks.</text><rect class="b unlive" x="623.5" y="744.5" width="227.2" height="139.5" rx="8"/>
+<text class="t" x="633.5" y="766.5">15 skills</text>
+<text class="s" x="633.5" y="784.5">ship, triage, research,</text>
+<text class="s" x="633.5" y="799.0">understand, surface-map, plan,</text>
+<text class="s" x="633.5" y="813.5">implement, angular-build,</text>
+<text class="s" x="633.5" y="828.0">dotnet-build, sql-build, python-</text>
+<text class="s" x="633.5" y="842.5">build, blast-radius, drift-</text>
+<text class="s" x="633.5" y="857.0">check, figma-verify, pr-update.</text><rect class="b built" x="862.8" y="744.5" width="227.2" height="139.5" rx="8"/>
+<text class="t" x="872.8" y="766.5">4 playbooks</text>
+<text class="s" x="872.8" y="784.5">fe-workspace, Degreed, degreed-</text>
+<text class="s" x="872.8" y="799.0">coach-builder, degreed-</text>
+<text class="s" x="872.8" y="813.5">assistant: gates, rules and</text>
+<text class="s" x="872.8" y="828.0">conformance checks, each cited</text>
+<text class="s" x="872.8" y="842.5">to a file and line.</text><path class="ar" d="M622.5 887.0 V903.0" marker-end="url(#ah)" marker-start="url(#ah)"/><rect class="lane" x="0" y="906.0" width="132" height="67.0" rx="8"/><text class="lt" x="10" y="943.5">State</text><text class="ls" x="10" y="959.5">files only</text><rect class="b built" x="145.0" y="906.0" width="465.5" height="67.0" rx="8"/>
+<text class="t" x="155.0" y="928.0">Per worktree: .shipwright/</text>
+<text class="s" x="155.0" y="946.0">task.json (phase, scope, approved criteria, gate results, review, fix</text>
+<text class="s" x="155.0" y="960.5">rounds), handoff.md, briefs/.</text><rect class="b built" x="624.5" y="906.0" width="465.5" height="67.0" rx="8"/>
+<text class="t" x="634.5" y="928.0">Per machine: ~/.shipwright/</text>
+<text class="s" x="634.5" y="946.0">triage, research, packs, surfaces, epics, deliveries, runs,</text>
+<text class="s" x="634.5" y="960.5">lessons.md, profiles.json. Plain files, no database.</text><path class="ar" d="M622.5 976.0 V994.0" marker-end="url(#ah)"/><text class="al" x="632.5" y="989.0">calls out to</text><rect class="lane" x="0" y="997.0" width="132" height="110.5" rx="8"/><text class="lt" x="10" y="1056.25">External</text><text class="ls" x="10" y="1072.25">owned by others</text><rect class="b built" x="145.0" y="997.0" width="181.0" height="110.5" rx="8"/>
+<text class="t" x="155.0" y="1019.0">Tickets</text>
+<text class="s" x="155.0" y="1037.0">Jira CLI, reads only.</text>
+<text class="s" x="155.0" y="1051.5">Atlassian MCP as</text>
+<text class="s" x="155.0" y="1066.0">fallback.</text><rect class="b unlive" x="336.0" y="997.0" width="181.0" height="110.5" rx="8"/>
+<text class="t" x="346.0" y="1019.0">Source control</text>
+<text class="s" x="346.0" y="1037.0">git worktrees; gh for a</text>
+<text class="s" x="346.0" y="1051.5">draft PR only. Never</text>
+<text class="s" x="346.0" y="1066.0">merge, ready or deploy.</text><rect class="b unlive" x="527.0" y="997.0" width="181.0" height="110.5" rx="8"/>
+<text class="t" x="537.0" y="1019.0">Design</text>
+<text class="s" x="537.0" y="1037.0">Figma values vs computed</text>
+<text class="s" x="537.0" y="1051.5">styles within a stated</text>
+<text class="s" x="537.0" y="1066.0">tolerance.</text><rect class="b unlive" x="718.0" y="997.0" width="181.0" height="110.5" rx="8"/>
+<text class="t" x="728.0" y="1019.0">Verification</text>
+<text class="s" x="728.0" y="1037.0">agent-browser or</text>
+<text class="s" x="728.0" y="1051.5">Playwright MCP, curl;</text>
+<text class="s" x="728.0" y="1066.0">local or staging, never</text>
+<text class="s" x="728.0" y="1080.5">production. Full local</text>
+<text class="s" x="728.0" y="1095.0">stack not run for real.</text><rect class="b unlive" x="909.0" y="997.0" width="181.0" height="110.5" rx="8"/>
+<text class="t" x="919.0" y="1019.0">Test runners</text>
+<text class="s" x="919.0" y="1037.0">nx / jest, dotnet build</text>
+<text class="s" x="919.0" y="1051.5">and test, pytest, from</text>
+<text class="s" x="919.0" y="1066.0">each playbook.</text></svg></figure>
+
+<h2>2. Shipwright: what happens to one task</h2>
+<p class="sub">Orange <b>H</b> marks a place a named human decides; purple <b>S</b> marks the stop hook. Hooks refuse the work of a later phase, so the order is not left to the prompt.</p>
+<figure><svg viewBox="0 0 1100 328" role="img" aria-label="Shipwright per-task phases" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker></defs><title>Shipwright phases</title><desc>Fourteen phases from triage to handoff with human checkpoints and a fix loop.</desc><rect class="b built" x="5.0" y="6" width="140" height="92" rx="8"/><text class="t" x="15.0" y="28">1 triage</text><text class="s" x="15.0" y="46">Bugs: rca, claim-</text><text class="s" x="15.0" y="60.5">verifier, one</text><text class="s" x="15.0" y="75.0">batched Q&amp;A,</text><text class="s" x="15.0" y="89.5">reproducer.</text><circle class="badge human" cx="131.0" cy="20" r="9"/><text class="bt" x="131.0" y="24" text-anchor="middle">H</text><rect class="b unlive" x="163.5" y="6" width="140" height="92" rx="8"/><text class="t" x="173.5" y="28">2 research</text><text class="s" x="173.5" y="46">Opt-in, for new</text><text class="s" x="173.5" y="60.5">ideas only.</text><rect class="b unlive" x="322.0" y="6" width="140" height="92" rx="8"/><text class="t" x="332.0" y="28">3 surface-map</text><text class="s" x="332.0" y="46">Cited pack,</text><text class="s" x="332.0" y="60.5">surfaces, work</text><text class="s" x="332.0" y="75.0">items.</text><rect class="b unlive" x="480.5" y="6" width="140" height="92" rx="8"/><text class="t" x="490.5" y="28">4 plan</text><text class="s" x="490.5" y="46">plan-reviewer</text><text class="s" x="490.5" y="60.5">gate, then</text><text class="s" x="490.5" y="75.0">criteria approval.</text><circle class="badge human" cx="606.5" cy="20" r="9"/><text class="bt" x="606.5" y="24" text-anchor="middle">H</text><rect class="b unlive" x="639.0" y="6" width="140" height="92" rx="8"/><text class="t" x="649.0" y="28">5 access</text><text class="s" x="649.0" y="46">Environment and</text><text class="s" x="649.0" y="60.5">test user; no</text><text class="s" x="649.0" y="75.0">credential stored.</text><circle class="badge human" cx="765.0" cy="20" r="9"/><text class="bt" x="765.0" y="24" text-anchor="middle">H</text><rect class="b unlive" x="797.5" y="6" width="140" height="92" rx="8"/><text class="t" x="807.5" y="28">6 test-first</text><text class="s" x="807.5" y="46">Failing test first</text><text class="s" x="807.5" y="60.5">(red gate).</text><rect class="b unlive" x="956.0" y="6" width="140" height="92" rx="8"/><text class="t" x="966.0" y="28">7 implement</text><text class="s" x="966.0" y="46">Layer skill per</text><text class="s" x="966.0" y="60.5">surface; gates</text><text class="s" x="966.0" y="75.0">run.</text><rect class="b unlive" x="5.0" y="154" width="140" height="92" rx="8"/><text class="t" x="15.0" y="176">8 verify-api / ui</text><text class="s" x="15.0" y="194">Real requests;</text><text class="s" x="15.0" y="208.5">real browser.</text><rect class="b unlive" x="163.5" y="154" width="140" height="92" rx="8"/><text class="t" x="173.5" y="176">9 design-check</text><text class="s" x="173.5" y="194">Figma values</text><text class="s" x="173.5" y="208.5">within a</text><text class="s" x="173.5" y="223.0">tolerance.</text><rect class="b unlive" x="322.0" y="154" width="140" height="92" rx="8"/><text class="t" x="332.0" y="176">10 ux-review</text><text class="s" x="332.0" y="194">ux-critic on UI</text><text class="s" x="332.0" y="208.5">work.</text><rect class="b unlive" x="480.5" y="154" width="140" height="92" rx="8"/><text class="t" x="490.5" y="176">11 blast-radius</text><text class="s" x="490.5" y="194">One safety fact</text><text class="s" x="490.5" y="208.5">proven by running</text><text class="s" x="490.5" y="223.0">code.</text><rect class="b unlive" x="639.0" y="154" width="140" height="92" rx="8"/><text class="t" x="649.0" y="176">12 review</text><text class="s" x="649.0" y="194">independent-</text><text class="s" x="649.0" y="208.5">reviewer, then</text><text class="s" x="649.0" y="223.0">interrogator.</text><rect class="b unlive" x="797.5" y="154" width="140" height="92" rx="8"/><text class="t" x="807.5" y="176">13 finish</text><text class="s" x="807.5" y="194">Every gate, review</text><text class="s" x="807.5" y="208.5">and evidence item</text><text class="s" x="807.5" y="223.0">met.</text><circle class="badge hook" cx="923.5" cy="168" r="9"/><text class="bt" x="923.5" y="172" text-anchor="middle">S</text><rect class="b unlive" x="956.0" y="154" width="140" height="92" rx="8"/><text class="t" x="966.0" y="176">14 handoff</text><text class="s" x="966.0" y="194">Draft PR only when</text><text class="s" x="966.0" y="208.5">the human asks.</text><circle class="badge human" cx="1082.0" cy="168" r="9"/><text class="bt" x="1082.0" y="172" text-anchor="middle">H</text><path class="ar" d="M147.0 52.0 H161.5" marker-end="url(#ah)"/><path class="ar" d="M305.5 52.0 H320.0" marker-end="url(#ah)"/><path class="ar" d="M464.0 52.0 H478.5" marker-end="url(#ah)"/><path class="ar" d="M622.5 52.0 H637.0" marker-end="url(#ah)"/><path class="ar" d="M781.0 52.0 H795.5" marker-end="url(#ah)"/><path class="ar" d="M939.5 52.0 H954.0" marker-end="url(#ah)"/><path class="ar" d="M147.0 200.0 H161.5" marker-end="url(#ah)"/><path class="ar" d="M305.5 200.0 H320.0" marker-end="url(#ah)"/><path class="ar" d="M464.0 200.0 H478.5" marker-end="url(#ah)"/><path class="ar" d="M622.5 200.0 H637.0" marker-end="url(#ah)"/><path class="ar" d="M781.0 200.0 H795.5" marker-end="url(#ah)"/><path class="ar" d="M939.5 200.0 H954.0" marker-end="url(#ah)"/><path class="ar" d="M1026.0 100 V122 H75.0 V152" marker-end="url(#ah)"/><path class="ar loop" d="M709.0 152 V138 H1062.0 V100" marker-end="url(#ah)"/><text class="al" x="1050.0" y="133" text-anchor="end">fix brief back to implement: 2 rounds, then the chief stops and tells the human</text><rect class="b hook" x="5" y="264" width="1090" height="34" rx="8"/><text class="s" x="15" y="285"><tspan class="t">Hooks: </tspan>scope.py refuses edits in the wrong phase or outside the approved files; finish_gate.py blocks stopping with open items; guard.py runs on every tool call.</text><text class="s" x="15" y="318"><tspan class="t">Risk tier: </tspan>small (set by a named human only) drops just the plan-reviewer requirement. Epics are decomposed first and each approved child runs this flow on its own.</text></svg></figure>
+
+<h2>3. ai_native: layers</h2>
+<p class="sub">A shared Claude Code configuration for the Maestro platform. Order is kept mostly by long prompts; domain depth and live tests are its strength.</p>
+<figure><svg viewBox="0 0 1100 655.5" role="img" aria-labelledby="t2727104489600716125 d2727104489600716125" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker></defs><title id="t2727104489600716125">ai_native layers</title><desc id="d2727104489600716125">ai_native: slash commands, a long prompt-driven pipeline, seven agents, 52 skills, 11 MCP servers and six hooks.</desc><rect class="lane" x="0" y="0" width="132" height="67.0" rx="8"/><text class="lt" x="10" y="37.5">Entry</text><text class="ls" x="10" y="53.5">.claude/commands</text><rect class="b " x="145" y="0" width="945" height="67.0" rx="8"/>
+<text class="t" x="155" y="22">9 slash commands</text>
+<text class="s" x="155" y="40">/build-feature PD-1234 is the main entry. Also /research-ticket, /test-and-fix, /deploy-feature, /complete-task, /onboard, /gen-test-skill,</text>
+<text class="s" x="155" y="54.5">/update-plan, /update-skill.</text><path class="ar" d="M622.5 70.0 V86.0" marker-end="url(#ah)"/><rect class="lane" x="0" y="89.0" width="132" height="67.0" rx="8"/><text class="lt" x="10" y="126.5">Orchestration</text><text class="ls" x="10" y="142.5">prompt-level</text><rect class="b " x="145.0" y="89.0" width="465.5" height="67.0" rx="8"/>
+<text class="t" x="155.0" y="111.0">feature-builder skill (906 lines)</text>
+<text class="s" x="155.0" y="129.0">Drives phases 0 to 8 as prose. 'STOP AND WAIT after every phase' is an</text>
+<text class="s" x="155.0" y="143.5">instruction to the model, not a hook.</text><rect class="b " x="624.5" y="89.0" width="465.5" height="67.0" rx="8"/>
+<text class="t" x="634.5" y="111.0">conductor agent (sonnet)</text>
+<text class="s" x="634.5" y="129.0">Runs the phases and spawns a critic after each one before showing a</text>
+<text class="s" x="634.5" y="143.5">checkpoint.</text><path class="ar" d="M622.5 159.0 V175.0" marker-end="url(#ah)"/><rect class="lane" x="0" y="178.0" width="132" height="104.0" rx="8"/><text class="lt" x="10" y="234.0">Pipeline</text><text class="ls" x="10" y="250.0">amber: outside</text><text class="ls" x="10" y="263.0">Shipwright</text><rect class="b " x="145.0" y="178.0" width="181.0" height="50.0" rx="8"/>
+<text class="t" x="155.0" y="200.0">0 Intake</text><rect class="b " x="336.0" y="178.0" width="181.0" height="50.0" rx="8"/>
+<text class="t" x="346.0" y="200.0">1 Research</text><rect class="b " x="527.0" y="178.0" width="181.0" height="50.0" rx="8"/>
+<text class="t" x="537.0" y="200.0">2 Architecture / ADR</text><rect class="b warn" x="718.0" y="178.0" width="181.0" height="50.0" rx="8"/>
+<text class="t" x="728.0" y="200.0">3 Multi-approach</text>
+<text class="t" x="728.0" y="216.0">build</text><rect class="b " x="909.0" y="178.0" width="181.0" height="50.0" rx="8"/>
+<text class="t" x="919.0" y="200.0">3.5 Review</text><rect class="b warn" x="145.0" y="238.0" width="181.0" height="44" rx="8"/>
+<text class="t" x="155.0" y="260.0">4 Confluence docs</text><rect class="b " x="336.0" y="238.0" width="181.0" height="44" rx="8"/>
+<text class="t" x="346.0" y="260.0">5 Test-skill gen</text><rect class="b warn" x="527.0" y="238.0" width="181.0" height="44" rx="8"/>
+<text class="t" x="537.0" y="260.0">6 Deploy PR env</text><rect class="b " x="718.0" y="238.0" width="181.0" height="44" rx="8"/>
+<text class="t" x="728.0" y="260.0">7 Live test</text><rect class="b warn" x="909.0" y="238.0" width="181.0" height="44" rx="8"/>
+<text class="t" x="919.0" y="260.0">8 Datadog monitor</text><path class="ar" d="M622.5 285.0 V303.0" marker-end="url(#ah)"/><text class="al" x="632.5" y="298.0">spawns</text><rect class="lane" x="0" y="306.0" width="132" height="48" rx="8"/><text class="lt" x="10" y="334.0">7 agents</text><text class="ls" x="10" y="350.0">2 opus, 5 sonnet</text><rect class="b " x="145.0" y="306.0" width="128.1" height="48" rx="8"/>
+<text class="t" x="155.0" y="328.0">conductor</text>
+<text class="s" x="155.0" y="346.0">sonnet</text><rect class="b " x="281.1" y="306.0" width="128.1" height="48" rx="8"/>
+<text class="t" x="291.1" y="328.0">triage</text>
+<text class="s" x="291.1" y="346.0">sonnet</text><rect class="b " x="417.3" y="306.0" width="128.1" height="48" rx="8"/>
+<text class="t" x="427.3" y="328.0">researcher</text>
+<text class="s" x="427.3" y="346.0">opus</text><rect class="b " x="553.4" y="306.0" width="128.1" height="48" rx="8"/>
+<text class="t" x="563.4" y="328.0">implementer</text>
+<text class="s" x="563.4" y="346.0">opus</text><rect class="b " x="689.6" y="306.0" width="128.1" height="48" rx="8"/>
+<text class="t" x="699.6" y="328.0">reviewer</text>
+<text class="s" x="699.6" y="346.0">sonnet</text><rect class="b " x="825.7" y="306.0" width="128.1" height="48" rx="8"/>
+<text class="t" x="835.7" y="328.0">critic</text>
+<text class="s" x="835.7" y="346.0">sonnet</text><rect class="b " x="961.9" y="306.0" width="128.1" height="48" rx="8"/>
+<text class="t" x="971.9" y="328.0">doc</text>
+<text class="s" x="971.9" y="346.0">sonnet</text><path class="ar" d="M622.5 357.0 V375.0" marker-end="url(#ah)"/><text class="al" x="632.5" y="370.0">uses</text><rect class="lane" x="0" y="378.0" width="132" height="110.5" rx="8"/><text class="lt" x="10" y="429.25">Knowledge and</text><text class="lt" x="10" y="445.25">tools</text><text class="ls" x="10" y="461.25">domain depth</text><rect class="b " x="145.0" y="378.0" width="307.0" height="110.5" rx="8"/>
+<text class="t" x="155.0" y="400.0">52 skills</text>
+<text class="s" x="155.0" y="418.0">Per-stack skills (.NET, frontend, coach-</text>
+<text class="s" x="155.0" y="432.5">builder, assistant, data science, Flutter,</text>
+<text class="s" x="155.0" y="447.0">design system), feature skills, about 20 live</text>
+<text class="s" x="155.0" y="461.5">test-* skills, local-stack, deploy, monitor,</text>
+<text class="s" x="155.0" y="476.0">onboarding. About 17,000 lines.</text><rect class="b " x="464.0" y="378.0" width="307.0" height="110.5" rx="8"/>
+<text class="t" x="474.0" y="400.0">11 MCP servers (.mcp.json)</text>
+<text class="s" x="474.0" y="418.0">atlassian, datadog, codex, context7, docling,</text>
+<text class="s" x="474.0" y="432.5">pal, docs-langchain, livekit-docs, shadcn,</text>
+<text class="s" x="474.0" y="447.0">playwright, figma.</text><rect class="b " x="783.0" y="378.0" width="307.0" height="110.5" rx="8"/>
+<text class="t" x="793.0" y="400.0">tools/ and scripts/</text>
+<text class="s" x="793.0" y="418.0">local-stack, live test harnesses (Python),</text>
+<text class="s" x="793.0" y="432.5">wt.sh task worktrees, phase-verify.sh (checks</text>
+<text class="s" x="793.0" y="447.0">the tracker file, not the code).</text><path class="ar" d="M622.5 491.5 V507.5" marker-end="url(#ah)"/><rect class="lane" x="0" y="510.5" width="132" height="141.0" rx="8"/><text class="lt" x="10" y="585.0">6 hooks</text><text class="ls" x="10" y="601.0">as listed in</text><text class="ls" x="10" y="614.0">settings.json</text><rect class="b warn" x="145.0" y="510.5" width="150.8" height="141.0" rx="8"/>
+<text class="t" x="155.0" y="532.5">pretooluse-</text>
+<text class="t" x="155.0" y="548.5">security.sh</text>
+<text class="s" x="155.0" y="566.5">PreToolUse Bash.</text>
+<text class="s" x="155.0" y="581.0">Tested: allows rm</text>
+<text class="s" x="155.0" y="595.5">-rf ~ and a force</text>
+<text class="s" x="155.0" y="610.0">push when the call</text>
+<text class="s" x="155.0" y="624.5">arrives as stdin</text>
+<text class="s" x="155.0" y="639.0">JSON.</text><rect class="b " x="303.8" y="510.5" width="150.8" height="141.0" rx="8"/>
+<text class="t" x="313.8" y="532.5">graphify hint</text>
+<text class="s" x="313.8" y="550.5">PreToolUse Glob and</text>
+<text class="s" x="313.8" y="565.0">Grep. Advisory.</text><rect class="b warn" x="462.7" y="510.5" width="150.8" height="141.0" rx="8"/>
+<text class="t" x="472.7" y="532.5">pretool-plan-</text>
+<text class="t" x="472.7" y="548.5">discipline.sh</text>
+<text class="s" x="472.7" y="566.5">PreToolUse Edit and</text>
+<text class="s" x="472.7" y="581.0">Write. Reads the</text>
+<text class="s" x="472.7" y="595.5">same environment</text>
+<text class="s" x="472.7" y="610.0">variables; not</text>
+<text class="s" x="472.7" y="624.5">tested separately.</text><rect class="b " x="621.5" y="510.5" width="150.8" height="141.0" rx="8"/>
+<text class="t" x="631.5" y="532.5">skill-log</text>
+<text class="s" x="631.5" y="550.5">PostToolUse Skill.</text>
+<text class="s" x="631.5" y="565.0">Logging.</text><rect class="b " x="780.3" y="510.5" width="150.8" height="141.0" rx="8"/>
+<text class="t" x="790.3" y="532.5">context</text>
+<text class="s" x="790.3" y="550.5">UserPromptSubmit.</text>
+<text class="s" x="790.3" y="565.0">Advisory.</text><rect class="b " x="939.2" y="510.5" width="150.8" height="141.0" rx="8"/>
+<text class="t" x="949.2" y="532.5">validate</text>
+<text class="s" x="949.2" y="550.5">SubagentStop. Warns</text>
+<text class="s" x="949.2" y="565.0">only.</text></svg></figure>
+<div class="note"><b>Read before relying on this section.</b>
+<ul>
+<li>The experiment run (H2H arm B) used none of its skills or agents: 5 Bash calls, no pipeline, and its MCP servers were not authorized there.</li>
+<li>Hook count: this page lists six (including the graphify Glob and Grep hint); <code>docs/ai-native-comparison.md</code> counted five. Not re-checked.</li>
+<li>Only <code>pretooluse-security.sh</code> was tested directly. The plan-discipline and SubagentStop hooks read the same environment variables, so they are expected to be inert the same way; that is not tested separately.</li>
+</ul></div>
+
+<h2>4. Recommended split</h2>
+<p class="sub">From <code>docs/ai-native-comparison.md</code>. This is a proposal, not something built: one process and enforcement layer, one knowledge and test layer, never two competing pipelines in the same session.</p>
+<figure><svg viewBox="0 0 1100 449.5" role="img" aria-label="Recommended split between Shipwright and ai_native" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker></defs><title>Recommended split</title><desc>Shipwright as the process and enforcement layer, ai_native as the knowledge and test layer.</desc><rect class="lane" x="0" y="0" width="470" height="36" rx="8"/><text class="lt" x="12" y="23">Shipwright: process and enforcement</text><rect class="lane" x="630" y="0" width="470" height="36" rx="8"/><text class="lt" x="642" y="23">ai_native: Maestro knowledge and tests</text><rect class="b unlive" x="0" y="48" width="470" height="67.0" rx="8"/>
+<text class="t" x="10" y="70">Playbooks (4 repos)</text>
+<text class="s" x="10" y="88">Gates, rules cited to file and line, and acceptance entries that name</text>
+<text class="s" x="10" y="102.5">ai_native's test skills. Entries exist; not yet run for real.</text><rect class="b " x="630" y="48" width="470" height="67.0" rx="8"/>
+<text class="t" x="640" y="70">About 20 live test-* skills</text>
+<text class="s" x="640" y="88">Coach chat and voice, forms, roleplay, skill check-in, guided</text>
+<text class="s" x="640" y="102.5">conversations, Ask Maestro, assistant.</text><path class="ar" d="M474 81.5 H626" marker-end="url(#ah)"/><text class="al" x="550.0" y="73.5" text-anchor="middle">names</text><rect class="b unlive" x="0" y="127.0" width="470" height="67.0" rx="8"/>
+<text class="t" x="10" y="149.0">acceptance-verifier + shipwright stack</text>
+<text class="s" x="10" y="167.0">Verifies each UI criterion in a browser; 'stack up' can drive local-</text>
+<text class="s" x="10" y="181.5">stack. Not run against a real stack yet.</text><rect class="b " x="630" y="127.0" width="470" height="67.0" rx="8"/>
+<text class="t" x="640" y="149.0">local-stack skill and tools</text>
+<text class="s" x="640" y="167.0">Brings up the Maestro stack locally; also the deploy, PR-environment</text>
+<text class="s" x="640" y="181.5">and monitor skills.</text><path class="ar" d="M474 160.5 H626" marker-end="url(#ah)"/><text class="al" x="550.0" y="152.5" text-anchor="middle">drives</text><rect class="b todo" x="0" y="206.0" width="470" height="52.5" rx="8"/>
+<text class="t" x="10" y="228.0">surface-map, plan, blast-radius</text>
+<text class="s" x="10" y="246.0">Would read ai_native's domain material instead of re-learning it.</text><rect class="b " x="630" y="206.0" width="470" height="52.5" rx="8"/>
+<text class="t" x="640" y="228.0">CONTEXT.md, glossary, ADRs, stack skills</text>
+<text class="s" x="640" y="246.0">Cross-repo architecture and Maestro terms. Keep as the knowledge layer.</text><path class="ar dash" d="M626 232.25 H474" marker-end="url(#ah)"/><text class="al" x="550.0" y="224.25" text-anchor="middle">reads (proposed)</text><rect class="b hook" x="0" y="270.5" width="470" height="96.0" rx="8"/>
+<text class="t" x="10" y="292.5">Hooks: guard, scope, finish_gate</text>
+<text class="s" x="10" y="310.5">Real enforcement: they read the tool call as JSON on stdin and were</text>
+<text class="s" x="10" y="325.0">tested live. Cover the job ai_native's inert security hook was meant to</text>
+<text class="s" x="10" y="339.5">do.</text><rect class="b todo" x="630" y="270.5" width="470" height="96.0" rx="8"/>
+<text class="t" x="640" y="292.5">Not loaded in a Shipwright session</text>
+<text class="s" x="640" y="310.5">feature-builder pipeline, the 644-line pipeline rules file and the</text>
+<text class="s" x="640" y="325.0">conductor. They say 'STOP AND WAIT', 'always opus', 'always post to</text>
+<text class="s" x="640" y="339.5">Jira', which conflicts with Shipwright's phases, model-by-role and</text>
+<text class="s" x="640" y="354.0">read-only Jira.</text><rect class="b todo" x="0" y="378.5" width="470" height="67.0" rx="8"/>
+<text class="t" x="10" y="400.5">Later, only if real tickets need it</text>
+<text class="s" x="10" y="418.5">Parallel competing approaches in the plan phase (the one ai_native idea</text>
+<text class="s" x="10" y="433.0">Shipwright lacks).</text><rect class="b " x="630" y="378.5" width="470" height="67.0" rx="8"/>
+<text class="t" x="640" y="400.5">Stays in ai_native</text>
+<text class="s" x="640" y="418.5">Deploy to PR environments, Datadog monitoring, Jira and Confluence</text>
+<text class="s" x="640" y="433.0">write-back. Shipwright never deploys, merges or writes to Jira.</text></svg></figure>
+
+<h2>5. Side by side</h2>
+<table>
+<tr><th></th><th>Shipwright</th><th>ai_native</th></tr>
+<tr><td>Purpose</td><td>Delivery process for any Degreed repo, from any ticket type to a verified draft PR</td><td>Maestro workspace: build, test and deploy Maestro features, plus onboarding</td></tr>
+<tr><td>Entry</td><td>Plain mention in a terminal, or the headless driver (optional Slack and Jira triggers)</td><td>Slash command <code>/build-feature</code></td></tr>
+<tr><td>Orchestration</td><td>Python phase machine plus the chief agent; hooks enforce phases</td><td>Long skill prompts (feature-builder, 906 lines) plus the conductor agent</td></tr>
+<tr><td>Is the order enforced?</td><td>Yes: hooks read stdin JSON (tested live); gates record real exit codes</td><td>Mostly by prompt. The security hook was tested and blocks nothing under the stdin-JSON protocol; <code>phase-verify.sh</code> checks tracker claims, not code</td></tr>
+<tr><td>Agents</td><td>15 (7 opus)</td><td>7 (2 opus)</td></tr>
+<tr><td>Skills</td><td>15, process and layer skills</td><td>52, mostly domain and live-test skills</td></tr>
+<tr><td>Hooks</td><td>6, phase-aware, tied to task state</td><td>6 listed (5 in an earlier count): security, plan discipline, logging, advisory</td></tr>
+<tr><td>Approvals</td><td>Only a named human can record one; answers kept verbatim with name and time</td><td>Approved in chat; nothing records who approved what</td></tr>
+<tr><td>Verification</td><td>Generic: real API requests, a real browser, Figma values within a tolerance, UX critic, blast radius</td><td>Strong domain tests against a real environment (about 20 live test skills)</td></tr>
+<tr><td>External systems</td><td>Jira CLI (read only), Figma, gh, local-stack wrapper</td><td>11 MCP servers: Jira and Confluence write-back, Datadog, deploy</td></tr>
+<tr><td>Alternatives</td><td>One plan with alternatives documented and approved</td><td>Several approaches built in parallel worktrees</td></tr>
+<tr><td>Scope</td><td>Triage to draft PR; never deploys or merges</td><td>Ticket to deploy, live test and monitor</td></tr>
+<tr><td>Cost on H2H-1</td><td>$5.93, about 33 minutes</td><td>$0.22, 54 seconds (pipeline not used, so not comparable)</td></tr>
+</table>
+
+<h2>6. What is and is not proven</h2>
+<div class="note"><ul>
+<li><b>Shipwright, proven:</b> hooks enforce order under Claude Code's real protocol; reports and citations are machine-checked; four full deliveries and a live terminal trigger ran.</li>
+<li><b>Shipwright, not proven:</b> a real person approving a real ticket (every approval so far was simulated), the Angular and .NET layers on their real repos, a real Figma file, a full local stack, and the Slack and Jira triggers against the real services.</li>
+<li><b>Known weak spots:</b> cost (about $2 to $5 for a two-line change with every agent running), prompt weight, one 1,790-line <code>sw.py</code>, no CI on the repo, and no per-agent cost telemetry.</li>
+<li><b>ai_native:</b> counts come from the files; behaviour claims come from earlier reading and a single headless run, so treat them as unverified.</li>
+</ul></div>
+
+<footer>Sources: <code>docs/architecture-today.md</code>, <code>docs/design.md</code>, <code>docs/improvement-plan.md</code>, <code>docs/ai-native-comparison.md</code>, <code>docs/e2e-simulation-2026-11-05.md</code>, <code>plugins/shipwright/hooks/hooks.json</code> and the plugin file tree.</footer>
+</main></body></html>
