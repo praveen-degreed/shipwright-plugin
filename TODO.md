@@ -80,3 +80,6 @@ Aim: pick up any work item, understand it with repo knowledge, find surfaces and
 - [ ] Needs the human: Figma plan/rate limit and pixel tolerance; Slack app token; approver list; a real ticket per repo to score; legal reads; install the Anthropic LSP plugins
 - [ ] Cannot be enforced by a checker: completeness of a knowledge pack, truth of free-text invariants, quality of an agent's judgement (needs scored runs)
 - [x] Live run 2 (real chief, clone of degreed-assistant with playbook, $0.96, 20 turns): task init loaded playbook gates incl. conformance, repo-mapper pack checked, surfaces recorded, stopped at a questions checkpoint. Found and fixed: `task init --help` created a task keyed `--help`; `surface check` used the clean clone while `task surfaces` used the worktree
+- [x] End-to-end simulation (docs/e2e-simulation-2026-11-05.md): real chief and real agents took a small feature from `task init` to `task done` in a throwaway repo; result verified independently. Found and fixed three bugs. Cost about $2.29
+- [ ] Risk tier: trim verification for tiny changes (a two-line change cost about $2.29 with every agent running)
+- [ ] Real runs still needed: a real repo with a playbook to a finished change; a UI change (browser, Figma, UX); a cross-repo delivery; a real approver

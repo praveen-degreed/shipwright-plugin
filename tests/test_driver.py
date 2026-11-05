@@ -60,7 +60,7 @@ def test_run_stops_at_checkpoint_and_notifies_once(env):
 def test_answer_resumes_with_verbatim_text_and_name(env):
     run = drv.start("fix PD-1", cwd=str(env))
     done = drv.answer(run["id"], "Praveen", "skip research: it's a one-liner")
-    assert done["status"] == "done" and done["answers"] == 1 and done["cost_usd"] == 0.5
+    assert done["status"] == "done" and done["answers"] == 1 and done["cost_usd"] == 0.25  # each leg reports the same cumulative 0.25: not summed to 0.5
     d = drv.runs_dir() / run["id"]
     rec = json.loads((d / "answers.jsonl").read_text().splitlines()[0])
     assert rec["by"] == "Praveen" and rec["text"] == "skip research: it's a one-liner"

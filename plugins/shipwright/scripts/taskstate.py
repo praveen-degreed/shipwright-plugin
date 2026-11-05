@@ -173,6 +173,12 @@ AC_LINE = re.compile(r"^\s*(?:[-*]|\d+[.)]|AC\s*\d+[:.)]?)\s+(.*\S)")
 def criteria_items(text: str) -> list:
     """The approved criteria as numbered checkable items. Bullet, numbered or 'AC1:' lines each count; free text is one item."""
     items = [m.group(1) for m in (AC_LINE.match(l) for l in (text or "").splitlines()) if m]
+    if len(items) <= 1 and re.search(r"\bAC\s*\d+\s*[:.)]", text or ""):
+        # criteria written inline on one line ("AC1: a. AC2: b."): split at each AC marker
+        parts = re.split(r"\s*\bAC\s*\d+\s*[:.)]\s*", text or "")
+        inline = [x.strip().rstrip(";") for x in parts if x.strip()]
+        if len(inline) > 1:
+            return inline
     return items or ([text.strip()] if (text or "").strip() else [])
 
 

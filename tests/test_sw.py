@@ -1197,3 +1197,9 @@ def test_a_repo_without_a_playbook_can_still_record_a_surface_map(tmp_path):
     assert r.returncode == 0, r.stderr
     t = taskstate.find_task(repo)[1]
     assert t["surfaces"].endswith("s.json") and t["scope_suggested"] == ["app.py"]
+
+
+def test_criteria_written_inline_on_one_line_are_still_separate_criteria():
+    assert taskstate.criteria_items("AC1: it returns 200. AC2: it reads the constant; AC3: /health is unchanged") == ["it returns 200.", "it reads the constant", "/health is unchanged"]
+    assert taskstate.criteria_items("AC1: only one") == ["only one"]
+    assert taskstate.criteria_items("AC1: a\nAC2: b") == ["a", "b"]

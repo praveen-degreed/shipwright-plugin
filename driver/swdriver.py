@@ -124,7 +124,7 @@ def _launch(run: dict, prompt: str) -> dict:
                 run["session_id"] = e["session_id"]
             if e.get("type") == "result":
                 result = e
-                run["cost_usd"] = round(run["cost_usd"] + float(e.get("total_cost_usd") or 0), 4)
+                run["cost_usd"] = round(max(run["cost_usd"], float(e.get("total_cost_usd") or 0)), 4)  # a resumed session reports its cumulative cost: never add legs together
             ev.write(json.dumps({"type": e.get("type"), "subtype": e.get("subtype")}) + "\n")
             if time.time() > deadline:
                 timed_out = True
