@@ -1334,3 +1334,99 @@ def test_playbooks_describe_the_optional_local_stack_provider_without_credential
     (ROOT / "README.md").exists()
     assert any("local_env needs" in p for p in sw.lint_playbook(pb, ROOT))
     assert "local_env" in (ROOT / "plugins" / "shipwright" / "agents" / "chief.md").read_text()
+
+
+# ---- shipwright stack: a thin, safe wrapper around the local-stack tool
+FAKE_STACK = '''import json, os, sys
+a = sys.argv[1:]
+open(os.environ.get("FAKE_STACK_LOG", "/dev/null"), "a").write(" ".join(a) + "\\n")
+if a[0] == "up":
+    sys.exit(int(os.environ.get("FAKE_STACK_EXIT", "0")))
+if a[:2] == ["ls", "--json"]:
+    print(json.dumps([{"name": "pd-1", "slot": 0, "url": "https://localhost:44300", "running": True, "http": 200, "db": "dev", "layers": {}, "py_url": None, "py": None, "worker": False}]))
+'''
+
+
+def _stack_env(tmp_path, monkeypatch):
+    sd = tmp_path / "ai-stack"
+    (sd / "tools" / "local-stack").mkdir(parents=True)
+    (sd / "tools" / "local-stack" / "stack.py").write_text(FAKE_STACK)
+    prim = sd / "degreed-coach-builder"
+    prim.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=prim)
+    (prim / "a.txt").write_text("1")
+    subprocess.run(["git", "add", "-A"], cwd=prim)
+    subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "base"], cwd=prim)
+    work = tmp_path / "work"
+    work.mkdir()
+    g = lambda *a: subprocess.run(["git", *a], cwd=work, capture_output=True, text=True)  # noqa: E731
+    g("init", "-q", "-b", "main")
+    g("remote", "add", "origin", "https://github.com/degreed/degreed-coach-builder.git")
+    (work / "a.txt").write_text("1")
+    g("add", "-A")
+    g("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "base")
+    g("checkout", "-q", "-b", "fix/PD-1")
+    monkeypatch.setenv("SHIPWRIGHT_LOCAL_STACK", str(sd))
+    monkeypatch.setenv("FAKE_STACK_LOG", str(tmp_path / "stack.log"))
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    return sd, work, g
+
+
+def test_stack_up_needs_a_named_human_a_committed_task_and_a_known_layer(tmp_path, monkeypatch):
+    sd, work, g = _stack_env(tmp_path, monkeypatch)
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ))  # noqa: E731
+    run("task", "init", "PD-1", "--kind", "feature")
+    r = run("stack", "up")
+    assert r.returncode == 1 and "--approved-by" in r.stderr  # the shared database and the developer's credentials need a named human
+    (work / "a.txt").write_text("changed")
+    r = run("stack", "up", "--approved-by", "Pat")
+    assert r.returncode == 1 and "commit them on the task branch first" in r.stderr and "a.txt" in r.stderr  # uncommitted work would be missed
+    assert not (tmp_path / "stack.log").exists()  # nothing was started
+    # an unsupported repo (the assistant has no layer)
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=other)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/degreed/degreed-assistant.git"], cwd=other)
+    subprocess.run([sys.executable, str(SCRIPT), "task", "init", "PD-2", "--kind", "feature"], cwd=other, capture_output=True)
+    r = subprocess.run([sys.executable, str(SCRIPT), "stack", "up", "--approved-by", "Pat"], cwd=other, capture_output=True, text=True)
+    assert r.returncode == 1 and "has no layer in local-stack" in r.stderr
+
+
+def test_stack_up_hands_the_branch_to_the_stack_and_records_the_url_as_the_tasks_access(tmp_path, monkeypatch):
+    sd, work, g = _stack_env(tmp_path, monkeypatch)
+    (work / "b.txt").write_text("feature work")
+    g("add", "-A")
+    g("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "the change")
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ))  # noqa: E731
+    run("task", "init", "PD-1", "--kind", "feature")
+    r = run("stack", "up", "--name", "pd-1", "--approved-by", "Pat")
+    assert r.returncode == 0, r.stderr
+    assert "https://localhost:44300" in r.stdout and "shared dev database" in r.stdout
+    calls = (tmp_path / "stack.log").read_text().splitlines()
+    assert calls[0] == "up pd-1 --py shipwright/pd-1 --db dev"  # only the changed repo's layer comes from the branch; the rest stays main
+    prim = sd / "degreed-coach-builder"
+    sha = subprocess.run(["git", "-C", str(prim), "rev-parse", "shipwright/pd-1"], capture_output=True, text=True).stdout.strip()
+    assert sha == g("rev-parse", "HEAD").stdout.strip()  # the stack's clone received the task commit as its own local ref
+    t = taskstate.find_task(work)[1]
+    assert t["stack"]["url"] == "https://localhost:44300" and t["access"]["confirmed_by"] == "Pat"
+    assert t["access"]["profile"] == "local-stack:pd-1" and "SHARED remote dev" in t["access"]["note"]
+
+
+def test_stack_up_reports_a_failed_start_and_a_degraded_python(tmp_path, monkeypatch):
+    sd, work, g = _stack_env(tmp_path, monkeypatch)
+    run = lambda *a, **e: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ, **e))  # noqa: E731
+    run("task", "init", "PD-1", "--kind", "feature")
+    r = run("stack", "up", "--name", "pd-1", "--approved-by", "Pat", FAKE_STACK_EXIT="1")
+    assert r.returncode == 1 and "stack up failed (exit 1)" in r.stderr and "access" not in (taskstate.find_task(work)[1] or {}).get("stack", {})
+    r = run("stack", "up", "--name", "pd-1", "--approved-by", "Pat", FAKE_STACK_EXIT="2")
+    assert r.returncode == 0 and "DEGRADED" in r.stdout  # exit 2 means the stack is up with python degraded: reported, not hidden
+
+
+def test_stack_rm_needs_yes_and_a_missing_checkout_is_explained(tmp_path, monkeypatch):
+    sd, work, g = _stack_env(tmp_path, monkeypatch)
+    run = lambda *a, **e: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ, **e))  # noqa: E731
+    assert run("stack", "rm", "pd-1").returncode == 1
+    assert run("stack", "ls").returncode == 0 and "pd-1" in run("stack", "ls").stdout
+    assert run("stack", "where").stdout.strip() == str(sd)
+    r = run("stack", "ls", SHIPWRIGHT_LOCAL_STACK=str(tmp_path / "nowhere"), HOME=str(tmp_path / "nohome"))
+    assert r.returncode == 1 and "no local-stack checkout found" in r.stderr

@@ -23,6 +23,8 @@ The tool itself was read, not audited in full; its own verification table says t
 - Azure OpenAI keys in the same `.env` (`AZURE_GPT_5_1_*`, `AZURE_ADA_LARGE_*`) for a chat turn; `LIVEKIT_*` for voice.
 
 ## Using it with Shipwright
+`shipwright stack up --approved-by NAME` (run in the task's worktree) does the hand-off: it refuses unless a named human allows it and the task's work is committed locally, gives the stack's clone the task commit as a local ref (`shipwright/<ticket>`, nothing pushed), runs `stack.py up` with only that repo's layer from the branch, and records the stack URL as the task's access. `stack where|ls|status|down|rm --yes` manage it; set `SHIPWRIGHT_LOCAL_STACK` to the ai_native checkout if it is not in a usual place.
+
 The access phase may offer it (see the repo playbook's `local_env`). The stack uses the SHARED remote Dev or Staging database, so verification is read-only unless the human allows writes; cookies are per host, not per port, so use one browser session per stack;
 a stack checks out refs, so commit the task's work locally (nothing pushed) before `stack.py up <task> --py <branch>`; processes die with the session (`start <name>` brings a stack back).
 

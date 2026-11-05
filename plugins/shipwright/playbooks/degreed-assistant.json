@@ -373,6 +373,7 @@
    "a stack checks out refs: work must be committed locally (nothing pushed) before `up`, or point at a running service with --py-url",
    "processes die with the session; `start <name>` brings a stack back",
    "voice speech end to end is NOT verified by its author; a text chat turn is"
-  ]
+  ],
+  "shipwright_command": "not available: degreed-assistant is only an external URL layer in local-stack"
  }
 }
