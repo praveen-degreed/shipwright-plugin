@@ -1120,15 +1120,15 @@ def _task_cmd(a: list) -> int:
         doc = json.loads(Path(f).read_text())
         if doc.get("ticket") != t["ticket"]:
             raise ValueError("the file is for %s, not this task (%s)" % (doc.get("ticket"), t["ticket"]))
-        own = (playbook_for(root) or {}).get("repo")
         roots = dict(find_repos())
-        if own:
-            roots[own] = str(root)  # this task's repo is checked against its own worktree
+        for n in own_repo_names(root):
+            roots[n] = str(root)  # this task's repo is checked against its own worktree, with or without a playbook
+        own = (playbook_for(root) or {}).get("repo") or Path(root).name
         problems = lint_surfaces(doc, roots)
         if problems:
             raise ValueError("not ready: " + "; ".join(problems[:5]))
         t["surfaces"] = str(Path(f).resolve())
-        mine = sorted({x["path"] for x in doc.get("surfaces", []) if x.get("repo") == own})
+        mine = sorted({x["path"] for x in doc.get("surfaces", []) if x.get("repo") in own_repo_names(root) or x.get("repo") == own})
         if mine and not t.get("scope"):
             t["scope_suggested"] = mine[:50]
     elif sub == "blast-radius":
@@ -1346,6 +1346,22 @@ def read_lessons(limit: int = 15) -> list:
         return []
 
 
+def own_repo_names(d) -> set:
+    """Names a checkout goes by: its playbook name, its origin repo name, and its folder name. A task's own worktree is always a known repo."""
+    names = set()
+    top = _git_toplevel(d)
+    if not top:
+        return names
+    pb = playbook_for(top) or {}
+    if pb.get("repo"):
+        names.add(pb["repo"])
+    url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=top, capture_output=True, text=True).stdout.strip()
+    if url:
+        names.add(url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git"))
+    names.add(top.name)
+    return names
+
+
 def _git_toplevel(d) -> Path:
     r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=d, capture_output=True, text=True)
     return Path(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
@@ -1523,9 +1539,8 @@ def main(argv: list) -> int:
                 return 1
             roots = {k: v for k, v in (x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--root" and "=" in x)}
             here = _git_toplevel(Path.cwd())
-            own = (playbook_for(here) or {}).get("repo") if here else None
-            if own:
-                roots.setdefault(own, str(here))  # a task's own repo is checked against its own worktree, like `task surfaces`
+            for n in own_repo_names(Path.cwd()):
+                roots.setdefault(n, str(here))  # a task's own repo is checked against its own worktree, like `task surfaces`
             for name, path in find_repos().items():
                 roots.setdefault(name, path)
             if a[0] == "pack":

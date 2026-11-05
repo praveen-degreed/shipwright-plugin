@@ -1182,3 +1182,18 @@ def test_surface_check_uses_the_current_worktree_for_its_own_repo(tmp_path):
     f.write_text(json.dumps({"ticket": "PD-1", "summary": "s", "surfaces": [{"layer": "api", "repo": "degreed-assistant", "path": "backend/only_here.py", "change": "modify", "why": "w", "cite": {"path": "backend/only_here.py", "line": 1}}]}))
     r = _cli(wt, "surface", "check", str(f))
     assert r.returncode == 0, r.stderr
+
+
+def test_a_repo_without_a_playbook_can_still_record_a_surface_map(tmp_path):
+    repo = tmp_path / "my-scratch"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo)
+    (repo / "app.py").write_text("x = 1\n")
+    _cli(repo, "task", "init", "E2E-1", "--kind", "feature", "--verify", "api")  # no playbook: still requires a surface map
+    f = repo / "s.json"
+    f.write_text(json.dumps({"ticket": "E2E-1", "summary": "s", "surfaces": [{"layer": "api", "repo": "my-scratch", "path": "app.py", "change": "modify", "why": "w", "cite": {"path": "app.py", "line": 1}}]}))
+    assert _cli(repo, "surface", "check", str(f)).returncode == 0
+    r = _cli(repo, "task", "surfaces", "--file", str(f))
+    assert r.returncode == 0, r.stderr
+    t = taskstate.find_task(repo)[1]
+    assert t["surfaces"].endswith("s.json") and t["scope_suggested"] == ["app.py"]

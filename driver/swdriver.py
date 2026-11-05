@@ -12,7 +12,8 @@ files, enforces limits, tells people when something changed, and records their a
 
 State lives in $SHIPWRIGHT_HOME/runs/<id>/ (default ~/.shipwright): meta.json, raw.jsonl (untouched CLI output), events.jsonl,
 stderr.log, answers.jsonl, checkpoints/. Notifications go to notifications.log and, if set, to $SHIPWRIGHT_NOTIFY_CMD (text on stdin).
-Who may answer: $SHIPWRIGHT_APPROVERS (comma-separated names); unset means anyone named."""
+Who may answer: $SHIPWRIGHT_APPROVERS (comma-separated names); unset means anyone named.
+Tools a run may use without asking: $SHIPWRIGHT_ALLOWED_TOOLS (default is a narrow read-and-record list; widen it only for throwaway repos)."""
 
 from __future__ import annotations
 
@@ -96,7 +97,7 @@ def _launch(run: dict, prompt: str) -> dict:
     claude = os.environ.get("SHIPWRIGHT_CLAUDE", "claude")
     lim = run["limits"]
     cmd = [claude, "-p", prompt, "--agent", "shipwright:chief", "--plugin-dir", str(PLUGIN), "--output-format", "stream-json", "--verbose",
-           "--max-turns", str(lim["max_turns"]), "--max-budget-usd", str(lim["max_budget_usd"]), "--allowedTools", ALLOWED_TOOLS]
+           "--max-turns", str(lim["max_turns"]), "--max-budget-usd", str(lim["max_budget_usd"]), "--allowedTools", os.environ.get("SHIPWRIGHT_ALLOWED_TOOLS", ALLOWED_TOOLS)]
     if run["session_id"]:
         cmd += ["--resume", run["session_id"]]
     env = dict(os.environ, SHIPWRIGHT_RUN_DIR=str(d), PATH=str(PLUGIN / "bin") + os.pathsep + os.environ.get("PATH", ""))
