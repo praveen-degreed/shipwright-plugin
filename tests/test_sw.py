@@ -974,3 +974,142 @@ def test_plan_review_gates_approval_for_playbook_repos(tmp_path):
     assert _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass").returncode == 0
     assert _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: x").returncode == 0
     assert "VERDICT: findings" in (ROOT / "plugins" / "shipwright" / "agents" / "plan-reviewer.md").read_text()
+
+
+def test_layer_skills_and_test_author_exist_and_cite_the_repo_rules():
+    base = ROOT / "plugins" / "shipwright"
+    must = {
+        "angular-build": ["angular-expert", "apollo-expert", "ngClass", "translateWithDefaults", "never run `nx format:check`".replace("never run ", "")],
+        "dotnet-build": ["CancellationToken", "Directory.Packages.props", "Degreed.Mac.slnf", "dg-servicebus-consumer"],
+        "python-build": ["@tracer.wrap", "PYTHONPATH=backend", "print()", "/dgcb"],
+        "sql-build": ["db-add-migration", "TBL_", "source of truth"],
+    }
+    for skill, words in must.items():
+        text = (base / "skills" / skill / "SKILL.md").read_text()
+        assert text.startswith("---\nname: %s\n" % skill), skill
+        for w in words:
+            assert w in text, (skill, w)
+    assert "failing" in (base / "agents" / "test-author.md").read_text() and "repro-test" in (base / "agents" / "test-author.md").read_text()
+    chief = (base / "agents" / "chief.md").read_text()
+    assert all(x in chief for x in ("shipwright:angular-build", "shipwright:dotnet-build", "shipwright:python-build", "shipwright:sql-build", "test-author"))
+
+
+# ---- design verification
+def test_design_compare_numbers_colours_tolerance_and_missing():
+    exp = {"components": [{"id": "btn", "props": {"font-size": "14px", "padding-left": "16px", "background-color": "#1a73e8", "font-family": "Inter, sans-serif"}, "max_pixel_diff_pct": 1.0},
+                          {"id": "card", "props": {"border-radius": "8px"}}]}
+    act = {"environment": {"url": "http://localhost:4200", "viewport": "1440x900"},
+           "components": [{"id": "btn", "props": {"font-size": "14px", "padding-left": "16.5px", "background-color": "rgb(26, 115, 232)", "font-family": '"Inter", Arial'}, "pixel_diff_pct": 0.4}]}
+    rep = sw.design_compare(exp, act, tol_px=1.0)
+    assert rep["summary"] == {"checked": 5, "failed": 1} and rep["missing_components"] == ["card"]  # only the missing component fails
+    assert sw.design_compare(exp, act, tol_px=0.25)["summary"]["failed"] == 2  # 0.5px off is a mismatch under a tighter tolerance
+    act["components"][0]["props"]["background-color"] = "#1a73e9"
+    assert any(r["property"] == "background-color" and not r["ok"] for r in sw.design_compare(exp, act)["results"])
+    act["components"][0]["props"].pop("font-size")
+    assert any(r["property"] == "font-size" and not r["ok"] for r in sw.design_compare(exp, act)["results"])  # no value reported is a failure
+    act["components"][0]["pixel_diff_pct"] = 3.0
+    assert any(r["property"] == "pixel_diff_pct" and not r["ok"] for r in sw.design_compare(exp, act)["results"])
+
+
+def test_color_parsing_forms_agree():
+    assert sw._color("#abc") == sw._color("rgb(170,187,204)") == (170, 187, 204, 1.0)
+    assert sw._color("rgba(0, 0, 0, 0.5)") == (0, 0, 0, 0.5) and sw._color("#00000080")[3] == 0.502
+    assert sw._color("blue") is None
+
+
+def test_design_cli_flow_and_gate(tmp_path):
+    exp = tmp_path / "e.json"
+    act = tmp_path / "a.json"
+    exp.write_text(json.dumps({"components": [{"id": "b", "props": {"font-size": "14px"}}]}))
+    act.write_text(json.dumps({"environment": {"url": "http://localhost:4200", "viewport": "1440x900"}, "components": [{"id": "b", "props": {"font-size": "16px"}}]}))
+    run = lambda *a: _cli(tmp_path, *a)  # noqa: E731
+    r = run("design-compare", "--expected", str(exp), "--actual", str(act), "--out", str(tmp_path / "r.json"))
+    assert r.returncode == 1 and "MISMATCH b font-size" in r.stderr
+    run("task", "init", "PD-7", "--kind", "feature", "--ui")
+    assert run("task", "figma", "--url", "http://evil.example/x").returncode == 1
+    assert run("task", "figma", "--url", "https://www.figma.com/design/abc").returncode == 0
+    assert run("task", "design-check", "--file", str(tmp_path / "r.json")).returncode == 1  # has a mismatch
+    act.write_text(json.dumps({"environment": {"url": "http://localhost:4200", "viewport": "1440x900"}, "components": [{"id": "b", "props": {"font-size": "14px"}}]}))
+    assert run("design-compare", "--expected", str(exp), "--actual", str(act), "--out", str(tmp_path / "r.json")).returncode == 0
+    assert run("task", "design-check", "--file", str(tmp_path / "r.json")).returncode == 0
+    t = taskstate.find_task(tmp_path)[1]
+    assert t["design_check"]["checked"] == 1
+    t["design_check"] = {}
+    assert any("Figma design" in x for x in taskstate.ui_unmet(t))  # with a figma link the match must be verified
+    t["figma"] = ""
+    assert not any("Figma design" in x for x in taskstate.ui_unmet(t))
+
+
+def test_design_check_refuses_production_and_empty_reports(tmp_path):
+    run = lambda *a: _cli(tmp_path, *a)  # noqa: E731
+    run("task", "init", "PD-8", "--kind", "feature", "--ui")
+    (tmp_path / "r.json").write_text(json.dumps({"summary": {"checked": 0, "failed": 0}}))
+    assert run("task", "design-check", "--file", str(tmp_path / "r.json")).returncode == 1
+    (tmp_path / "r.json").write_text(json.dumps({"summary": {"checked": 2, "failed": 0}, "environment": {"url": "https://www.degreed.com/x", "viewport": "1x1"}}))
+    assert run("task", "design-check", "--file", str(tmp_path / "r.json")).returncode == 1
+    (tmp_path / "r.json").write_text(json.dumps({"summary": {"checked": 2, "failed": 0}, "environment": {"url": "http://localhost:4200"}}))
+    assert run("task", "design-check", "--file", str(tmp_path / "r.json")).returncode == 1  # viewport missing
+
+
+# ---- PR update
+def _done_task():
+    t = _ok_task()
+    t["criteria"]["text"] = "AC1: a\nAC2: b"
+    t["gates"] = {"unit": {"exit": 0}}
+    t["criteria_checks"] = {"1": {"result": "pass", "env": "http://localhost", "evidence": "a.png"}}
+    t["blast_radius"] = {"file": "b.md", "level": 2, "unproven": True}
+    return t
+
+
+def test_evidence_block_is_bound_to_the_commit_and_replaced_in_place():
+    t = _done_task()
+    block = sw.evidence_block(t, "abcdef1234567890")
+    assert "commit abcdef1234" in block and "AC1: a" in block and "UNPROVEN" in block and "unit: pass" in block
+    body = "Ticket PD-1\n\nsome description"
+    once = sw.merge_evidence(body, block)
+    assert once.count("shipwright:evidence start") == 1 and "some description" in once
+    newer = sw.merge_evidence(once, sw.evidence_block(t, "9999999999999999"))
+    assert newer.count("shipwright:evidence start") == 1 and "commit 9999999999" in newer and "abcdef1234" not in newer  # replaced, not duplicated
+    assert newer.startswith("Ticket PD-1")  # the human's text is untouched
+
+
+def _gh(calls, state=None):
+    state = state or {"body": "desc", "isDraft": True}
+
+    def run(cmd, **k):
+        calls.append(cmd[:3])
+        if cmd[:2] == ["git", "rev-parse"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="feat/x\n" if "--abbrev-ref" in cmd else "abc1234567\n", stderr="")
+        if cmd[:3] == ["gh", "pr", "view"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"number": 7, "url": "https://pr/7", "body": state["body"], "isDraft": state["isDraft"]}), stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    return run
+
+
+def test_pr_update_edits_the_body_only_and_never_touches_draft_state(tmp_path):
+    t = _done_task()
+    t["verify"] = ""  # nothing else outstanding
+    calls = []
+    out = sw.pr_update(t, tmp_path, "Pat", run=_gh(calls))
+    assert "updated (draft)" in out
+    assert ["gh", "pr", "edit"] in calls and ["gh", "pr", "ready"] not in calls and ["gh", "pr", "merge"] not in calls
+    assert "shipwright:evidence" in (tmp_path / ".shipwright" / "pr-body.md").read_text()
+    assert ["git", "push", "origin"] not in calls  # a push needs --push
+    calls.clear()
+    sw.pr_update(t, tmp_path, "Pat", push=True, run=_gh(calls))
+    assert ["git", "push", "origin"] in calls
+
+
+def test_pr_update_refusals(tmp_path):
+    t = _done_task()
+    with pytest.raises(ValueError, match="--by"):
+        sw.pr_update(t, tmp_path, "", run=_gh([]))
+    t2 = taskstate.new_task("PD-1", "feature", [], {"unit": "true"})  # open items remain
+    with pytest.raises(ValueError, match="overclaim"):
+        sw.pr_update(t2, tmp_path, "Pat", run=_gh([]))
+    no_pr = lambda cmd, **k: subprocess.CompletedProcess(cmd, 1 if cmd[:3] == ["gh", "pr", "view"] else 0, stdout="feat/x\n", stderr="no pull requests found")  # noqa: E731
+    with pytest.raises(ValueError, match="no open PR"):
+        sw.pr_update(t, tmp_path, "Pat", run=no_pr)
+    on_main = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")  # noqa: E731
+    with pytest.raises(ValueError, match="protected"):
+        sw.pr_update(t, tmp_path, "Pat", run=on_main)

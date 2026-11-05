@@ -1,0 +1,17 @@
+---
+name: figma-verify
+description: Verify that a running UI matches its Figma design by measuring computed styles against Figma values within a stated tolerance, plus an optional pixel signal. Use for UI changes whose ticket has a Figma link.
+---
+
+# Figma verify
+
+"Matches the design" is made measurable: numbers and colours from Figma against numbers and colours the browser computed, per component and property, within a tolerance you state.
+A literal 100% by screenshot is not achievable (fonts and anti-aliasing differ between machines), and this skill does not claim it.
+
+1. **Record the design:** `shipwright task figma --url <figma link>`. Until a design check passes, a UI task with a Figma link cannot finish.
+2. **Agree the tolerance** with the human once (default: 1px for sizes and spacing, colour exact) and write it in the plan.
+3. **Run the `design-verifier` agent** (it uses the Figma MCP read tools: design context, variables, screenshots; and the human-signed-in browser session) against the environment arranged for verification.
+4. **Fix mismatches** through the implementer: use the design's tokens and Apollo components rather than hard-coded values. Re-run until `shipwright design-compare` has zero mismatches.
+5. `shipwright task design-check --file .shipwright/design/report.json` records the result with the tolerance and environment. Anything the human accepts as a difference is recorded in their words in the hand-off.
+
+Limits to state in the hand-off: the Figma plan's rate limit can cap how many MCP calls are possible; fonts and rendering differ across machines; interactive states and animations need their own checks.

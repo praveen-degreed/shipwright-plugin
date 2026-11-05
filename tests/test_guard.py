@@ -110,3 +110,17 @@ def test_secret_reads_are_caught_inside_chained_commands(cmd):
 @pytest.mark.parametrize("cmd", ["cat README.md", "cat docs/env-notes.md", "grep TODO src/a.ts", "echo .env is ignored"])
 def test_reading_ordinary_files_or_mentioning_env_in_text_is_fine(cmd):
     assert guard.decide(bash(cmd)) is None
+
+
+def test_guard_blocks_every_way_to_merge_close_or_ready_a_pr():
+    import importlib.util, pathlib, sys as _s
+    spec = importlib.util.spec_from_file_location("guard2", pathlib.Path(__file__).resolve().parent.parent / "plugins" / "shipwright" / "scripts" / "guard.py")
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    blocked = ["gh pr close 12", "gh pr merge 12 --auto --squash", "gh pr merge 12", "gh pr ready 12", "gh pr review 12 --approve",
+               "gh api repos/a/b/pulls/12/merge -X PUT", "gh api graphql -f query='mutation{enablePullRequestAutoMerge(input:{})}'",
+               "gh api graphql -f query='mutation{markPullRequestReadyForReview(input:{})}'"]
+    for cmd in blocked:
+        assert g.decide({"tool_name": "Bash", "tool_input": {"command": cmd}}), cmd
+    for cmd in ["gh pr view 12", "gh pr edit 12 --body-file x.md", "gh pr create --draft --title t --body b", "gh pr checks 12"]:
+        assert not g.decide({"tool_name": "Bash", "tool_input": {"command": cmd}}), cmd

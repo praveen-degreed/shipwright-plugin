@@ -28,6 +28,8 @@ BASH_RULES: list[tuple[re.Pattern, str]] = [
     ),
     (re.compile(r"\bgh\s+pr\s+merge\b"), "merging is a human decision"),
     (re.compile(r"\bgh\s+pr\s+(ready|review\s+.*--approve)\b"), "marking ready or approving a PR is a human decision"),
+    (re.compile(r"\bgh\s+pr\s+(close|merge\b.*--auto)\b|\bgh\s+pr\s+merge\b"), "closing a PR or turning on auto-merge is a human decision"),
+    (re.compile(r"\bgh\s+api\b[^;&|]*(/merge\b|auto_merge|--method\s+(DELETE|delete))|markPullRequestReadyForReview|enablePullRequestAutoMerge|mergePullRequest|closePullRequest"), "merging, closing, auto-merging or marking ready through the API is a human decision"),
     (re.compile(r"\b(npm|yarn|pnpm)\s+publish\b|\bdotnet\s+nuget\s+push\b|\btwine\s+upload\b"), "publishing packages is not allowed"),
     (re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f?[a-zA-Z]*\s+(/|~|\$HOME|\.\.?)(\s|$|/\s)"), "recursive delete of a root, home or parent directory"),
     (re.compile(r"\bgit\s+reset\s+--hard\b[^;&|]*\b" + PROTECTED_BRANCH + r"\b"), "hard reset of a protected branch"),

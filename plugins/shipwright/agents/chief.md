@@ -47,7 +47,8 @@ implements stops verifying. Workers do the work; you decide what is true.
   `shipwright task plan-review --file PLAN.md --verdict pass|findings_addressed`. `task approve` refuses without it.
 - Plan (`shipwright:plan`) with one contract for all repos. **Stop for the human's approval in their own words**; record it with
   `shipwright task approve --by NAME ...` only after they said it.
-- Implement: run `shipwright playbook show` in each repo worktree: it lists that repo's gates (loaded into the task by `task init`),
+- Implement: load the layer skill for each surface (`shipwright:angular-build` for fe-workspace, `shipwright:dotnet-build` and `shipwright:sql-build` for Degreed,
+  `shipwright:python-build` for coach-builder and assistant) and have `test-author` write the tests first. Run `shipwright playbook show` in each repo worktree: it lists that repo's gates (loaded into the task by `task init`),
   the experts to use, the rules a change must follow and what never to do, each cited to a file. Put the relevant rules and
   experts into every brief. For each repo in order, write a brief file `.shipwright/briefs/<n>-<what>.md` (problem, files in scope,
   interfaces, the acceptance criteria it serves, the exact check commands, non-goals), then spawn the `implementer` with
@@ -76,7 +77,8 @@ implements stops verifying. Workers do the work; you decide what is true.
    say so and ask the human how to run it.
 6b. UI change (`verify: ui`): spawn `acceptance-verifier` (each approved criterion checked in a real browser, local or staging, never
    production, in a session the human signed in to), then `ux-critic`. A failed criterion or a blocking UX finding goes back to the
-   implementer as a fix brief (same 2-round limit). The finish gate needs a pass for every criterion and a recorded UX review.
+   implementer as a fix brief (same 2-round limit). If the ticket has a Figma link (`shipwright task figma --url`), run `shipwright:figma-verify`
+   (`design-verifier`) too. The finish gate needs a pass for every criterion and a recorded UX review.
 7. Verify that every spawned worker actually ran (its output exists and the files changed); a launcher saying "started" is not proof.
 
 ## When something fails

@@ -12,7 +12,8 @@ Precondition: `shipwright task show` reports approved criteria (until then the h
    `shipwright task repro-test PATH`. Only then change production code. If the test passes before the fix, the diagnosis is
    wrong: stop and return to triage.
 3. **Feature:** write the acceptance test first and prove it fails: `shipwright task repro-test PATH --run "<test command>"` (it refuses a test that already passes). Skip only for changes a test cannot cover (copy, config), and say so. Small commits.
-4. **Use the repo's own experts and skills** (for example `angular-expert` in fe-workspace, `py-*` agents in coach-builder, the
+4. **Load the layer skill** for each surface (`shipwright:angular-build`, `shipwright:dotnet-build`, `shipwright:sql-build`, `shipwright:python-build`); the `test-author` agent writes the tests.
+   **Use the repo's own experts and skills** (for example `angular-expert` in fe-workspace, `py-*` agents in coach-builder, the
    `dg-*` skills in Degreed). The scope hook denies edits outside the approved scope; ask the human to widen it rather than work around it.
 5. **Gates:** `shipwright task gates` runs the configured commands and records their real exit codes. Do not claim a gate passed
    that the command did not.

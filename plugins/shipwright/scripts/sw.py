@@ -6,12 +6,13 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright epic init|status|approve|next|set KEY   an epic's children, order and per-child state (the program view)
-    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|evidence|gates|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
     shipwright checkpoint --kind questions|plan|pr|blocked|access --title T --body-file F   hand a decision to the human (driver runs: the run stops here)
     shipwright pack check|status PACK.json         a cited repo knowledge pack (symbols verified near the cited line); status shows staleness
     shipwright surface check FILE.json            a ticket's surfaces, work items and open questions, citations verified
     shipwright conform [--base REF]               check the branch's added lines against the repo's cited rules (an automatic gate)
+    shipwright design-compare --expected F --actual B   Figma values against browser-computed values within a stated tolerance
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
@@ -745,6 +746,65 @@ def conformance_violations(pb: dict, root, base: str, run=subprocess.run) -> lis
     return found
 
 
+def _num(v):
+    m = re.fullmatch(r"\s*(-?\d+(?:\.\d+)?)\s*(px|rem|em|%)?\s*", str(v))
+    return float(m.group(1)) if m else None
+
+
+def _color(v):
+    """A CSS color as (r, g, b, a) or None. Understands #rgb, #rrggbb, #rrggbbaa, rgb() and rgba()."""
+    v = str(v).strip().lower()
+    m = re.fullmatch(r"#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})", v)
+    if m:
+        h = m.group(1)
+        if len(h) == 3:
+            h = "".join(c * 2 for c in h)
+        a = int(h[6:8], 16) / 255 if len(h) == 8 else 1.0
+        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), round(a, 3))
+    m = re.fullmatch(r"rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)", v)
+    if m:
+        a = m.group(4)
+        a = (float(a[:-1]) / 100 if a.endswith("%") else float(a)) if a else 1.0
+        return (int(m.group(1)), int(m.group(2)), int(m.group(3)), round(a, 3))
+    return None
+
+
+def design_compare(expected: dict, actual: dict, tol_px: float = 1.0, tol_color: int = 0, tol_pixel_pct: float = None) -> dict:
+    """Design (Figma values) against what the browser computed, per component and property, within a stated tolerance.
+    This is the measurable meaning of 'matches the design': numbers and colours within tolerance, not a promise about every pixel."""
+    results, missing = [], []
+    got = {c.get("id"): c for c in (actual.get("components") or [])}
+    for comp in expected.get("components") or []:
+        cid = comp.get("id")
+        act = got.get(cid)
+        if act is None:
+            missing.append(cid)
+            continue
+        for prop, want in (comp.get("props") or {}).items():
+            have = (act.get("props") or {}).get(prop)
+            row = {"component": cid, "property": prop, "expected": want, "actual": have, "tolerance": None}
+            if have is None:
+                row.update(ok=False, why="the browser reported no value for this property")
+            elif _color(want) and _color(have):
+                a, b = _color(want), _color(have)
+                delta = max(abs(a[i] - b[i]) for i in range(3))
+                row.update(tolerance=tol_color, delta=delta, ok=delta <= tol_color and abs(a[3] - b[3]) < 0.01)
+            elif _num(want) is not None and _num(have) is not None:
+                delta = abs(_num(want) - _num(have))
+                row.update(tolerance=tol_px, delta=round(delta, 3), ok=delta <= tol_px)
+            else:
+                norm = lambda x: re.sub(r"\s+", " ", str(x).split(",")[0].strip().strip("\"'")).lower()  # noqa: E731
+                row.update(ok=norm(want) == norm(have))
+            results.append(row)
+        if comp.get("max_pixel_diff_pct") is not None:
+            have = act.get("pixel_diff_pct")
+            ok = have is not None and have <= comp["max_pixel_diff_pct"]
+            results.append({"component": cid, "property": "pixel_diff_pct", "expected": "<= %s" % comp["max_pixel_diff_pct"], "actual": have, "ok": ok})
+    failed = [r for r in results if not r["ok"]]
+    return {"tolerance": {"px": tol_px, "color_channel": tol_color}, "environment": actual.get("environment") or {}, "results": results,
+            "missing_components": missing, "summary": {"checked": len(results), "failed": len(failed) + len(missing)}}
+
+
 def playbook_for(repo_dir) -> dict:
     """The playbook shipped for the repo a directory belongs to (works from a worktree), or {}."""
     names = []
@@ -1021,6 +1081,27 @@ def _task_cmd(a: list) -> int:
             raise ValueError("skipping end-to-end verification is the human's call: --by NAME --reason TEXT")
         t["verify"] = "skipped"
         t["verify_skipped"] = "%s: %s" % (by, why)
+    elif sub == "figma":
+        url = _arg(a, "--url", "")
+        if not re.match(r"https://(www\.)?figma\.com/", url):
+            raise ValueError("--url must be a figma.com link")
+        t["figma"] = url
+    elif sub == "design-check":
+        f = _arg(a, "--file")
+        try:
+            rep = json.loads(Path(f).read_text())
+        except (TypeError, OSError, ValueError):
+            raise ValueError("--file must be the report written by `shipwright design-compare`")
+        if rep.get("summary", {}).get("checked", 0) < 1:
+            raise ValueError("the report checked nothing: measure at least one component against the design")
+        if rep["summary"].get("failed", 1) != 0:
+            raise ValueError("the design check has %s mismatch(es); fix them or have the human accept each difference" % rep["summary"]["failed"])
+        env = rep.get("environment") or {}
+        if not env.get("viewport") or not env.get("url"):
+            raise ValueError("the report must record the environment: viewport and url the browser measured")
+        if "production" in str(env["url"]).lower() or re.search(r"(^|//)(www\.)?degreed\.com", str(env["url"])):
+            raise ValueError("verification never runs against production")
+        t["design_check"] = {"file": f, "checked": rep["summary"]["checked"], "tolerance": rep.get("tolerance")}
     elif sub == "plan-review":
         f, v = _arg(a, "--file"), _arg(a, "--verdict")
         if not f or not (Path(root) / f).exists() and not Path(f).exists():
@@ -1085,6 +1166,9 @@ def _task_cmd(a: list) -> int:
         if v not in ("pass", "findings_addressed"):
             raise ValueError("--verdict pass|findings_addressed (a review with open findings is not done)")
         t["review"] = {"verdict": v, "file": _arg(a, "--file", "")}
+    elif sub == "pr-update":
+        print(pr_update(t, root, _arg(a, "--by", ""), "--push" in a))
+        return 0
     elif sub == "pr":
         print(open_draft_pr(t, root, _arg(a, "--by", ""), _arg(a, "--title", ""), _arg(a, "--base", "main")))
         return 0
@@ -1137,6 +1221,76 @@ def pr_body(t: dict) -> str:
         lines += ["", "## Evidence"] + ["- %s %s" % (e["path"], e.get("note", "")) for e in t["evidence"]]
     lines += ["", "🤖 Generated with [Claude Code](https://claude.com/claude-code)"]
     return "\n".join(lines)
+
+
+EVIDENCE_START, EVIDENCE_END = "<!-- shipwright:evidence start sha=%s -->", "<!-- shipwright:evidence end -->"
+
+
+def evidence_block(t: dict, sha: str) -> str:
+    """The evidence section of the PR, bound to the commit it describes. Rebuilt from recorded facts only."""
+    c = t.get("criteria") or {}
+    lines = [EVIDENCE_START % sha, "## Shipwright evidence (commit %s)" % sha[:10], "", "**Acceptance criteria** (approved by %s)" % c.get("approved_by", "?")]
+    lines += ["- AC%d: %s" % (n, x) for n, x in enumerate(criteria_items_safe(c.get("text", "")), 1)]
+    checks = t.get("criteria_checks") or {}
+    if checks:
+        lines += ["", "**Verified end to end**"] + ["- AC%s: %s on %s (%s)" % (k, v.get("result"), v.get("env", ""), v.get("evidence", "")) for k, v in sorted(checks.items())]
+    gates = t.get("gates") or {}
+    if gates:
+        lines += ["", "**Gates**"] + ["- %s: %s" % (n, "pass" if g.get("exit") == 0 else "FAIL") for n, g in sorted(gates.items())]
+    br = t.get("blast_radius") or {}
+    if br.get("file"):
+        lines += ["", "**Blast radius:** safety fact proven to level %s%s" % (br.get("level"), " (UNPROVEN: needs a human look)" if br.get("unproven") else "")]
+    if (t.get("design_check") or {}).get("file"):
+        dc = t["design_check"]
+        lines += ["", "**Design match:** %s properties checked against Figma, tolerance %s" % (dc.get("checked"), dc.get("tolerance"))]
+    lines += ["", "**Reviews:** plan %s · code %s · UX %s" % ((t.get("plan_review") or {}).get("verdict", "n/a"), (t.get("review") or {}).get("verdict", "n/a"), (t.get("ux_review") or {}).get("verdict", "n/a")),
+              EVIDENCE_END]
+    return "\n".join(lines)
+
+
+def criteria_items_safe(text: str) -> list:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import taskstate as ts
+
+    return ts.criteria_items(text)
+
+
+def merge_evidence(body: str, block: str) -> str:
+    """Replace the previous evidence block in place (so a rerun never duplicates it), or append one."""
+    pat = re.compile(r"<!-- shipwright:evidence start[^>]*-->.*?<!-- shipwright:evidence end -->", re.DOTALL)
+    return pat.sub(lambda m: block, body) if pat.search(body) else (body.rstrip() + "\n\n" + block + "\n")
+
+
+def pr_update(t: dict, root, by: str, push: bool = False, run=subprocess.run) -> str:
+    """Refresh the evidence in an EXISTING PR for this branch. Never merges, never marks ready, never changes draft state."""
+    if not by:
+        raise ValueError("updating a PR needs --by NAME: the human who asked for it")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import taskstate as ts
+
+    left = ts.unmet(t) if t.get("status") == "active" else []
+    if left:
+        raise ValueError("the task still has open items, so the PR evidence would overclaim: " + "; ".join(left[:3]))
+    sha = run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
+    branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
+    if branch in ("main", "master", "develop") or branch.startswith("release/"):
+        raise ValueError("refusing to update from the protected branch %s" % branch)
+    view = run(["gh", "pr", "view", "--json", "number,url,body,isDraft,headRefOid"], cwd=root, capture_output=True, text=True)
+    if view.returncode != 0:
+        raise ValueError("no open PR for this branch (open one with `task pr` first): %s" % (view.stderr or view.stdout).strip()[:200])
+    pr = json.loads(view.stdout)
+    if push:
+        r = run(["git", "push", "origin", "HEAD"], cwd=root, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise ValueError("push failed (never forced): %s" % (r.stderr or r.stdout).strip()[-200:])
+    body = merge_evidence(pr.get("body") or "", evidence_block(t, sha))
+    tmp = Path(root) / ".shipwright" / "pr-body.md"
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_text(body)
+    r = run(["gh", "pr", "edit", str(pr["number"]), "--body-file", str(tmp)], cwd=root, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise ValueError("gh pr edit failed: %s" % (r.stderr or r.stdout).strip()[-200:])
+    return "%s updated (%s)" % (pr["url"], "draft" if pr.get("isDraft") else "not a draft: left exactly as it was")
 
 
 def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main", run=subprocess.run) -> str:
@@ -1400,6 +1554,21 @@ def main(argv: list) -> int:
             for w in playbook_warnings(pb, root):
                 print("  warning: " + w)
             return 0
+        if a[:1] == ["design-compare"]:
+            exp, act = _arg(a, "--expected"), _arg(a, "--actual")
+            if not exp or not act:
+                raise ValueError("design-compare --expected FIGMA.json --actual BROWSER.json [--tolerance-px N] [--tolerance-color N] [--out REPORT.json]")
+            rep = design_compare(json.loads(Path(exp).read_text()), json.loads(Path(act).read_text()),
+                                 float(_arg(a, "--tolerance-px", "1")), int(_arg(a, "--tolerance-color", "0")))
+            out = Path(_arg(a, "--out") or "design-report.json")
+            out.write_text(json.dumps(rep, indent=2))
+            for r in rep["results"]:
+                if not r["ok"]:
+                    print("MISMATCH %s %s: design %s, browser %s" % (r["component"], r["property"], r["expected"], r["actual"]), file=sys.stderr)
+            for m in rep["missing_components"]:
+                print("MISSING %s: not measured in the browser" % m, file=sys.stderr)
+            print("design check: %d properties, %d failed (tolerance %spx, colour %s); written %s" % (rep["summary"]["checked"], rep["summary"]["failed"], rep["tolerance"]["px"], rep["tolerance"]["color_channel"], out))
+            return 1 if rep["summary"]["failed"] else 0
         if a[:1] == ["conform"]:
             d = Path(_arg(a, "--dir") or Path.cwd())
             pb = playbook_for(d)

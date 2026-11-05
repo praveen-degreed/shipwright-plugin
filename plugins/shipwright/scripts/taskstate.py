@@ -36,7 +36,7 @@ def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, re
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
-        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "verify": verify or ("ui" if ui else ""), "access": {}, "evidence": [], "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "plan_review": {}, "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
+        "gates": {}, "review": {}, "repro_test": "", "ui": ui, "verify": verify or ("ui" if ui else ""), "access": {}, "evidence": [], "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "plan_review": {}, "figma": "", "design_check": {}, "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed,
     }
 
 
@@ -135,6 +135,8 @@ def phase(t: dict) -> tuple:
         return "verify-api", "Spawn the shipwright:api-verifier agent: each approved criterion checked with a real request against the running service (local or staging, never production), then `shipwright task criteria-check --ac N --result pass|fail|unverified --evidence FILE --env URL` per criterion. A fail goes back to the implementer as a fix brief."
     if verify_mode(t) in ("ui", "full-stack") and any("browser" in x for x in ui_unmet(t)):
         return "verify-ui", "Spawn the shipwright:acceptance-verifier agent: each approved criterion checked in a browser (local dev server or PR preview, read-only, a session the human signed in to), then `shipwright task criteria-check --ac N --result pass|fail|unverified --evidence FILE --env URL` per criterion. A fail goes back to the implementer as a fix brief."
+    if verify_mode(t) in ("ui", "full-stack") and any("Figma design" in x for x in ui_unmet(t)):
+        return "design-check", "Use the shipwright:figma-verify skill (design-verifier agent): Figma values from the Figma MCP against the values the browser computed, within the stated tolerance; `shipwright design-compare`, then `shipwright task design-check --file REPORT.json`. A mismatch goes back to the implementer as a fix brief."
     if verify_mode(t) in ("ui", "full-stack") and any("UX review" in x for x in ui_unmet(t)):
         return "ux-review", "Spawn the shipwright:ux-critic agent on the running UI; fix blocking findings; `shipwright task ux-review --verdict pass|findings_addressed --file NOTES`."
     if verify_mode(t) and not (t.get("blast_radius") or {}).get("file"):
@@ -194,6 +196,8 @@ def ui_unmet(t: dict) -> list:
             out.append("criterion %d has not been verified %s: %s (shipwright task criteria-check --ac %d ...)" % (n, how, item[:70], n))
         elif c.get("result") != "pass":
             out.append("criterion %d is %s %s: %s" % (n, c.get("result"), how, item[:70]))
+    if mode in ("ui", "full-stack") and t.get("figma") and not (t.get("design_check") or {}).get("file"):
+        out.append("the ticket has a Figma design, and the match has not been verified (figma-verify, then shipwright task design-check)")
     if mode in ("ui", "full-stack") and (t.get("ux_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         out.append("no UX review recorded (ux-critic agent, then shipwright task ux-review)")
     return out
