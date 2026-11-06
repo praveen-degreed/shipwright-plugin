@@ -271,6 +271,14 @@ def lint_proposal(r: dict, roots: dict, check_ref) -> list:
             if not re.search(r"\b[0-9a-f]{7,40}\b", o.get("restores") or ""):
                 p.append("option %r says it restores the previous behaviour but its 'restores' text names no commit: say which earlier code it re-applies, by commit "
                          "(shipwright lookup before COMMIT FILE shows it). Adding a new mechanism is not restoring the old one" % o.get("name"))
+    # burden of proof: do not recommend against putting back known-good behaviour on a hunch
+    if reg.get("is_regression") and opts and sol.get("recommended") in names:
+        rec = next((o for o in opts if o.get("name") == sol.get("recommended")), {})
+        if not rec.get("restores_previous"):
+            for o in opts:
+                if o.get("restores_previous") and not re.search(r"[\w./-]+\.\w{1,5}:\d+", o.get("why_not") or ""):
+                    p.append("this is a regression and you recommend something other than restoring the previous behaviour: the restore option %r must say why not with a "
+                             "specific citation (file:line) of what would break, not a general risk" % o.get("name"))
     # what is left for the human: only what could not be found, and what was tried
     for i, q in enumerate(r.get("open_items") or []):
         if not (q.get("question") or "").strip() or not (q.get("needs") or "").strip():

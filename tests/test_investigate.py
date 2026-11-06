@@ -405,3 +405,15 @@ def test_generic_ticket_words_do_not_match_and_aids_list_investigation_skills_of
     assert names[0] == "webhooks-investigate"  # ordered by how likely it fits the ticket
     assert "de-dbt-explain-model" in names and "webhooks-investigate" in names and "dg-datadog" in names and "de-gh-pr-ship" not in names and "de-dbt-new-model" not in names
     assert cap.aids(caps, {"other"}) == []
+
+
+def test_recommending_against_a_restore_needs_a_cited_reason(tmp_path):
+    p = good(tmp_path)
+    p["solution"]["recommended"] = "start anchor row"           # not the restoring option
+    p["solution"]["options"][0]["why_not"] = "it undoes deliberate changes and risks double billing"
+    p["solution"]["options"][1].pop("why_not")
+    assert any("specific citation" in x for x in lint(p, tmp_path))
+    p["solution"]["options"][0]["why_not"] = "realtime.py:1331 still posts the summed row, so restoring would bill twice"
+    assert lint(p, tmp_path) == []
+    q = good(tmp_path)                                           # recommending the restore needs no such citation
+    assert lint(q, tmp_path) == []
