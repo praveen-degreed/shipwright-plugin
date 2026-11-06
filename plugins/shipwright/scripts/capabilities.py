@@ -1,0 +1,152 @@
+"""Repo capability index: the agents, skills and commands each repo carries in its own `.claude` folder, discovered at run time from the
+checkouts (never from a hand-written list, so it cannot go stale), plus a deterministic match against a ticket. No model calls. Stdlib only.
+
+    shipwright capabilities [--repos NAME,...] [--local] [--match TICKET.md|KEY] [--limit N] [--json]
+
+It reads origin/main checkouts under $SHIPWRIGHT_HOME/checkouts (what `shipwright checkout` makes); `--local` scans the clones in ~/Degreed instead (their
+working branch, which may differ). The text of a skill is instructions: read it before following it, and what it may do is bounded by the tools the run allows."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import sys
+from pathlib import Path
+
+KINDS = (("agents", "agent", "*.md"), ("commands", "command", "*.md"), ("skills", "skill", "*/SKILL.md"))
+STOP = set("""the and for with that this from have has not are was were but all any can will use used using when where which while what how also only more most some such very your you
+their there them they than then into onto over under about after before above below between because during further here these those through until once each other""".split())
+
+
+def parse_frontmatter(text: str) -> dict:
+    """name, description and a few simple fields from a `---` block. Handles quoted values and folded/literal blocks (`>`, `|`); no YAML library."""
+    if not text.startswith("---"):
+        return {}
+    end = text.find("\n---", 3)
+    if end < 0:
+        return {}
+    out, key, buf, mode = {}, None, [], None
+    for line in text[3:end].splitlines():
+        m = re.match(r"^([A-Za-z][\w-]*):\s*(.*)$", line)
+        if m and not line.startswith((" ", "\t")):
+            if key:
+                out[key] = (" ".join(buf)).strip()
+            key, val = m.group(1), m.group(2).strip()
+            if val in (">", "|", ">-", "|-", ">+", "|+"):
+                buf, mode = [], "block"
+            else:
+                buf, mode = [val.strip("\"'")], "inline"
+        elif key and line.strip():
+            buf.append(line.strip().strip("\"'"))
+    if key:
+        out[key] = (" ".join(buf)).strip()
+    return out
+
+
+def scan(repos: dict) -> list:
+    """repos: name -> path. Every agent, skill and command under <repo>/.claude."""
+    found = []
+    for name, p in repos.items():
+        base = Path(p) / ".claude"
+        for sub, kind, pat in KINDS:
+            d = base / sub
+            if not d.is_dir():
+                continue
+            for f in sorted(d.glob(pat)):
+                try:
+                    fm = parse_frontmatter(f.read_text(errors="replace"))
+                except OSError:
+                    continue
+                nm = fm.get("name") or (f.parent.name if f.name == "SKILL.md" else f.stem)
+                found.append({"repo": name.split("@")[0], "kind": kind, "name": nm, "description": (fm.get("description") or "")[:220],
+                              "path": str(f.relative_to(p)), "checkout": str(p)})
+    return found
+
+
+# words that appear in nearly every ticket and every skill description: they say nothing about which skill fits
+GENERIC = set("""ticket tickets jira issue issues user users description expected actual behavior behaviour steps reproduce environment severity priority attachments links root cause
+problem report reports specific always level changes rather everything read text runs back fresh agent question image high page degreed maestro check checks create creates generate
+generates review reviews fix fixes bug bugs work works working based both either need needs needed make makes making should would could does done following include includes including
+case cases example examples something someone anyone whether given gives take takes takes show shows shown shows list lists find finds finding step steps untrusted came everything below""".split())
+AID_NAME = re.compile(r"investigat|triage|explain|lineage|debug|rca|datadog|db-query|knowledge|backend|impact|diagnos", re.I)
+NOT_AID = re.compile(r"cypress|speckit|nuget|format|deployment|postman|sprint|new-|scaffold|pr-ship|pr-watch|close-ticket|stale|start-db|add-env|fix-vuln|bug-raise|test-plan", re.I)
+
+
+def _tokens(s: str) -> set:
+    return {w for w in re.findall(r"[a-z][a-z0-9]{3,}", s.lower()) if w not in STOP and w not in GENERIC}
+
+
+def aids(caps: list, repos_in_play: set, ticket_text: str = "", per_repo: int = 10) -> list:
+    """Investigation and explanation capabilities of the repos being read, whether or not a ticket word hits them, the likelier ones first.
+    Matching words to short descriptions is weak, so this is a catalog for the investigator to choose from, not a verdict."""
+    pool = [c for c in caps if c["repo"] in repos_in_play and c["kind"] != "command" and AID_NAME.search(c["name"]) and not NOT_AID.search(c["name"])]
+    tt = _tokens(ticket_text)
+    out, count = [], {}
+    for c in sorted(pool, key=lambda c: (-len(tt & _tokens(c["name"].replace("-", " ") + " " + c["description"])), c["repo"], c["name"])):
+        if count.get(c["repo"], 0) < per_repo:
+            count[c["repo"]] = count.get(c["repo"], 0) + 1
+            out.append(c)
+    return out
+
+
+def match(caps: list, ticket_text: str, limit: int = 6, min_overlap: int = 3) -> list:
+    """Capabilities whose name or description share rare words with the ticket. Rarity (across all capabilities) weighs each shared word."""
+    if not caps:
+        return []
+    docs = [_tokens(c["name"].replace("-", " ") + " " + c["description"]) for c in caps]
+    df = {}
+    for d in docs:
+        for t in d:
+            df[t] = df.get(t, 0) + 1
+    n = len(caps)
+    tt = _tokens(ticket_text)
+    rare = max(3, int(0.08 * n))
+    ranked = []
+    for c, d in zip(caps, docs):
+        name_t = _tokens(c["name"].replace("-", " "))
+        common = {t for t in tt & d if df[t] <= rare}            # only words that few capabilities share
+        if len(common) < min_overlap and not (common & name_t and len(tt & d) >= min_overlap):
+            continue
+        score = sum(math.log((1 + n) / (1 + df[t])) * (2.0 if t in name_t else 1.0) for t in common)
+        ranked.append((score, c, sorted(common, key=lambda t: df[t])[:5]))
+    ranked.sort(key=lambda x: -x[0])
+    return [dict(c, score=round(s, 2), matched=m) for s, c, m in ranked[:limit]]
+
+
+def main(a: list, home: Path, find_repos) -> int:
+    def arg(flag, default=None):
+        return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
+
+    if "--local" in a:
+        repos = find_repos()
+    else:
+        co = home / "checkouts"
+        repos = {d.name: str(d) for d in sorted(co.iterdir()) if (d / ".git").exists()} if co.is_dir() else {}
+    if arg("--repos"):
+        want = set(arg("--repos").split(","))
+        repos = {n: p for n, p in repos.items() if n.split("@")[0] in want}
+    if not repos:
+        print("no checkouts under %s: run shipwright checkout NAME first (or use --local)" % (home / "checkouts"), file=sys.stderr)
+        return 1
+    caps = scan(repos)
+    m = arg("--match")
+    if m:
+        f = Path(m)
+        if not f.is_file():
+            f = home / "triage" / m.lower() / "ticket.md"
+        if not f.is_file():
+            print("--match needs a ticket file or a KEY already read with shipwright triage start", file=sys.stderr)
+            return 1
+        caps = match(caps, f.read_text(), int(arg("--limit", "6")))
+    if "--json" in a:
+        print(json.dumps(caps, indent=1))
+        return 0
+    if not caps:
+        print("no matching agents or skills")
+        return 0
+    for c in caps:
+        extra = "  [matched: %s]" % ", ".join(c["matched"]) if c.get("matched") else ""
+        print("%-22s %-7s %-34s %s%s" % (c["repo"], c["kind"], c["name"], c["description"][:90], extra))
+    print("\n%d capabilities from %d repo(s); read a SKILL.md/agent file in its checkout before following it" % (len(caps), len({c["repo"] for c in caps})))
+    return 0

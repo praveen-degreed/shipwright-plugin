@@ -321,3 +321,87 @@ def test_agents_are_turn_capped_and_the_prompt_can_pick_the_sub_model():
     base = ROOT / "plugins" / "shipwright" / "agents"
     assert "maxTurns: 45" in (base / "rca.md").read_text() and "maxTurns: 25" in (base / "claim-verifier.md").read_text()
     assert "model: sonnet" in drv.investigate_prompt("PD-9", sub_model="sonnet") and "model: " not in drv.investigate_prompt("PD-9")
+
+
+# ------------------------------------------------------------------ the repo capability index
+import capabilities as cap  # noqa: E402
+
+
+def make_repo(root, name, agents=(), skills=(), commands=()):
+    r = root / name
+    for n, d in agents:
+        (r / ".claude" / "agents").mkdir(parents=True, exist_ok=True)
+        (r / ".claude" / "agents" / (n + ".md")).write_text("---\nname: %s\ndescription: %s\ntools: Read\n---\nbody\n" % (n, d))
+    for n, d in skills:
+        (r / ".claude" / "skills" / n).mkdir(parents=True, exist_ok=True)
+        (r / ".claude" / "skills" / n / "SKILL.md").write_text("---\nname: %s\ndescription: %s\n---\nbody\n" % (n, d))
+    for n, d in commands:
+        (r / ".claude" / "commands").mkdir(parents=True, exist_ok=True)
+        (r / ".claude" / "commands" / (n + ".md")).write_text("---\ndescription: %s\n---\nbody\n" % d)
+    return r
+
+
+def test_frontmatter_handles_inline_quoted_and_folded_descriptions():
+    t = '---\nname: a-skill\ndescription: >\n  Use this when a webhook is not delivered,\n  and the signature is invalid.\nmodel: sonnet\n---\nbody'
+    fm = cap.parse_frontmatter(t)
+    assert fm["name"] == "a-skill" and fm["description"] == "Use this when a webhook is not delivered, and the signature is invalid." and fm["model"] == "sonnet"
+    assert cap.parse_frontmatter('---\ndescription: "quoted text"\n---\n')["description"] == "quoted text"
+    assert cap.parse_frontmatter("no frontmatter") == {} and cap.parse_frontmatter("---\nname: x\n") == {}
+
+
+def test_scan_finds_agents_skills_and_commands_and_strips_the_asof_suffix(tmp_path):
+    make_repo(tmp_path, "svc@2026-10-01", agents=[("rev", "reviews python code")], skills=[("webhooks-investigate", "diagnose webhook delivery and signature failures")],
+              commands=[("ship-it", "ship the thing")])
+    caps = cap.scan({"svc@2026-10-01": str(tmp_path / "svc@2026-10-01")})
+    assert {(c["repo"], c["kind"], c["name"]) for c in caps} == {("svc", "agent", "rev"), ("svc", "skill", "webhooks-investigate"), ("svc", "command", "ship-it")}
+    assert cap.scan({"none": str(tmp_path / "missing")}) == []
+
+
+def test_match_ranks_by_shared_rare_words_and_needs_two(tmp_path):
+    make_repo(tmp_path, "a", skills=[("webhooks-investigate", "Diagnose inbound webhook delivery, signature and HMAC failures"),
+                                      ("sql-approval-tests", "Create SQL approval tests for stored procedures"),
+                                      ("dg-datadog", "Datadog logs and metrics for deployed environments")])
+    caps = cap.scan({"a": str(tmp_path / "a")})
+    got = cap.match(caps, "The webhook signature fails validation, HMAC mismatch on inbound delivery", limit=3, min_overlap=2)
+    assert got and got[0]["name"] == "webhooks-investigate" and {"webhook", "signature"} <= set(got[0]["matched"]) | {"webhook", "signature"}
+    assert all(g["name"] != "sql-approval-tests" for g in got)
+    assert cap.match(caps, "totally unrelated words here") == [] and cap.match([], "x") == []
+
+
+def test_capabilities_cli_and_the_scout_brief_list_matching_repo_skills(tmp_path):
+    home = tmp_path / "h"
+    co = home / "checkouts"
+    co.mkdir(parents=True)
+    r = make_repo(co, "svc", skills=[("webhooks-investigate", "Diagnose inbound webhook delivery signature failures")])
+    git(r, "init", "-q", "-b", "main"); (r / "a.py").write_text("def handle_webhook_signature(): pass\n"); git(r, "add", "."); git(r, "commit", "-qm", "x")
+    ticket = tmp_path / "t.md"
+    ticket.write_text("Inbound webhook signature validation fails (handle_webhook_signature)")
+    env = dict(os.environ, SHIPWRIGHT_HOME=str(home))
+    out = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "capabilities", "--match", str(ticket)], capture_output=True, text=True, env=env)
+    assert out.returncode == 0 and "webhooks-investigate" in out.stdout
+    brief = sc.brief(ticket.read_text(), {"svc": str(r)}, with_routes=False)
+    assert "Repo skills and agents" in brief and "webhooks-investigate" in brief
+    empty = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "capabilities"], capture_output=True, text=True, env=dict(os.environ, SHIPWRIGHT_HOME=str(tmp_path / "none")))
+    assert empty.returncode == 1
+
+
+def test_observability_is_off_by_default_and_explicit_when_granted():
+    off = drv.investigate_prompt("PD-9")
+    assert "observability: none." in off and "Datadog tool already in this session" not in off
+    st = drv.investigate_prompt("PD-9", observability="staging")
+    assert "staging only" in st and "read-only" in st and "production" not in st.split("observability: staging.")[1].replace("no writes", "")
+    assert "staging and production" in drv.investigate_prompt("PD-9", observability="production")
+    with pytest.raises(ValueError):
+        drv.investigate_prompt("PD-9", observability="everything")
+
+
+def test_generic_ticket_words_do_not_match_and_aids_list_investigation_skills_of_repos_in_play(tmp_path):
+    make_repo(tmp_path, "a", skills=[("dg-jira-search", "Searches Jira tickets for the user description steps"), ("de-dbt-explain-model", "Explain what a dbt model does: its grain and lineage"),
+                                      ("de-gh-pr-ship", "Ship the branch as a pull request"), ("de-dbt-new-model", "Scaffold a new dbt model"),
+                                      ("webhooks-investigate", "Diagnose inbound webhook delivery signature failures"), ("dg-datadog", "Datadog logs and metrics")])
+    caps = cap.scan({"a": str(tmp_path / "a")})
+    assert cap.match(caps, "ticket jira user description expected actual behaviour steps to reproduce environment severity") == []
+    names = [c["name"] for c in cap.aids(caps, {"a"}, "inbound webhook signature")]
+    assert names[0] == "webhooks-investigate"  # ordered by how likely it fits the ticket
+    assert "de-dbt-explain-model" in names and "webhooks-investigate" in names and "dg-datadog" in names and "de-gh-pr-ship" not in names and "de-dbt-new-model" not in names
+    assert cap.aids(caps, {"other"}) == []

@@ -134,6 +134,21 @@ def brief(text: str, repos: dict, max_chars: int = 9000, with_routes: bool = Tru
                     L.append("    log: " + h)
                 shown += 1
         L.append("")
+    try:
+        import capabilities
+        allc = capabilities.scan(repos)
+        caps = capabilities.match(allc, text, limit=4)
+        inplay = {n.split("@")[0] for n, d in found.items() if d["files"]}
+        aid = [c for c in capabilities.aids(allc, inplay, text) if (c["repo"], c["name"]) not in {(m["repo"], m["name"]) for m in caps}]
+        if caps or aid:
+            L.append("## Repo skills and agents (instruction text in the checkout: read it before following it)")
+            for c in caps:
+                L.append("- possibly relevant (shares rare words with the ticket): %s %s `%s`: %s  [%s]" % (c["repo"], c["kind"], c["name"], c["description"][:100], c["path"]))
+            for c in aid[:16]:
+                L.append("- aid in a repo you are reading: %s %s `%s`: %s  [%s]" % (c["repo"], c["kind"], c["name"], c["description"][:90], c["path"]))
+            L.append("")
+    except Exception as e:
+        L.append("(capability matching skipped: %s)" % type(e).__name__)
     if with_routes:
         try:
             import routemap

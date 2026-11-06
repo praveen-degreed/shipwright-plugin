@@ -5,7 +5,7 @@ Stdlib only. It has no engineering logic: the phases, hooks and checks live in t
 files, enforces limits, tells people when something changed, and records their answers verbatim with their name.
 
     swdriver.py cost RUN_ID                       where a run's money went: by agent, biggest tool results, repeated reads, waste signals
-    swdriver.py investigate KEY [--background] [--max-budget-usd N] [--asof DATE] [--sub-model sonnet|opus]   autonomous read-only run that ends with findings, a bug proposal and a solution proposal
+    swdriver.py investigate KEY [--background] [--max-budget-usd N] [--asof DATE] [--sub-model sonnet|opus] [--observability none|staging|production]   autonomous read-only run that ends with findings, a bug proposal and a solution proposal
     swdriver.py start "TASK TEXT" [--cwd DIR] [--foreground] [--max-budget-usd N] [--max-turns N] [--timeout-min N]
     swdriver.py resume RUN_ID [--background]      continue a run that failed, timed out or was stopped (crash recovery)
     swdriver.py answer RUN_ID --by NAME --text "..." [--add-budget USD]   resume a run waiting on a human (a budget checkpoint needs --add-budget to go on)
@@ -52,8 +52,13 @@ INVESTIGATE = (
 )
 
 
-def investigate_prompt(key: str, asof: str = "", sub_model: str = "") -> str:
-    t = INVESTIGATE.format(key=key)
+def investigate_prompt(key: str, asof: str = "", sub_model: str = "", observability: str = "none") -> str:
+    if observability not in ("none", "staging", "production"):
+        raise ValueError("--observability none|staging|production")
+    t = INVESTIGATE.format(key=key) + " observability: %s." % observability
+    if observability != "none":
+        t += (" You may read logs and metrics through a Datadog tool already in this session (read-only, no writes, no dashboards or monitors changed) for %s; "
+              "an org-to-environment lookup is a person's job, so ask in open items." % ("staging only" if observability == "staging" else "staging and production"))
     if sub_model:
         t += " Spawn the rca and claim-verifier agents with model: %s." % sub_model
     if asof:
@@ -481,7 +486,7 @@ def main(argv: list) -> int:
             lim = {"max_budget_usd": opt("--max-budget-usd", 6.0, float), "max_turns": opt("--max-turns", 120, int), "timeout_min": opt("--timeout-min", 45, int)}
             work = home() / "investigations" / key
             work.mkdir(parents=True, exist_ok=True)
-            run = start(investigate_prompt(key, opt("--asof", ""), opt("--sub-model", "")), opt("--cwd", str(work)), lim, foreground="--background" not in a, extra={"mode": "investigate", "ticket": key})
+            run = start(investigate_prompt(key, opt("--asof", ""), opt("--sub-model", ""), opt("--observability", "none")), opt("--cwd", str(work)), lim, foreground="--background" not in a, extra={"mode": "investigate", "ticket": key})
             print(_line(run))
             return 0
         if a[:1] == ["answer"] and len(a) >= 2:
