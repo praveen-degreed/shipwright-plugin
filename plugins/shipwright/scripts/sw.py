@@ -18,6 +18,9 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
     shipwright route --kind K --text TICKET.md    the decision layer: which steps this ticket needs (also: task init --route FILE, task route --escalate CLASS --reason T)
+    shipwright scout KEY|--ticket FILE            a deterministic first pass over the checkouts: ranked files, lines, history, routes (no model calls)
+    shipwright checkout NAME|search TERM, lookup release|history|before ..., proposal check FILE   autonomous investigation: read-only checkouts, lookups, the proposal checker
+    shipwright trace routes|find ...              the hops a request takes across the repos (UI call, .NET action, route constant, Python route), found by path
     shipwright repos                              where the Degreed repos are on this machine
 
 State lives in $SHIPWRIGHT_HOME (default ~/.shipwright)."""
@@ -1713,8 +1716,8 @@ def main(argv: list) -> int:
         if a[:1] == ["checkpoint"]:
             kind, title = _arg(a, "--kind"), _arg(a, "--title")
             body_file = _arg(a, "--body-file")
-            if kind not in ("questions", "plan", "pr", "blocked", "access") or not title or not body_file:
-                raise ValueError("checkpoint --kind questions|plan|pr|blocked --title TEXT --body-file FILE")
+            if kind not in ("questions", "plan", "pr", "blocked", "access", "proposal") or not title or not body_file:
+                raise ValueError("checkpoint --kind questions|plan|pr|blocked|access|proposal --title TEXT --body-file FILE")
             body = Path(body_file).read_text()
             run_dir = os.environ.get("SHIPWRIGHT_RUN_DIR")
             if not run_dir:
@@ -1821,6 +1824,19 @@ def main(argv: list) -> int:
             return 0
         if a[:1] == ["delivery"]:
             return _delivery_cmd(a)
+        if a[:1] == ["scout"]:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import scout
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            return scout.main(a, Path(os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")))
+        if a[:1] in (["checkout"], ["lookup"]) or a[:2] == ["proposal", "check"]:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import investigate
+            return investigate.main(a, _check_ref, find_repos)
+        if a[:1] == ["trace"]:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import routemap
+            return routemap.main(a, find_repos)
         if a[:1] == ["route"]:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import route as rt

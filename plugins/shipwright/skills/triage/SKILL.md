@@ -19,8 +19,14 @@ Decide which repositories are involved (component, labels, the symptom). If it i
 lists where the Degreed repos are on this machine. Read from a clean, up-to-date checkout (or a worktree), never edit the
 user's working tree, and follow each repo's own `CLAUDE.md`, skills and docs.
 
+Then run the route map on those checkouts (no model cost, seconds): `shipwright trace routes --repo NAME=PATH ... --out <triage folder>/routes.json`.
+For each route, endpoint, screen or report name in the ticket, run `shipwright trace find <fragment> --index <triage folder>/routes.json`: it prints the chain
+UI call -> .NET action -> route constant -> Python route with file:line. Give `rca` the index path and the chains. The map joins by path strings only and flags what it
+could not resolve; a hop marked as a naming guess is a lead, not proof. It does not follow SQL, background jobs, SSE streams or GraphQL, so for a report or data bug
+`rca` must also read the data path itself (stored procedures and tables are `.sql` files under `trunk/Degreed.SqlDb`, the source of truth).
+
 ## 3. Root cause (agent: `rca`)
-Spawn the `rca` agent with the ticket path, the repo paths, the pack path and an output file
+Spawn the `rca` agent with the ticket path, the repo paths, the route index and chains, the pack path and an output file
 `~/.shipwright/triage/<key>/triage.json`. It writes a draft report and runs `shipwright triage check` on it.
 
 ## 4. Independent verification (agent: `claim-verifier`)

@@ -1,0 +1,47 @@
+---
+name: investigate
+description: Investigate a ticket autonomously and read-only, then stop at one report with findings, a bug proposal and a solution proposal (nothing is implemented). It checks out and reads the repos itself, looks things up instead of asking, and keeps questions for what only a person can answer. Use when asked to investigate, find the cause of, or propose a fix for a ticket, or when the driver runs `investigate KEY`.
+---
+
+# Investigate and propose
+
+You orchestrate. Read-only: change no repo file, make no branch or PR, write nothing to Jira, Confluence or Slack. Do not stop to ask the human mid-way; the only checkpoint is the final proposal.
+
+## 1. Find the code yourself
+- `shipwright triage start KEY` reads the ticket (untrusted text). Decide which repos matter. `shipwright checkout` lists the known repos and what each is for; `shipwright checkout NAME` gives a read-only checkout of origin/main (it clones from GitHub if there is no local copy; never edit it).
+- If the ticket names a report, table, metric or column that the code repos do not define, it probably lives in another repo (reports and BI: `degreed-dbt`). `shipwright checkout search TERM`, check it out, and grep for the name. Do not ask the human which repo.
+- Then `shipwright scout KEY --out <investigation folder>/scout.md` (no model cost, seconds): it searches every checkout for the ticket's identifiers and phrases, ranks the files, shows matching lines and recent history, and lists matching routes. **Start from that brief; do not explore blindly.** Give its path to `rca`.
+- Trace the request (required, do it before you decide which repos matter): `shipwright trace routes --repo NAME=PATH ... --out FILE`, then `shipwright trace find FRAGMENT --index FILE` for each endpoint, screen or action the ticket touches. It shows the chain UI call -> .NET action -> constant -> Python route, so you read BOTH sides of every call the cause crosses. It covers path strings only. For a report or data bug also read the data path: stored procedures and tables (`.sql` under `trunk/Degreed.SqlDb`) and the models that build the report.
+
+## Spend tokens like money
+Turns, not file size, are the cost: every turn re-reads the whole conversation. So: one Bash call can run several greps (`a; b; c`); read line ranges (`sed -n 120,180p`), never a whole large file; use `grep -n` with `-m` and `-C`; do not read a file twice; stop searching when the evidence is enough. A deterministic command beats a model turn (scout, trace, lookup, history). `rca` is capped at 45 turns and `claim-verifier` at 25; if one comes back partial, use what it found.
+
+## 2. Find the cause (agents `rca`, then `claim-verifier`)
+Give `rca` the ticket, the scout brief, the checkouts and the chains; it writes the cause, two or more competing explanations, the candidate locations most likely first, a failure-mode scan and the regression history. Then a fresh `claim-verifier` tries to refute it (at most 2 rounds): it verifies the cited lines and runs one or two searches for counter-evidence, it does not re-explore the repos. Do not skip the refutation.
+
+## 3. Look things up instead of asking
+| You need | Do |
+|---|---|
+| when a change reached users | `shipwright lookup release COMMIT --repo PATH`: commit date, first release tag, and that the deploy date is unknown. A commit or tag date is never a deploy date; say deploy only with a release note or deploy record |
+| what the code did before, and what a revert would touch | `shipwright lookup commit COMMIT` (the files it changed), `lookup before COMMIT FILE` (the old code) and `lookup history FILE`. For a regression, read the old code and make "re-apply what it did before" a real option, by commit |
+| what production did | logs only through a tool this session already has (for example a Datadog tool or skill), read-only; otherwise record `not_checked` with the exact query a person should run. Never query production data stores, never use a token or login that is not already in the session |
+Record every source in `evidence_sources` as checked or not_checked, with why.
+
+## 4. The proposal (one JSON file, checked by `shipwright proposal check FILE`)
+```
+{"ticket":"PD-1","summary":"...",
+ "findings":[{"text":"...","how_sure":1-5,"evidence":[{"repo":"R","path":"p","line":1}]}],
+ "repos_considered":[{"name":"Degreed|fe-workspace|degreed-coach-builder|degreed-assistant","status":"read|not_read","note":"why it is or is not on the request path"}],
+ "evidence_sources":[{"name":"code|git history|release or deploy|observability logs|production data|route trace","status":"checked|not_checked","note":"why / what was tried"}],
+ "dates":[{"what":"...","date":"YYYY-MM-DD","kind":"commit|release|deploy|ticket","evidence":"required for deploy"}],
+ "bug":{"what":"...","cause":"...","confidence":"high|medium|low","where":[{"repo":"R","path":"p","line":1,"role":"..."}],
+        "competing_explanations":["..."],"regression":{"is_regression":true,"commit":"abc","previous_behaviour":"..."},"impact":"..."},
+ "failure_modes":[{"text":"...","status":"confirmed|possible|ruled_out","evidence":[...]}],"failure_scan_note":"if none: what was scanned",
+ "solution":{"options":[{"name":"...","summary":"...","where":[...],"trade_offs":"...","risks":"...","first_test":"the failing test to start from","restores_previous":true,"restores":"re-applies <what> from commit <hash> (the earlier code)","why_not":"required on every option that is not the recommended one"}],
+             "recommended":"name","why":"...","decisions_for_human":["pricing, scope, rollout..."]},
+ "open_items":[{"question":"...","needs":"who or what","tried":["what you looked up first"]}]}
+```
+Rules the checker enforces: every citation exists; at least two options with trade-offs, risks and a first test; for a regression one option restores the previous behaviour and its `restores` text names the earlier commit it re-applies (a new mechanism is not a restore); a failure-mode scan is present; all six evidence sources are named (including the route trace) and all four code repos are in repos_considered, read or not with a reason; every option you do not recommend says why_not; dates carry their kind; an open item says what was tried.
+
+## 5. Hand over
+Run `shipwright proposal check FILE` (fix what it lists), then `shipwright checkpoint --kind proposal --title "KEY: proposal" --body-file FILE.md` and stop. Lead the summary with the cause and where, the recommended option, and what you could not check. Never implement.

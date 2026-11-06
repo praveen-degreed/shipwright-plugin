@@ -1,0 +1,323 @@
+import copy
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "plugins" / "shipwright" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import investigate as inv  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("sw", SCRIPTS / "sw.py")
+sw = importlib.util.module_from_spec(_spec)
+sys.modules.setdefault("sw", sw)
+_spec.loader.exec_module(sw)
+
+_dspec = importlib.util.spec_from_file_location("swdriver_i", ROOT / "plugins" / "shipwright" / "driver" / "swdriver.py")
+drv = importlib.util.module_from_spec(_dspec)
+sys.modules["swdriver_i"] = drv
+_dspec.loader.exec_module(drv)
+
+
+def git(cwd, *a, env=None):
+    e = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t", **(env or {}))
+    return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, env=e, check=True).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path):
+    r = tmp_path / "src" / "svc"
+    r.mkdir(parents=True)
+    git(r, "init", "-q", "-b", "main")
+    (r / "usage.py").write_text("def flush():\n    for t in turns:\n        post(t)\n")
+    git(r, "add", "."); git(r, "commit", "-qm", "per turn rows", env={"GIT_AUTHOR_DATE": "2025-02-01T10:00:00", "GIT_COMMITTER_DATE": "2025-02-01T10:00:00"})
+    (r / "usage.py").write_text("def flush():\n    post(sum(turns))\n")
+    git(r, "commit", "-qam", "one row at shutdown", env={"GIT_AUTHOR_DATE": "2026-08-31T10:00:00", "GIT_COMMITTER_DATE": "2026-08-31T10:00:00"})
+    bad = git(r, "rev-parse", "--short", "HEAD")
+    git(r, "tag", "v1.2.33", env={"GIT_COMMITTER_DATE": "2026-10-09T10:00:00"})
+    (r / "other.py").write_text("x = 1\n")
+    git(r, "add", "."); git(r, "commit", "-qm", "later")
+    git(r, "tag", "v1.2.34")
+    git(r, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return r, bad
+
+
+def test_release_info_finds_the_first_tag_and_refuses_to_invent_a_deploy_date(repo):
+    r, bad = repo
+    info = inv.release_info(r, bad)
+    assert info["first_release_tag"] == "v1.2.33" and info["commit_date"] == "2026-08-31" and info["tags_containing"] == 2
+    assert info["deploy_date"] is None and "not a release date" in info["note"]
+    with pytest.raises(ValueError):
+        inv.release_info(r, "deadbeef")
+
+
+def test_history_and_before_show_what_the_code_did_previously(repo):
+    r, bad = repo
+    assert [h[2] for h in inv.history(r, "usage.py")] == ["one row at shutdown", "per turn rows"]
+    assert inv.history(r, "usage.py", since="2026-01-01")[0][2] == "one row at shutdown" and len(inv.history(r, "usage.py", since="2026-01-01")) == 1
+    out = inv.before(r, bad, "usage.py")
+    assert "post(t)" in out and "post(sum" not in out
+    with pytest.raises(ValueError):
+        inv.before(r, bad, "other.py")
+
+
+def test_checkout_copies_the_local_clone_read_only_and_never_touches_the_original(repo, tmp_path):
+    r, bad = repo
+    before_head = git(r, "rev-parse", "HEAD"); before_status = git(r, "status", "--short")
+    c = inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co")
+    d = Path(c["path"])
+    assert (d / "usage.py").exists() and "local clone" in c["source"]
+    assert subprocess.run(["git", "remote"], cwd=d, capture_output=True, text=True).stdout.strip() == ""  # nothing to push to
+    assert git(r, "rev-parse", "HEAD") == before_head and git(r, "status", "--short") == before_status
+    assert inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co")["source"] == "existing checkout"
+    with pytest.raises(ValueError):
+        inv.checkout("../evil", base=r.parent, dest_root=tmp_path / "co")
+
+
+def test_checkout_clones_from_github_when_there_is_no_local_copy_with_push_disabled(tmp_path):
+    calls = []
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    git(remote, "init", "-q", "-b", "main")
+    (remote / "m.sql").write_text("select 1\n")
+    git(remote, "add", "."); git(remote, "commit", "-qm", "m")
+
+    def fake_run(cmd, **k):
+        calls.append(cmd)
+        if cmd[:3] == ["gh", "repo", "clone"]:
+            return subprocess.run(["git", "clone", "-q", str(remote), cmd[4]], capture_output=True, text=True)
+        return subprocess.run(cmd, **k)
+
+    c = inv.checkout("degreed-dbt", base=tmp_path / "none", dest_root=tmp_path / "co", run=fake_run)
+    assert calls[0][:4] == ["gh", "repo", "clone", "degreed/degreed-dbt"] and "--depth" in calls[0]
+    assert (Path(c["path"]) / "m.sql").exists() and "read-only" in c["source"]
+    push = subprocess.run(["git", "remote", "get-url", "--push", "origin"], cwd=c["path"], capture_output=True, text=True).stdout.strip()
+    assert push == "/dev/null"
+
+    def failing(cmd, **k):
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not found")
+
+    with pytest.raises(ValueError, match="gh repo clone"):
+        inv.checkout("nope", base=tmp_path / "none", dest_root=tmp_path / "co2", run=failing)
+
+
+def test_search_org_filters_and_orders_active_first(tmp_path):
+    data = [{"name": "degreed-dbt", "description": "snowflake models", "pushedAt": "2026-11-06T00:00:00Z", "isArchived": False},
+            {"name": "dbt-azuresa", "description": "dbt adapter", "pushedAt": "2020-03-06T00:00:00Z", "isArchived": True},
+            {"name": "unrelated", "description": "", "pushedAt": "2026-01-01T00:00:00Z", "isArchived": False}]
+    run = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(data), stderr="")  # noqa: E731
+    got = inv.search_org("dbt", run=run)
+    assert [g["name"] for g in got] == ["degreed-dbt", "dbt-azuresa"]
+
+
+# ------------------------------------------------------------------ the proposal checker
+def good(tmp_path):
+    (tmp_path / "svc").mkdir(exist_ok=True)
+    (tmp_path / "svc" / "usage.py").write_text("a\nb\nc\nd\n")
+    ref = {"repo": "svc", "path": "usage.py", "line": 2}
+    return {
+        "ticket": "PD-1", "summary": "voice minutes are short",
+        "findings": [{"text": "the report spans first to last timestamp", "how_sure": 4, "evidence": [ref]}],
+        "repos_considered": [{"name": n, "status": "read" if n == "svc" else "not_read", "note": "on the path" if n == "svc" else "not on this path: no call crosses to it"} for n in inv.CODE_REPOS],
+        "evidence_sources": [{"name": n, "status": "checked", "note": "read it"} for n in ("code", "git history", "release or deploy", "route trace")] + [
+            {"name": "observability logs", "status": "not_checked", "note": "no log tool in the session; query: [VOICE_USAGE] for org 775"},
+            {"name": "production data", "status": "not_checked", "note": "needs database access; tried: none available"}],
+        "dates": [{"what": "change", "date": "2026-08-31", "kind": "commit"}, {"what": "first release tag", "date": "2026-10-09", "kind": "release"}],
+        "bug": {"what": "usage rows no longer span the call", "cause": "one row at shutdown", "confidence": "medium", "where": [dict(ref, role="writer")],
+                "competing_explanations": ["the report sums durations"], "regression": {"is_regression": True, "commit": "abc", "previous_behaviour": "one row per response"}},
+        "failure_modes": [{"text": "a failed shutdown post loses the session", "status": "possible", "evidence": [ref]}],
+        "solution": {"options": [{"name": "restore per-turn rows", "summary": "s", "trade_offs": "t", "risks": "r", "first_test": "a 394 s session spans 394 s", "restores_previous": True,
+                                  "restores": "re-applies the per-response write from commit 37d513c30"},
+                                 {"name": "start anchor row", "summary": "s", "trade_offs": "t", "risks": "r", "first_test": "x", "why_not": "adds a new mechanism where an earlier one existed"}],
+                     "recommended": "restore per-turn rows", "why": "w", "decisions_for_human": ["pricing"]},
+        "open_items": [{"question": "rows for org 775", "needs": "someone with data access", "tried": ["no database tool in the session"]}],
+    }
+
+
+def lint(p, tmp_path):
+    return inv.lint_proposal(p, {"svc": str(tmp_path / "svc")}, sw._check_ref)
+
+
+def test_a_complete_proposal_is_accepted_and_renders(tmp_path):
+    p = good(tmp_path)
+    assert lint(p, tmp_path) == []
+    md = inv.render(p)
+    assert "Solution proposal" in md and "restores the previous behaviour" in md and "deploy" not in md.split("### Dates")[1].split("##")[0].lower().replace("evidence", "")
+
+
+@pytest.mark.parametrize("mutate,expect", [
+    (lambda p: p["findings"][0].update(evidence=[{"repo": "svc", "path": "ghost.py", "line": 1}]), "does not exist"),
+    (lambda p: p["findings"][0].pop("evidence"), "cites no evidence"),
+    (lambda p: p["evidence_sources"].pop(), "production data"),
+    (lambda p: p["evidence_sources"].pop(0), "was checked"),
+    (lambda p: p["repos_considered"].pop(), "repos_considered must say whether"),
+    (lambda p: p["repos_considered"][0].update(note=""), "repos_considered"),
+    (lambda p: p["solution"]["options"][1].pop("why_not"), "say why not"),
+    (lambda p: p["evidence_sources"][3].update(note=""), "needs status"),
+    (lambda p: p["dates"].append({"what": "prod", "date": "2026-10-21", "kind": "deploy"}), "deploy date needs the evidence"),
+    (lambda p: p["dates"].append({"what": "x", "date": "2026-10-21", "kind": "production"}), "needs kind"),
+    (lambda p: p["bug"].update(confidence="high") or p["findings"][0].update(how_sure=3), "confidence is high"),
+    (lambda p: p["bug"].pop("competing_explanations"), "no competing explanation"),
+    (lambda p: p["bug"].pop("where"), "bug.where"),
+    (lambda p: p["bug"]["regression"].pop("previous_behaviour"), "what the code did before"),
+    (lambda p: p.pop("failure_modes"), "no failure-mode scan"),
+    (lambda p: p["solution"]["options"].pop(), "at least two options"),
+    (lambda p: p["solution"]["options"][1].update(first_test=""), "missing 'first_test'"),
+    (lambda p: p["solution"].update(recommended="nothing"), "recommended must name"),
+    (lambda p: [o.pop("restores_previous", None) for o in p["solution"]["options"]], "restore the previous behaviour"),
+    (lambda p: p["open_items"][0].update(tried=[]), "lists nothing that was tried"),
+])
+def test_each_coverage_rule_fires(tmp_path, mutate, expect):
+    p = good(tmp_path)
+    mutate(p)
+    assert any(expect in x for x in lint(p, tmp_path)), lint(p, tmp_path)
+
+
+def test_a_regression_may_leave_release_unchecked_only_with_a_reason(tmp_path):
+    p = good(tmp_path)
+    p["dates"] = [d for d in p["dates"] if d["kind"] != "release"]  # a regression with no release date and the source marked checked
+    assert any("release or deploy date" in x for x in lint(p, tmp_path))
+    for s in p["evidence_sources"]:
+        if s["name"] == "release or deploy":
+            s.update(status="not_checked", note="no release record reachable; tried git tags (none contain it)")
+    assert lint(p, tmp_path) == []
+
+
+def test_cli_proposal_check_and_lookup_usage(tmp_path, repo):
+    r, bad = repo
+    env = dict(os.environ, SHIPWRIGHT_HOME=str(tmp_path / "h"))
+    p = good(tmp_path)
+    f = tmp_path / "proposal.json"
+    f.write_text(json.dumps(p))
+    ok = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "proposal", "check", str(f), "--root", "svc=%s" % (tmp_path / "svc")], capture_output=True, text=True, env=env)
+    assert ok.returncode == 0 and (tmp_path / "proposal.md").exists(), ok.stderr
+    p["solution"]["options"].pop()
+    f.write_text(json.dumps(p))
+    bad_run = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "proposal", "check", str(f), "--root", "svc=%s" % (tmp_path / "svc")], capture_output=True, text=True, env=env)
+    assert bad_run.returncode == 1 and "at least two options" in bad_run.stderr
+    rel = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "lookup", "release", bad, "--repo", str(r)], capture_output=True, text=True, env=env)
+    assert json.loads(rel.stdout)["first_release_tag"] == "v1.2.33"
+
+
+def test_the_driver_investigate_prompt_is_read_only_autonomous_and_ends_at_a_proposal(tmp_path, monkeypatch):
+    t = drv.investigate_prompt("PD-9")
+    assert "PD-9" in t and "shipwright checkout" in t
+    assert "read-only" in t and "Do not stop to ask the human anything" in t and "--kind proposal" in t and "Never use a token or login" in t
+    assert "proposal" in drv.HEADLESS
+
+
+def test_a_restore_option_must_name_the_earlier_commit_it_reapplies(tmp_path):
+    p = good(tmp_path)
+    p["solution"]["options"][0]["restores"] = "brings back the old behaviour"
+    assert any("names no commit" in x for x in lint(p, tmp_path))
+    p["solution"]["options"][0]["restores"] = ""
+    assert any("names no commit" in x for x in lint(p, tmp_path))
+
+
+def test_lookup_commit_lists_the_files_a_revert_would_touch(repo):
+    r, bad = repo
+    c = inv.commit_files(r, bad)
+    assert c["subject"] == "one row at shutdown" and [f["file"] for f in c["files"]] == ["usage.py"] and c["files"][0]["deleted"] == "2"
+    with pytest.raises(ValueError):
+        inv.commit_files(r, "deadbeef")
+
+
+def test_checkout_asof_contains_nothing_later_than_the_date(repo, tmp_path):
+    r, bad = repo
+    c = inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co", asof="2026-09-30")
+    d = Path(c["path"])
+    assert d.name == "svc@2026-09-30" and "rewound" in c["source"]
+    log = subprocess.run(["git", "log", "--all", "--format=%s"], cwd=d, capture_output=True, text=True).stdout.splitlines()
+    assert log == ["one row at shutdown", "per turn rows"]  # the later commit does not exist here
+    assert not (d / "other.py").exists()
+    tags = subprocess.run(["git", "tag"], cwd=d, capture_output=True, text=True).stdout.split()
+    assert tags == ["v1.2.33"]  # v1.2.34 is after the date
+    with pytest.raises(ValueError):
+        inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co2", asof="2020-01-01")
+    with pytest.raises(ValueError):
+        inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co3", asof="yesterday")
+    with pytest.raises(ValueError):
+        inv.checkout("nolocal", base=tmp_path / "none", dest_root=tmp_path / "co4", asof="2026-09-30")
+
+
+def test_the_replay_prompt_pins_the_date():
+    t = drv.investigate_prompt("PD-9", "2026-10-01")
+    assert "--asof 2026-10-01" in t and "Do not look for a later fix" in t and "--asof" not in drv.investigate_prompt("PD-9")
+
+
+# ------------------------------------------------------------------ scout and the cost meter
+import scout as sc  # noqa: E402
+
+
+def test_extract_terms_takes_identifiers_headers_paths_and_phrases():
+    text = ('The AiUsageMetrics table and rpt_maestro_credit rows; header X-Maestro-Chat-Id is missing; see /api/ask/orchestrator/connect. '
+            'The "Credit Detailed" report shows SESSION_DURATION wrong. Maestro Credit Detailed users in the org.')
+    terms = sc.extract_terms(text)
+    low = [t.lower() for t in terms]
+    assert "aiusagemetrics" in low and "rpt_maestro_credit" in low and "x-maestro-chat-id" in low and "/api/ask/orchestrator/connect" in low
+    assert "session_duration" in low and "creditdetailed" in low
+    assert not any(t in low for t in ("users", "report", "the"))
+    assert len(sc.extract_terms("word " * 100 + " ".join("FooBar%dBaz" % i for i in range(60)), limit=10)) == 10
+
+
+def test_scout_ranks_files_by_rare_terms_and_skips_tests_and_lockfiles(tmp_path):
+    r = tmp_path / "svc"
+    r.mkdir()
+    git(r, "init", "-q", "-b", "main")
+    (r / "usage.py").write_text("def build_usage_payloads():\n    return AiUsageMetrics\n")
+    (r / "other.py").write_text("AiUsageMetrics = 1\n")
+    (r / "tests").mkdir()
+    (r / "tests" / "test_usage.py").write_text("build_usage_payloads AiUsageMetrics\n")
+    (r / "package-lock.json").write_text("build_usage_payloads\n")
+    git(r, "add", "."); git(r, "commit", "-qm", "init")
+    out = sc.scan({"svc": str(r)}, ["build_usage_payloads", "AiUsageMetrics"])
+    files = [f for _, f, _ in out["svc"]["files"]]
+    assert files[0] == "usage.py" and "tests/test_usage.py" not in files and "package-lock.json" not in files
+    text = sc.brief("see build_usage_payloads and AiUsageMetrics", {"svc": str(r)}, with_routes=False)
+    assert "`usage.py`" in text and "log: " in text and "Checkouts: svc@" in text and len(text) < 9100
+
+
+def test_scout_cli_reads_the_ticket_and_the_checkouts(tmp_path):
+    home = tmp_path / "h"
+    (home / "triage" / "pd-9").mkdir(parents=True)
+    (home / "triage" / "pd-9" / "ticket.md").write_text("The build_usage_payloads function is wrong\n")
+    d = home / "checkouts" / "svc"
+    d.mkdir(parents=True)
+    git(d, "init", "-q", "-b", "main")
+    (d / "u.py").write_text("def build_usage_payloads(): pass\n")
+    git(d, "add", "."); git(d, "commit", "-qm", "x")
+    r = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "scout", "PD-9", "--out", str(tmp_path / "scout.md")], capture_output=True, text=True, env=dict(os.environ, SHIPWRIGHT_HOME=str(home)))
+    assert r.returncode == 0 and "u.py" in (tmp_path / "scout.md").read_text(), r.stderr
+    bad = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "scout", "PD-1"], capture_output=True, text=True, env=dict(os.environ, SHIPWRIGHT_HOME=str(home)))
+    assert bad.returncode == 1
+
+
+def test_cost_report_splits_main_from_subagents_and_flags_waste(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    d = tmp_path / "runs" / "r1"
+    d.mkdir(parents=True)
+    ev = []
+    ev.append({"type": "assistant", "message": {"usage": {"cache_read_input_tokens": 1000, "output_tokens": 10}, "content": [
+        {"type": "tool_use", "id": "A1", "name": "Agent", "input": {"subagent_type": "shipwright:rca"}}]}})
+    for i in range(130):  # a sub-agent with many turns, reading the same big file twice
+        ev.append({"type": "assistant", "parent_tool_use_id": "A1", "message": {"usage": {"cache_read_input_tokens": 50000, "output_tokens": 100}, "content": [
+            {"type": "tool_use", "id": "T%d" % i, "name": "Read", "input": {"file_path": "/x/big.py" if i < 2 else "/x/f%d.py" % i}}]}})
+        ev.append({"type": "user", "parent_tool_use_id": "A1", "message": {"content": [{"type": "tool_result", "tool_use_id": "T%d" % i, "content": "x" * (20000 if i == 0 else 100)}]}})
+    ev.append({"type": "result", "total_cost_usd": 4.0})
+    (d / "raw.jsonl").write_text("\n".join(json.dumps(e) for e in ev))
+    out = drv.cost_report("r1")
+    assert "$4.00 total" in out and "rca" in out and "main chief" in out and "waste signals" in out
+    assert "more than 120 turns" in out and "over 15k chars" in out and "more than once" in out
+    with pytest.raises(ValueError):
+        drv.cost_report("nope")
+
+
+def test_agents_are_turn_capped_and_the_prompt_can_pick_the_sub_model():
+    base = ROOT / "plugins" / "shipwright" / "agents"
+    assert "maxTurns: 45" in (base / "rca.md").read_text() and "maxTurns: 25" in (base / "claim-verifier.md").read_text()
+    assert "model: sonnet" in drv.investigate_prompt("PD-9", sub_model="sonnet") and "model: " not in drv.investigate_prompt("PD-9")

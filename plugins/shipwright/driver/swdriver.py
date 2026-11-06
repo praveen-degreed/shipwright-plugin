@@ -4,6 +4,8 @@
 Stdlib only. It has no engineering logic: the phases, hooks and checks live in the plugin. It only starts runs, keeps their
 files, enforces limits, tells people when something changed, and records their answers verbatim with their name.
 
+    swdriver.py cost RUN_ID                       where a run's money went: by agent, biggest tool results, repeated reads, waste signals
+    swdriver.py investigate KEY [--background] [--max-budget-usd N] [--asof DATE] [--sub-model sonnet|opus]   autonomous read-only run that ends with findings, a bug proposal and a solution proposal
     swdriver.py start "TASK TEXT" [--cwd DIR] [--foreground] [--max-budget-usd N] [--max-turns N] [--timeout-min N]
     swdriver.py resume RUN_ID [--background]      continue a run that failed, timed out or was stopped (crash recovery)
     swdriver.py answer RUN_ID --by NAME --text "..." [--add-budget USD]   resume a run waiting on a human (a budget checkpoint needs --add-budget to go on)
@@ -19,6 +21,7 @@ Tools a run may use without asking: $SHIPWRIGHT_ALLOWED_TOOLS (default is a narr
 from __future__ import annotations
 
 import json
+import re
 import os
 import signal
 import subprocess
@@ -32,9 +35,31 @@ ALLOWED_TOOLS = "Agent,Read,Grep,Glob,Write,Bash(shipwright:*),Bash(git:*),Bash(
 DEFAULT_LIMITS = {"max_budget_usd": 10.0, "max_turns": 80, "timeout_min": 45}
 HEADLESS = (
     "This is a non-interactive run. When you reach a checkpoint (your questions, the plan, a PR request, or you are blocked) "
-    "write the full text to a file and run `shipwright checkpoint --kind questions|plan|pr|blocked --title \"...\" --body-file FILE`, "
+    "write the full text to a file and run `shipwright checkpoint --kind questions|plan|pr|blocked|proposal --title \"...\" --body-file FILE`, "
     "then stop. Never answer a checkpoint yourself."
 )
+
+
+INVESTIGATE = (
+    "Investigate Jira ticket {key} on your own and finish with ONE report: findings, a bug proposal and a solution proposal. Use the shipwright:investigate skill. "
+    "This is autonomous and read-only: change no repo file, make no branch, no worktree, no pull request, and write nothing to Jira, Confluence or Slack. "
+    "Do not stop to ask the human anything. Look things up yourself: `shipwright checkout NAME` gives a read-only checkout of any repo (it clones from GitHub if there is no local copy; "
+    "`shipwright checkout search TERM` finds a repo), `shipwright lookup release|history|before` answers release and history questions, and the route map traces a request across repos. "
+    "Only what no lookup can answer (a production database row, a product decision, a log source you cannot reach) goes into the report's open items, with what you tried. "
+    "Reading logs or observability is allowed only through a tool the session already has and only read-only; otherwise record it as not_checked with the exact query for a person to run. "
+    "Never use a token or login except the tools already in this session. At the end write the proposal JSON, run `shipwright proposal check FILE`, fix what it lists, then hand it over with "
+    "`shipwright checkpoint --kind proposal --title \"{key}: proposal\" --body-file <the rendered .md>` and stop."
+)
+
+
+def investigate_prompt(key: str, asof: str = "", sub_model: str = "") -> str:
+    t = INVESTIGATE.format(key=key)
+    if sub_model:
+        t += " Spawn the rca and claim-verifier agents with model: %s." % sub_model
+    if asof:
+        t += (" This is a replay: use only what existed on %s. Always check out repos with `shipwright checkout NAME --asof %s` (it holds nothing later), and treat anything dated "
+              "after %s as not known. Do not look for a later fix." % (asof, asof, asof))
+    return t
 
 
 def home() -> Path:
@@ -365,6 +390,69 @@ def epic_step(key: str, cwd: str, parallel: int, max_budget_usd: float, limits: 
     return epic
 
 
+def cost_report(run_id: str) -> str:
+    """Where a run's money went, from its own recorded stream: the main agent against sub-agents, turns, the biggest tool results and repeated reads.
+    The split is an ESTIMATE: the stream gives total cost only at the end, so it is shared out by token weight (cache write x1.25, cache read x0.1, input x1, output x5)."""
+    d = runs_dir() / run_id
+    raw = d / "raw.jsonl"
+    if not raw.exists():
+        raise ValueError("no recorded stream for run %s" % run_id)
+    W = {"input_tokens": 1.0, "output_tokens": 5.0, "cache_creation_input_tokens": 1.25, "cache_read_input_tokens": 0.1}
+    agents = {}   # parent_tool_use_id (or "main") -> {"label", "turns", "w", "tokens"}
+    labels = {}
+    results, reads, tools = [], {}, {}
+    total_cost = 0.0
+    for line in raw.read_text().splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        t = e.get("type")
+        who = e.get("parent_tool_use_id") or "main"
+        if t == "assistant":
+            u = (e.get("message") or {}).get("usage") or {}
+            a = agents.setdefault(who, {"turns": 0, "w": 0.0, "cr": 0, "cw": 0})
+            a["turns"] += 1
+            a["w"] += sum(u.get(k, 0) * w for k, w in W.items())
+            a["cr"] += u.get("cache_read_input_tokens", 0)
+            a["cw"] += u.get("cache_creation_input_tokens", 0)
+            for c in (e.get("message") or {}).get("content", []):
+                if c.get("type") == "tool_use":
+                    tools[c["id"]] = (c["name"], json.dumps(c.get("input"))[:80])
+                    if c["name"] == "Agent":
+                        labels[c["id"]] = (c.get("input") or {}).get("subagent_type", "agent").replace("shipwright:", "")
+                    if c["name"] == "Read":
+                        f = (c.get("input") or {}).get("file_path", "")
+                        reads[f] = reads.get(f, 0) + 1
+        elif t == "user" and isinstance((e.get("message") or {}).get("content"), list):
+            for c in e["message"]["content"]:
+                if c.get("type") == "tool_result":
+                    body = c.get("content")
+                    if isinstance(body, list):
+                        body = " ".join(x.get("text", "") for x in body if isinstance(x, dict))
+                    nm = tools.get(c.get("tool_use_id"), ("?", ""))
+                    results.append((len(body or ""), nm[0], nm[1]))
+        elif t == "result":
+            total_cost = max(total_cost, float(e.get("total_cost_usd") or 0))
+    tw = sum(a["w"] for a in agents.values()) or 1.0
+    out = ["run %s: $%.2f total, %d turns" % (run_id, total_cost, sum(a["turns"] for a in agents.values())), "", "who spent it (estimate by token weight):"]
+    for who, a in sorted(agents.items(), key=lambda kv: -kv[1]["w"]):
+        out.append("  %-18s %3d turns  ~$%.2f  (%.0fk cache read, %.0fk cache write)" % ("main chief" if who == "main" else labels.get(who, who[:12]), a["turns"],
+                                                                                    total_cost * a["w"] / tw, a["cr"] / 1000, a["cw"] / 1000))
+    big = sorted(results, reverse=True)[:5]
+    out += ["", "tool results: %d, %dk chars in all. biggest:" % (len(results), sum(r[0] for r in results) / 1000)]
+    out += ["  %6d chars  %-5s %s" % r for r in big]
+    rep = sorted(((n, f) for f, n in reads.items() if n > 1), reverse=True)[:5]
+    warn = []
+    if sum(a["turns"] for a in agents.values()) > 120:
+        warn.append("more than 120 turns: batch commands and start from `shipwright scout`")
+    if any(r[0] > 15000 for r in results):
+        warn.append("a tool result over 15k chars: read line ranges, not whole files")
+    if rep:
+        warn.append("%d file(s) read more than once, e.g. %s x%d" % (len(rep), Path(rep[0][1]).name, rep[0][0]))
+    return "\n".join(out + (["", "waste signals:"] + ["  - " + w for w in warn] if warn else []))
+
+
 def _line(run: dict) -> str:
     cp = run.get("checkpoint") or {}
     return "%-22s %-15s $%-6.2f %s" % (run["id"], run["status"], run["cost_usd"], ("[%s] %s" % (cp.get("kind"), cp.get("title"))) if cp else run["prompt"][:60].replace("\n", " "))
@@ -381,6 +469,19 @@ def main(argv: list) -> int:
             lim = {k: v for k, v in (("max_budget_usd", opt("--max-budget-usd", None, float)), ("max_turns", opt("--max-turns", None, int)),
                                      ("timeout_min", opt("--timeout-min", None, int))) if v is not None}
             run = start(a[1], opt("--cwd"), lim, foreground="--foreground" in a or "--background" not in a)
+            print(_line(run))
+            return 0
+        if a[:1] == ["cost"] and len(a) >= 2:
+            print(cost_report(a[1]))
+            return 0
+        if a[:1] == ["investigate"] and len(a) >= 2:
+            key = a[1]
+            if not re.fullmatch(r"[A-Z][A-Z0-9]{1,9}-\d{1,7}", key):
+                raise ValueError("investigate needs a ticket key like PD-12345")
+            lim = {"max_budget_usd": opt("--max-budget-usd", 6.0, float), "max_turns": opt("--max-turns", 120, int), "timeout_min": opt("--timeout-min", 45, int)}
+            work = home() / "investigations" / key
+            work.mkdir(parents=True, exist_ok=True)
+            run = start(investigate_prompt(key, opt("--asof", ""), opt("--sub-model", "")), opt("--cwd", str(work)), lim, foreground="--background" not in a, extra={"mode": "investigate", "ticket": key})
             print(_line(run))
             return 0
         if a[:1] == ["answer"] and len(a) >= 2:

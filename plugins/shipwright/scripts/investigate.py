@@ -1,0 +1,375 @@
+"""Autonomous investigation support: read-only repo checkouts, lookups the agent would otherwise ask a human for, and a checker for the
+final proposal (findings, bug proposal, solution proposal). Stdlib only, no model calls.
+
+    shipwright checkout NAME [--asof DATE]    a checkout rewound to a date, for replaying an old ticket (nothing later exists in it)
+    shipwright checkout NAME [--fresh]        a read-only checkout of origin/main under $SHIPWRIGHT_HOME/checkouts (local clone if there is one, else `gh repo clone`)
+    shipwright checkout search TERM           repos in the degreed org whose name or description matches (read-only)
+    shipwright lookup commit COMMIT [--repo PATH]        the files a commit changed (what a revert of it would touch)
+    shipwright lookup release COMMIT [--repo PATH]       commit date, the first release tag that contains it, and what is NOT known (the deploy date)
+    shipwright lookup history FILE [--repo PATH] [--since DATE]   the commits that touched a file
+    shipwright lookup before COMMIT FILE [--repo PATH]   the file as it was before a commit (what the code did previously)
+    shipwright proposal check FILE.json [--root repo=path ...]    verify a proposal; exit 1 lists what to fix; writes proposal.md
+
+The proposal checker tests coverage, not just form: options, a failure-mode scan, evidence sources checked or not, dates labelled by kind."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ORG = "degreed"
+REGISTRY = {  # what each known repo is for, so an investigation can pick where to look
+    "Degreed": "the .NET monolith: web, APIs, jobs; stored procedures and tables are .sql files under trunk/Degreed.SqlDb",
+    "fe-workspace": "the Angular front end (Nx monorepo)",
+    "degreed-coach-builder": "Python (FastAPI) Maestro AI backend: coaches, role plays, voice, usage",
+    "degreed-assistant": "Python assistant service (DGA) and dg_maestro",
+    "degreed-dbt": "Snowflake dbt models for reports and BI (models/rpt, models/bi)",
+    "degreed-data-science": "data science, ETL and infra",
+}
+SOURCES_REQUIRED = ("code", "git history", "release or deploy", "observability logs", "production data", "route trace")
+CODE_REPOS = ("Degreed", "fe-workspace", "degreed-coach-builder", "degreed-assistant")  # every one is considered: read it, or say why not
+DATE_KINDS = ("commit", "release", "deploy", "ticket")
+CONFIDENCE = ("high", "medium", "low")
+
+
+def home() -> Path:
+    return Path(os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright"))
+
+
+def _run(cmd, cwd=None, run=subprocess.run, timeout=600):
+    return run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+
+
+# ---------------------------------------------------------------- checkouts
+def checkout(name: str, base: Path = None, dest_root: Path = None, fresh: bool = False, run=subprocess.run, asof: str = "") -> dict:
+    """A read-only checkout of origin/main. The user's own clone is never modified (no fetch, no checkout there)."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+        raise ValueError("not a repo name: %r" % name)
+    base = base or Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
+    if asof and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", asof):
+        raise ValueError("--asof needs a date like 2026-10-01")
+    dest = (dest_root or home() / "checkouts") / (name + ("@" + asof if asof else ""))
+    if dest.exists() and fresh:
+        import shutil
+        shutil.rmtree(dest)
+    src = base / name
+    if not dest.exists() and asof:
+        # a replay: only history up to the date is copied (no later commits, branches or tags exist in the checkout to be read)
+        if not (src / ".git").exists():
+            raise ValueError("--asof needs a local clone of %s to rewind (a GitHub-only clone is shallow)" % name)
+        ref = next((x for x in ("refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "HEAD")
+                    if _run(["git", "rev-parse", "--verify", "--quiet", x], cwd=src, run=run).returncode == 0), "HEAD")
+        sha = _run(["git", "rev-list", "-1", "--before=%s 00:00:00" % asof, ref], cwd=src, run=run).stdout.strip()
+        if not sha:
+            raise ValueError("%s has no commit before %s" % (name, asof))
+        dest.mkdir(parents=True, exist_ok=True)
+        _run(["git", "init", "--quiet", "-b", "investigate-main"], cwd=dest, run=run)
+        r = _run(["git", "fetch", "--quiet", "--no-tags", str(src), sha], cwd=dest, run=run, timeout=1800)
+        if r.returncode:
+            raise ValueError("could not copy history of %s up to %s: %s" % (name, asof, r.stderr.strip()[:200]))
+        _run(["git", "checkout", "--quiet", "FETCH_HEAD"], cwd=dest, run=run)
+        _run(["git", "checkout", "--quiet", "-B", "investigate-main"], cwd=dest, run=run)
+        for t in _run(["git", "tag", "--merged", sha], cwd=src, run=run).stdout.split():
+            tsha = _run(["git", "rev-list", "-1", t], cwd=src, run=run).stdout.strip()
+            _run(["git", "tag", t, tsha], cwd=dest, run=run)
+        source = "local clone %s rewound to %s (%s): nothing after that date is in this checkout" % (src, asof, sha[:9])
+    elif not dest.exists():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if (src / ".git").exists():
+            r = _run(["git", "clone", "--local", "--no-checkout", "--quiet", str(src), str(dest)], run=run)
+            if r.returncode:
+                raise ValueError("could not copy %s: %s" % (src, r.stderr.strip()[:200]))
+            ref = next((x for x in ("refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "HEAD")
+                        if _run(["git", "rev-parse", "--verify", "--quiet", x], cwd=src, run=run).returncode == 0), "HEAD")
+            _run(["git", "fetch", "--quiet", str(src), "%s:refs/heads/investigate-main" % ref], cwd=dest, run=run)
+            _run(["git", "checkout", "--quiet", "investigate-main"], cwd=dest, run=run)
+            _run(["git", "remote", "remove", "origin"], cwd=dest, run=run)
+            source = "local clone %s (its %s; not refreshed from GitHub, pass --fresh to re-copy)" % (src, ref)
+        else:
+            r = _run(["gh", "repo", "clone", "%s/%s" % (ORG, name), str(dest), "--", "--depth", "1", "-q"], run=run)
+            if r.returncode:
+                raise ValueError("no local clone of %s and `gh repo clone %s/%s` failed: %s" % (name, ORG, name, (r.stderr or r.stdout).strip()[:200]))
+            _run(["git", "remote", "set-url", "--push", "origin", "/dev/null"], cwd=dest, run=run)
+            source = "gh repo clone %s/%s (shallow, read-only, push disabled)" % (ORG, name)
+    else:
+        source = "existing checkout"
+    sha = _run(["git", "log", "-1", "--format=%h %cs"], cwd=dest, run=run).stdout.strip()
+    return {"name": name, "path": str(dest), "head": sha, "source": source}
+
+
+def search_org(term: str, run=subprocess.run) -> list:
+    r = _run(["gh", "repo", "list", ORG, "--limit", "400", "--json", "name,description,pushedAt,isArchived"], run=run, timeout=120)
+    if r.returncode:
+        raise ValueError("`gh repo list` failed (is gh logged in?): %s" % (r.stderr or r.stdout).strip()[:200])
+    t = term.lower()
+    out = []
+    for x in json.loads(r.stdout or "[]"):
+        if t in (x["name"] + " " + (x.get("description") or "")).lower():
+            out.append({"name": x["name"], "pushed": x["pushedAt"][:10], "archived": x["isArchived"], "description": x.get("description") or ""})
+    return sorted(sorted(out, key=lambda x: x["pushed"], reverse=True), key=lambda x: x["archived"])  # active first, newest first
+
+
+# ---------------------------------------------------------------- lookups
+def release_info(repo: Path, commit: str, run=subprocess.run) -> dict:
+    g = lambda *a: _run(["git", *a], cwd=repo, run=run).stdout.strip()  # noqa: E731
+    c = g("log", "-1", "--format=%h|%cs|%s", commit)
+    if not c:
+        raise ValueError("no commit %s in %s" % (commit, repo))
+    h, d, s = c.split("|", 2)
+    tags = [t for t in g("tag", "--contains", commit).splitlines() if t]
+
+    def key(t):
+        return [int(x) if x.isdigit() else x for x in re.split(r"[.\-]", t.lstrip("vV"))]
+
+    tags.sort(key=lambda t: [(0, x) if isinstance(x, int) else (1, x) for x in key(t)])
+    first = tags[0] if tags else ""
+    return {"commit": h, "subject": s[:100], "commit_date": d, "first_release_tag": first,
+            "tag_date": g("log", "-1", "--format=%cs", first) if first else "", "tags_containing": len(tags),
+            "deploy_date": None,
+            "note": "A commit date is not a release date and a tag date is not a deploy date. The deploy date is unknown unless a release note or a deploy record says it: "
+                    "label it kind=deploy only with that evidence, otherwise record the release/deploy source as not_checked with the reason."}
+
+
+def commit_files(repo: Path, commit: str, run=subprocess.run) -> dict:
+    """The files a commit changed: what a revert of it would touch, and where to look for what it replaced."""
+    head = _run(["git", "log", "-1", "--format=%h|%cs|%s", commit], cwd=repo, run=run).stdout.strip()
+    if not head:
+        raise ValueError("no commit %s in %s" % (commit, repo))
+    stat = _run(["git", "show", "--numstat", "--format=", commit], cwd=repo, run=run).stdout.splitlines()
+    files = []
+    for l in stat:
+        parts = l.split("\t")
+        if len(parts) == 3:
+            files.append({"file": parts[2], "added": parts[0], "deleted": parts[1]})
+    h, d, s = head.split("|", 2)
+    return {"commit": h, "date": d, "subject": s[:100], "files": files}
+
+
+def history(repo: Path, file: str, since: str = "", limit: int = 15, run=subprocess.run) -> list:
+    cmd = ["git", "log", "--follow", "--format=%h\t%cs\t%s", "-n", str(limit)] + (["--since=%s" % since] if since else []) + ["--", file]
+    return [l.split("\t", 2) for l in _run(cmd, cwd=repo, run=run).stdout.splitlines() if l]
+
+
+def before(repo: Path, commit: str, file: str, run=subprocess.run, max_lines: int = 400) -> str:
+    r = _run(["git", "show", "%s^:%s" % (commit, file)], cwd=repo, run=run)
+    if r.returncode:
+        raise ValueError("%s did not exist before %s (or the commit has no parent): %s" % (file, commit, r.stderr.strip()[:120]))
+    lines = r.stdout.splitlines()
+    out = ["%5d  %s" % (i, l) for i, l in enumerate(lines[:max_lines], 1)]
+    if len(lines) > max_lines:
+        out.append("... %d more lines" % (len(lines) - max_lines))
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------- the proposal
+def _refs(items, where, roots, check_ref) -> list:
+    p = []
+    for r in items or []:
+        if not isinstance(r, dict):
+            p.append("%s: a reference must be an object with repo, path and line" % where)
+            continue
+        p += check_ref(r, roots, where)
+    return p
+
+
+def lint_proposal(r: dict, roots: dict, check_ref) -> list:
+    """Everything that stops a proposal from being handed to the human. Empty means it may go."""
+    p = []
+    if not isinstance(r, dict):
+        return ["the proposal must be a JSON object"]
+    for f in ("ticket", "summary"):
+        if not r.get(f):
+            p.append("missing %r" % f)
+    findings = r.get("findings") or []
+    if not findings:
+        p.append("no findings")
+    for i, f in enumerate(findings):
+        hs = f.get("how_sure")
+        if not isinstance(hs, int) or not 1 <= hs <= 5:
+            p.append("finding %d: how_sure must be 1 to 5" % i)
+            continue
+        if not f.get("text"):
+            p.append("finding %d has no text" % i)
+        if hs >= 2 and not f.get("evidence"):
+            p.append("finding %d claims more than 'said so' but cites no evidence" % i)
+        p += _refs(f.get("evidence"), "finding %d" % i, roots, check_ref)
+    # evidence sources: every kind of source named, checked or not, and a reason when not
+    src = {s.get("name"): s for s in r.get("evidence_sources") or [] if isinstance(s, dict)}
+    for need in SOURCES_REQUIRED:
+        s = src.get(need)
+        if not s:
+            p.append("evidence_sources must say whether %r was checked" % need)
+        elif s.get("status") not in ("checked", "not_checked") or not (s.get("note") or "").strip():
+            p.append("evidence source %r needs status checked|not_checked and a note (for not_checked: why, and what was tried)" % need)
+    # dates: commit, release and deploy are different things
+    dates = r.get("dates") or []
+    for d in dates:
+        if d.get("kind") not in DATE_KINDS:
+            p.append("date %r needs kind commit|release|deploy|ticket" % d.get("what"))
+        if d.get("kind") == "deploy" and not (d.get("evidence") or "").strip():
+            p.append("a deploy date needs the evidence it came from (a release note or a deploy record), not a commit or tag date")
+    seen = {c.get("name"): c for c in r.get("repos_considered") or [] if isinstance(c, dict)}
+    for name in CODE_REPOS:
+        c = seen.get(name)
+        if not c:
+            p.append("repos_considered must say whether %s was read (the request often crosses UI, .NET and Python: shipwright trace shows which sides)" % name)
+        elif c.get("status") not in ("read", "not_read") or not (c.get("note") or "").strip():
+            p.append("repos_considered %s needs status read|not_read and a note (for not_read: why it cannot be on this path)" % name)
+    bug = r.get("bug") or {}
+    if not bug.get("what") or not bug.get("cause"):
+        p.append("bug needs 'what' and 'cause'")
+    if bug.get("confidence") not in CONFIDENCE:
+        p.append("bug.confidence must be high, medium or low")
+    if bug.get("confidence") == "high" and not any(isinstance(f.get("how_sure"), int) and f["how_sure"] >= 4 for f in findings):
+        p.append("bug confidence is high but no finding is stronger than 'pointed at the line' plus reasoning (needs 'ran it' or 'reproduced')")
+    if bug.get("cause") and not bug.get("competing_explanations"):
+        p.append("a cause is claimed with no competing explanation considered")
+    p += _refs(bug.get("where"), "bug.where", roots, check_ref)
+    if not bug.get("where"):
+        p.append("bug.where must name where the bug is (repo, path, line)")
+    reg = bug.get("regression") or {}
+    if reg.get("is_regression"):
+        if not reg.get("commit") or not (reg.get("previous_behaviour") or "").strip():
+            p.append("a regression needs the commit and what the code did before (shipwright lookup before COMMIT FILE)")
+        has_release = any(d.get("kind") in ("release", "deploy") for d in dates) or (src.get("release or deploy") or {}).get("status") == "not_checked"
+        if not has_release:
+            p.append("a regression needs a release or deploy date, or the release/deploy source marked not_checked with why")
+    # a scan of what else is wrong on the same code path
+    fm = r.get("failure_modes") or []
+    if not fm and not (r.get("failure_scan_note") or "").strip():
+        p.append("no failure-mode scan: list what else can go wrong on this code path (errors, timeouts, lost writes), or say in failure_scan_note what was scanned and found clean")
+    for i, f in enumerate(fm):
+        if f.get("status") not in ("confirmed", "possible", "ruled_out") or not f.get("text"):
+            p.append("failure mode %d needs text and status confirmed|possible|ruled_out" % i)
+        p += _refs(f.get("evidence"), "failure mode %d" % i, roots, check_ref)
+    # the solution: options, not one idea
+    sol = r.get("solution") or {}
+    opts = sol.get("options") or []
+    if len(opts) < 2:
+        p.append("a solution proposal needs at least two options with trade-offs")
+    names = []
+    for i, o in enumerate(opts):
+        for f in ("name", "summary", "trade_offs", "risks", "first_test"):
+            if not (o.get(f) or "").strip():
+                p.append("option %d is missing %r" % (i, f))
+        names.append(o.get("name"))
+        p += _refs(o.get("where"), "option %d" % i, roots, check_ref)
+    if opts and sol.get("recommended") not in names:
+        p.append("solution.recommended must name one of the options")
+    for i, o in enumerate(opts):
+        if o.get("name") != sol.get("recommended") and not (o.get("why_not") or "").strip():
+            p.append("option %r is not recommended: say why not (why_not), especially a restore option, so the human can see it was weighed" % o.get("name"))
+    if reg.get("is_regression") and opts:
+        restoring = [o for o in opts if o.get("restores_previous")]
+        if not restoring:
+            p.append("this is a regression: one option must restore the previous behaviour (restores_previous: true), so the human can compare it with a new design")
+        for o in restoring:
+            if not re.search(r"\b[0-9a-f]{7,40}\b", o.get("restores") or ""):
+                p.append("option %r says it restores the previous behaviour but its 'restores' text names no commit: say which earlier code it re-applies, by commit "
+                         "(shipwright lookup before COMMIT FILE shows it). Adding a new mechanism is not restoring the old one" % o.get("name"))
+    # what is left for the human: only what could not be found, and what was tried
+    for i, q in enumerate(r.get("open_items") or []):
+        if not (q.get("question") or "").strip() or not (q.get("needs") or "").strip():
+            p.append("open item %d needs a question and who or what can answer it" % i)
+        if not q.get("tried"):
+            p.append("open item %d lists nothing that was tried: look it up first (checkout, history, release, logs), ask only what that could not answer" % i)
+    return p
+
+
+def render(r: dict) -> str:
+    L = ["# %s: findings, bug proposal and solution proposal" % r.get("ticket"), "", r.get("summary", ""), ""]
+    L += ["## Findings"]
+    sure = {1: "said so", 2: "pointed at the line", 3: "showed it", 4: "ran it", 5: "reproduced"}
+    for f in r.get("findings") or []:
+        ev = ", ".join("%s:%s%s" % (e.get("repo"), e.get("path"), ":%s" % e["line"] if e.get("line") else "") for e in f.get("evidence") or [])
+        L.append("- (%s) %s%s" % (sure.get(f.get("how_sure"), "?"), f.get("text"), " [%s]" % ev if ev else ""))
+    L += ["", "### Evidence sources"] + ["- %s: **%s**, %s" % (s.get("name"), s.get("status"), s.get("note")) for s in r.get("evidence_sources") or []]
+    if r.get("repos_considered"):
+        L += ["", "### Repos considered"] + ["- %s: **%s**, %s" % (c.get("name"), c.get("status"), c.get("note")) for c in r["repos_considered"]]
+    if r.get("dates"):
+        L += ["", "### Dates"] + ["- %s: %s (%s)%s" % (d.get("what"), d.get("date"), d.get("kind"), ", " + d["evidence"] if d.get("evidence") else "") for d in r["dates"]]
+    b = r.get("bug") or {}
+    L += ["", "## Bug proposal", "", "**What:** %s" % b.get("what"), "", "**Cause (%s confidence):** %s" % (b.get("confidence"), b.get("cause"))]
+    L += ["", "**Where:**"] + ["- %s:%s%s %s" % (w.get("repo"), w.get("path"), ":%s" % w["line"] if w.get("line") else "", w.get("role", "")) for w in b.get("where") or []]
+    if b.get("competing_explanations"):
+        L += ["", "**Competing explanations:**"] + ["- %s" % c for c in b["competing_explanations"]]
+    reg = b.get("regression") or {}
+    if reg.get("is_regression"):
+        L += ["", "**Regression** since `%s`. Before: %s" % (reg.get("commit"), reg.get("previous_behaviour"))]
+    if b.get("impact"):
+        L += ["", "**Impact:** %s" % b["impact"]]
+    L += ["", "**Failure modes on the same path:**"] + (["- [%s] %s" % (f.get("status"), f.get("text")) for f in r.get("failure_modes") or []] or ["- " + (r.get("failure_scan_note") or "")])
+    s = r.get("solution") or {}
+    L += ["", "## Solution proposal", "", "Recommended: **%s**. %s" % (s.get("recommended"), s.get("why", ""))]
+    for o in s.get("options") or []:
+        L += ["", "### Option: %s%s" % (o.get("name"), " (restores the previous behaviour: %s)" % o.get("restores", "") if o.get("restores_previous") else ""), o.get("summary", ""),
+              "- Trade-offs: %s" % o.get("trade_offs"), "- Risks: %s" % o.get("risks"), "- First test: %s" % o.get("first_test")]
+        if o.get("why_not"):
+            L.append("- Why not recommended: %s" % o["why_not"])
+        for w in o.get("where") or []:
+            L.append("- Where: %s:%s%s" % (w.get("repo"), w.get("path"), ":%s" % w["line"] if w.get("line") else ""))
+    if s.get("decisions_for_human"):
+        L += ["", "### Decisions for you"] + ["- %s" % d for d in s["decisions_for_human"]]
+    L += ["", "## Open items (could not be found out without a person)"]
+    L += ["- %s (needs: %s; tried: %s)" % (q.get("question"), q.get("needs"), "; ".join(q.get("tried") or [])) for q in r.get("open_items") or []] or ["- none"]
+    return "\n".join(L) + "\n"
+
+
+# ---------------------------------------------------------------- command line
+def main(a: list, check_ref, find_repos) -> int:
+    def arg(flag, default=None):
+        return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
+
+    cmd = a[0]
+    if cmd == "checkout":
+        if len(a) >= 3 and a[1] == "search":
+            for x in search_org(a[2]):
+                print("%-34s %s%s  %s" % (x["name"], x["pushed"], " ARCHIVED" if x["archived"] else "", x["description"][:70]))
+            return 0
+        if len(a) < 2:
+            print("usage: shipwright checkout NAME [--fresh] | checkout search TERM\nknown repos:\n" + "\n".join("  %-22s %s" % kv for kv in REGISTRY.items()), file=sys.stderr)
+            return 1
+        c = checkout(a[1], fresh="--fresh" in a, asof=arg("--asof", ""))
+        print("%s  %s  (%s)\n  %s" % (c["name"], c["path"], c["head"], c["source"]))
+        return 0
+    if cmd == "lookup" and len(a) >= 3:
+        repo = Path(arg("--repo", "."))
+        if a[1] == "release":
+            print(json.dumps(release_info(repo, a[2]), indent=1))
+        elif a[1] == "commit":
+            c = commit_files(repo, a[2])
+            print("%s  %s  %s\n%s" % (c["commit"], c["date"], c["subject"], "\n".join("  +%s -%s  %s" % (f["added"], f["deleted"], f["file"]) for f in c["files"])))
+        elif a[1] == "history":
+            for h, d, s in history(repo, a[2], arg("--since", "")):
+                print("%s  %s  %s" % (h, d, s[:100]))
+        elif a[1] == "before" and len(a) >= 4:
+            print(before(repo, a[2], a[3]))
+        else:
+            print("usage: shipwright lookup release COMMIT | commit COMMIT | history FILE [--since DATE] | before COMMIT FILE   [--repo PATH]", file=sys.stderr)
+            return 1
+        return 0
+    if cmd == "proposal" and a[1:2] == ["check"] and len(a) >= 3:
+        f = Path(a[2])
+        try:
+            r = json.loads(f.read_text())
+        except (OSError, ValueError) as e:
+            raise ValueError("not a readable proposal: %s" % e)
+        roots = dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--root" and "=" in x)
+        for d in (home() / "checkouts").glob("*") if (home() / "checkouts").is_dir() else []:
+            roots.setdefault(d.name, str(d))
+        for n, pth in find_repos().items():
+            roots.setdefault(n, pth)
+        p = lint_proposal(r, roots, check_ref)
+        if p:
+            print("proposal not accepted:\n- " + "\n- ".join(p), file=sys.stderr)
+            return 1
+        out = f.with_suffix(".md")
+        out.write_text(render(r))
+        print("proposal accepted; written %s" % out)
+        return 0
+    print("usage: shipwright checkout|lookup|proposal ...", file=sys.stderr)
+    return 1

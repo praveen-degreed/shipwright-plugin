@@ -1,0 +1,178 @@
+"""Scout: a deterministic first pass over the checked-out repos, so the investigating agent starts from a short ranked brief instead of
+spending dozens of model turns searching. No model calls. Stdlib only.
+
+    shipwright scout KEY|--ticket FILE [--repos NAME,...] [--out FILE]
+
+It takes identifiers and phrases from the ticket text, counts which repos and files mention them (rare terms weigh more), shows the top
+matching lines and the recent history of the top files, and adds route chains for terms that look like endpoints. It is a lead list, not proof:
+a file that matches many terms is where to read first; the cause may still be elsewhere."""
+
+from __future__ import annotations
+
+import math
+import os
+import re
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+STOP = set("""the and for with that this from have has not are was were but all any can will would should could into onto than then them they their there when where which while who
+what why how also just only more most some such very been being does doing done each other over under again once both few own same too our out off about after before above below between
+because during further here these those through until your you report ticket issue problem users user description expected actual behavior behaviour steps environment severity priority org""".split())
+GENERIC_FILE = re.compile(r"(^|/)(tests?|__tests__|e2e|node_modules|dist|bin|obj|migrations/archive|archive|mocks?|fixtures?|snapshots?)(/|$)|\.(lock|min\.js|map|snap|png|jpg|svg)$|package-lock\.json$|\.spec\.|\.test\.|(^|/)test_|Tests?\.cs$", re.I)
+CAMEL = re.compile(r"\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+\b")
+SNAKE = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")
+UPPER = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b|\b[A-Z]{3}[A-Z0-9]{6,}\b")
+HEADER = re.compile(r"\b[A-Za-z]+(?:-[A-Za-z]+){2,}\b")
+PATH = re.compile(r"(?<![\w:])/[A-Za-z][\w{}.\-/]{3,}")
+QUOTED = re.compile(r"[\"'`“”]([^\"'`“”\n]{4,60})[\"'`“”]")
+PHRASE = re.compile(r"\b(?:[A-Z][a-z]{2,}\s){1,2}[A-Z][a-z]{2,}\b")
+
+
+def _words(s: str) -> list:
+    return [w for w in re.findall(r"[A-Za-z][A-Za-z0-9]+", s) if w.lower() not in STOP]
+
+
+def extract_terms(text: str, limit: int = 24) -> list:
+    """Identifiers and phrases worth searching for, most specific first (by the shape of the term, before any counting)."""
+    found, seen = [], set()
+
+    def add(t, w):
+        k = t.lower()
+        if len(t) >= 5 and k not in STOP and k not in seen:
+            seen.add(k)
+            found.append((w, t))
+
+    for rx, w in ((UPPER, 5), (CAMEL, 5), (SNAKE, 4), (HEADER, 4), (PATH, 4)):
+        for m in rx.findall(text):
+            add(m.strip().rstrip(".,;:)]}'\""), w)
+    for q in QUOTED.findall(text):
+        ws = _words(q)
+        if 1 <= len(ws) <= 4:
+            add("".join(ws), 3)                 # "Credit Detailed" -> CreditDetailed
+            if len(ws) > 1:
+                add(ws[0] + ws[1][:6], 2)
+    for ph in PHRASE.findall(text):
+        ws = _words(ph)
+        if len(ws) >= 2:
+            add("".join(ws[-2:]), 3)
+            add("".join(w[:6] for w in ws[-2:]), 2)  # stems: CreditDetail
+    found.sort(key=lambda x: -x[0])
+    return [t for _, t in found[:limit]]
+
+
+def _git_grep_files(repo: Path, term: str) -> list:
+    r = subprocess.run(["git", "grep", "-I", "-l", "-F", "-i", "--", term], cwd=repo, capture_output=True, text=True, timeout=120)
+    return [f for f in r.stdout.splitlines() if f and not GENERIC_FILE.search(f)]
+
+
+def _lines(repo: Path, file: str, terms: list, per_term: int = 2, width: int = 130) -> list:
+    out = []
+    for t in terms[:6]:
+        r = subprocess.run(["git", "grep", "-I", "-n", "-i", "-F", "-m", str(per_term), "--", t, "--", file], cwd=repo, capture_output=True, text=True, timeout=60)
+        for ln in r.stdout.splitlines()[:per_term]:
+            out.append(ln.split(":", 2)[0:3])
+    return [(int(x[1]), x[2].strip()[:width]) for x in out if len(x) == 3 and x[1].isdigit()]
+
+
+def scan(repos: dict, terms: list, top: int = 8, max_workers: int = 8) -> dict:
+    """repos: name -> path. Returns {repo: {"hits": {term: nfiles}, "files": [(score, file, [terms])]}}."""
+    jobs = [(n, p, t) for n, p in repos.items() for t in terms]
+    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+        res = list(ex.map(lambda j: (j[0], j[2], _git_grep_files(Path(j[1]), j[2])), jobs))
+    out = {}
+    for name in repos:
+        hits, per_file = {}, {}
+        for n, t, files in res:
+            if n != name or not files:
+                continue
+            if len(files) > 300:      # too common to say anything
+                continue
+            hits[t] = len(files)
+            w = 1.0 / math.log2(2 + len(files))
+            for f in files:
+                per_file.setdefault(f, []).append((t, w))
+        ranked = sorted(((sum(w for _, w in v), f, [t for t, _ in v]) for f, v in per_file.items()), key=lambda x: (-x[0], x[1]))[:top]
+        out[name] = {"hits": hits, "files": ranked}
+    return out
+
+
+def history(repo: Path, file: str, n: int = 3) -> list:
+    r = subprocess.run(["git", "log", "-%d" % n, "--format=%h %cs %s", "--", file], cwd=repo, capture_output=True, text=True, timeout=60)
+    return [l[:110] for l in r.stdout.splitlines()]
+
+
+def brief(text: str, repos: dict, max_chars: int = 9000, with_routes: bool = True) -> str:
+    terms = extract_terms(text)
+    found = scan(repos, terms)
+    L = ["# Scout brief (deterministic; a lead list, not proof)", "", "Terms searched: " + ", ".join(terms), ""]
+    heads = []
+    for n, p in repos.items():
+        h = subprocess.run(["git", "log", "-1", "--format=%h %cs"], cwd=p, capture_output=True, text=True).stdout.strip()
+        heads.append("%s@%s" % (n, h))
+    L += ["Checkouts: " + ", ".join(heads), ""]
+    ranked_repos = sorted(found.items(), key=lambda kv: -sum(f[0] for f in kv[1]["files"][:3]))
+    L.append("## Where the terms are (repos ranked by their best files)")
+    for name, d in ranked_repos:
+        if not d["files"]:
+            L.append("- %s: no term hits" % name)
+            continue
+        L.append("- %s: %d term(s) hit; top score %.2f" % (name, len(d["hits"]), d["files"][0][0]))
+    L.append("")
+    shown = 0
+    for name, d in ranked_repos:
+        if not d["files"]:
+            continue
+        L.append("## %s" % name)
+        for score, f, ts in d["files"][:6]:
+            L.append("- `%s` (%.2f; %s)" % (f, score, ", ".join(ts[:4])))
+            if shown < 12:
+                for ln, tx in _lines(Path(repos[name]), f, ts):
+                    L.append("    %d: %s" % (ln, tx))
+                for h in history(Path(repos[name]), f, 2):
+                    L.append("    log: " + h)
+                shown += 1
+        L.append("")
+    if with_routes:
+        try:
+            import routemap
+            idx = routemap.build(repos)
+            lc = [t.lower() for t in terms]
+            rts = [r for r in idx["records"] if r["kind"] in ("server", "const", "client") and r.get("norm") and any(t in r["norm"] or t in (r.get("symbol") or "").lower() for t in lc)]
+            if rts:
+                L.append("## Routes that match (use `shipwright trace find FRAGMENT` for the full chain)")
+                for r in rts[:10]:
+                    L.append("- %s %s  %s:%s [%s]" % (r.get("method", ""), r["path"] or "(unresolved)", r["file"], r["line"], r["repo"]))
+        except Exception as e:  # the brief is still useful without routes
+            L.append("(route matching skipped: %s)" % type(e).__name__)
+    text_out = "\n".join(L)
+    return text_out if len(text_out) <= max_chars else text_out[:max_chars] + "\n... (truncated; rerun with --max-chars)"
+
+
+def main(a: list, home: Path, find_repos=None) -> int:
+    def arg(flag, default=None):
+        return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
+
+    tf = arg("--ticket")
+    if not tf and len(a) > 1 and not a[1].startswith("-"):
+        cand = home / "triage" / a[1].lower() / "ticket.md"
+        tf = str(cand) if cand.is_file() else None
+    if not tf or not Path(tf).is_file():
+        print("usage: shipwright scout KEY|--ticket FILE [--repos NAME,...] [--out FILE]\n(KEY needs the ticket read first: shipwright triage start KEY)", file=sys.stderr)
+        return 1
+    co = home / "checkouts"
+    avail = {d.name: str(d) for d in sorted(co.iterdir()) if (d / ".git").exists()} if co.is_dir() else {}
+    if arg("--repos"):
+        want = set(arg("--repos").split(","))
+        avail = {n: p for n, p in avail.items() if n.split("@")[0] in want}
+    if not avail:
+        print("no checkouts under %s: run shipwright checkout NAME first" % co, file=sys.stderr)
+        return 1
+    out = brief(Path(tf).read_text(), avail, int(arg("--max-chars", "9000")))
+    if arg("--out"):
+        Path(arg("--out")).write_text(out)
+        print("scout brief written: %s (%d chars)" % (arg("--out"), len(out)))
+    else:
+        print(out)
+    return 0
