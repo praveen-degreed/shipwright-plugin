@@ -34,6 +34,8 @@ SOURCES_REQUIRED = ("code", "git history", "release or deploy", "observability l
 CODE_REPOS = ("Degreed", "fe-workspace", "degreed-coach-builder", "degreed-assistant")  # every one is considered: read it, or say why not
 DATE_KINDS = ("commit", "release", "deploy", "ticket")
 CONFIDENCE = ("high", "medium", "low")
+LAYERS = ("origin", "upstream", "downstream", "guard", "data")  # where an option changes things relative to where the wrong value/state is produced
+CITE = re.compile(r"[\w./-]+\.\w{1,5}:\d+")
 
 
 def home() -> Path:
@@ -231,6 +233,11 @@ def lint_proposal(r: dict, roots: dict, check_ref) -> list:
     p += _refs(bug.get("where"), "bug.where", roots, check_ref)
     if not bug.get("where"):
         p.append("bug.where must name where the bug is (repo, path, line)")
+    org = bug.get("origin") or {}
+    if not org.get("path") or not (org.get("why") or "").strip():
+        p.append("bug.origin must name the first place the wrong value or state is produced (repo, path, line, and why it is the first place): the code that calculates it, not where it shows up")
+    else:
+        p += _refs([org], "bug.origin", roots, check_ref)
     reg = bug.get("regression") or {}
     if reg.get("is_regression"):
         if not reg.get("commit") or not (reg.get("previous_behaviour") or "").strip():
@@ -260,6 +267,14 @@ def lint_proposal(r: dict, roots: dict, check_ref) -> list:
         p += _refs(o.get("where"), "option %d" % i, roots, check_ref)
     if opts and sol.get("recommended") not in names:
         p.append("solution.recommended must name one of the options")
+    for o in opts:
+        if o.get("layer") not in LAYERS:
+            p.append("option %r needs layer %s: origin = changes the code that produces the wrong value or state; upstream = a producer before it; "
+                     "downstream = a consumer or report compensating; guard = a check, clamp, retry or fallback that hides it; data = correcting stored data" % (o.get("name"), "|".join(LAYERS)))
+    rec0 = next((o for o in opts if o.get("name") == sol.get("recommended")), None)
+    if rec0 and rec0.get("layer") in ("downstream", "guard", "data") and not CITE.search((sol.get("why") or "") + " " + (rec0.get("why_layer") or "")):
+        p.append("the recommended option changes the %s layer, not the origin: fix where the wrong value is produced, unless you cite file:line showing the origin cannot be changed or "
+                 "that the state it would handle is legitimate (put the citation in solution.why or the option's why_layer)" % rec0.get("layer"))
     for i, o in enumerate(opts):
         if o.get("name") != sol.get("recommended") and not (o.get("why_not") or "").strip():
             p.append("option %r is not recommended: say why not (why_not), especially a restore option, so the human can see it was weighed" % o.get("name"))

@@ -129,11 +129,12 @@ def good(tmp_path):
             {"name": "production data", "status": "not_checked", "note": "needs database access; tried: none available"}],
         "dates": [{"what": "change", "date": "2026-08-31", "kind": "commit"}, {"what": "first release tag", "date": "2026-10-09", "kind": "release"}],
         "bug": {"what": "usage rows no longer span the call", "cause": "one row at shutdown", "confidence": "medium", "where": [dict(ref, role="writer")],
+                "origin": dict(ref, why="the writer produces one row at shutdown, nothing earlier is wrong"),
                 "competing_explanations": ["the report sums durations"], "regression": {"is_regression": True, "commit": "abc", "previous_behaviour": "one row per response"}},
         "failure_modes": [{"text": "a failed shutdown post loses the session", "status": "possible", "evidence": [ref]}],
-        "solution": {"options": [{"name": "restore per-turn rows", "summary": "s", "trade_offs": "t", "risks": "r", "first_test": "a 394 s session spans 394 s", "restores_previous": True,
+        "solution": {"options": [{"name": "restore per-turn rows", "summary": "s", "trade_offs": "t", "risks": "r", "first_test": "a 394 s session spans 394 s", "layer": "origin", "restores_previous": True,
                                   "restores": "re-applies the per-response write from commit 37d513c30"},
-                                 {"name": "start anchor row", "summary": "s", "trade_offs": "t", "risks": "r", "first_test": "x", "why_not": "adds a new mechanism where an earlier one existed"}],
+                                 {"name": "start anchor row", "summary": "s", "trade_offs": "t", "risks": "r", "first_test": "x", "layer": "origin", "why_not": "adds a new mechanism where an earlier one existed"}],
                      "recommended": "restore per-turn rows", "why": "w", "decisions_for_human": ["pricing"]},
         "open_items": [{"question": "rows for org 775", "needs": "someone with data access", "tried": ["no database tool in the session"]}],
     }
@@ -417,3 +418,24 @@ def test_recommending_against_a_restore_needs_a_cited_reason(tmp_path):
     assert lint(p, tmp_path) == []
     q = good(tmp_path)                                           # recommending the restore needs no such citation
     assert lint(q, tmp_path) == []
+
+
+def test_the_origin_is_named_and_fixes_belong_at_it(tmp_path):
+    p = good(tmp_path)
+    p["bug"].pop("origin")
+    assert any("bug.origin must name" in x for x in lint(p, tmp_path))
+    p = good(tmp_path)
+    p["bug"]["origin"]["path"] = "ghost.py"
+    assert any("does not exist" in x for x in lint(p, tmp_path))
+    p = good(tmp_path)
+    p["solution"]["options"][1].pop("layer")
+    assert any("needs layer" in x for x in lint(p, tmp_path))
+    # recommending a downstream compensation needs a cited reason
+    p = good(tmp_path)
+    p["solution"]["options"][1]["layer"] = "downstream"
+    p["solution"]["recommended"] = "start anchor row"
+    p["solution"]["options"][0]["why_not"] = "usage.py:2 still posts the summed row, so restoring would bill twice"
+    p["solution"]["options"][1].pop("why_not")
+    assert any("not the origin" in x for x in lint(p, tmp_path))
+    p["solution"]["why"] = "the origin cannot change: usage.py:3 is generated code"
+    assert lint(p, tmp_path) == []
