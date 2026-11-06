@@ -1,0 +1,46 @@
+diff --git a/backend/ask_maestro/tests/test_gemini_vertex_wiring.py b/backend/ask_maestro/tests/test_gemini_vertex_wiring.py
+index 9718a207f..69bef29a5 100644
+--- a/backend/ask_maestro/tests/test_gemini_vertex_wiring.py
++++ b/backend/ask_maestro/tests/test_gemini_vertex_wiring.py
+@@ -18,6 +18,7 @@ Run with:
+ 
+ from __future__ import annotations
+ 
++import os
+ from types import SimpleNamespace
+ from unittest.mock import AsyncMock, MagicMock, patch
+ 
+@@ -56,10 +57,17 @@ _PLATFORM_SAFETY = {
+ }
+ 
+ 
++_AZURE_DEPLOYMENT_ENV = ("AZURE_GPT_5_1_DEPLOYMENT_NAME", "AZURE_GPT_4O_DEPLOYMENT_NAME")
++
++
+ @pytest.fixture(autouse=True)
+-def _clean_google_env(monkeypatch):
+-    for key in _GOOGLE_ENV:
++def _clean_llm_env(monkeypatch):
++    for key in (*_GOOGLE_ENV, *_AZURE_DEPLOYMENT_ENV):
+         monkeypatch.delenv(key, raising=False)
++    llm_keys = {f"LLM_{field}".upper() for field in LLMSettings.model_fields}
++    for key in list(os.environ):
++        if key.upper() in llm_keys:
++            monkeypatch.delenv(key, raising=False)
+ 
+ 
+ def _settings(**llm_overrides) -> SimpleNamespace:
+@@ -343,6 +351,13 @@ class TestStartupGate:
+         assert not wiring.llm_credentials_available(_settings(provider="openai"))
+         assert not wiring.llm_credentials_available(_settings(provider="anthropic"))
+ 
++    async def test_azure_blank_models_resolve_from_deployment(self, monkeypatch):
++        monkeypatch.setenv("AZURE_GPT_5_1_DEPLOYMENT_NAME", "azure-deploy-test")
++        settings = _settings(provider="azure_openai", supervisor_model="", worker_model="")
++        assert settings.llm.supervisor_model == "azure-deploy-test"
++        assert settings.llm.worker_model == "azure-deploy-test"
++        assert wiring.llm_credentials_available(settings) is True
++
+     async def test_server_lifespan_uses_the_gate(self):
+         from pathlib import Path
+ 

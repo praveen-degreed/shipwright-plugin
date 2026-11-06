@@ -29,20 +29,20 @@ h1{font-size:26px;margin:0 0 4px;letter-spacing:-.01em}
 .phases{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .ph{background:var(--card);border:1px solid var(--orch-b);border-radius:20px;padding:4px 11px;font-size:12px}
 .ph.gate{border-color:#c0392b;border-width:2px}.ph.human{background:#fff0c2;border-color:#d4a017}
-.sep{color:var(--mute)}
+.sep{color:var(--mute)}.new{outline:2px solid #2e86c1;outline-offset:1px}
 .legend{display:flex;gap:18px;flex-wrap:wrap;color:var(--mute);font-size:12px;margin:0 0 16px}
 .gaps{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin-top:20px}
 .gaps h3{margin:0 0 6px;font-size:14px}.gaps li{margin:3px 0}
 @media(max-width:800px){.grid2,.grid3{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 <h1>Shipwright architecture</h1>
-<div class="sub">Claude Code plugin for ticket-to-draft-PR delivery. Commit 9770f9e, 2026-11-05. Counts taken from the files.</div>
+<div class="sub">Claude Code plugin for ticket-to-draft-PR delivery. As of 2026-11-05, after the router, budget enforcement and prompt trim (commit 59b116b). Counts taken from the files.</div>
 <div class="legend"><span><i class="dot opus"></i>opus agent (7)</span><span><i class="dot sonnet"></i>sonnet agent (8)</span>
-<span>Request flows top to bottom. Gold = human step. Red outline = hard gate.</span></div>
+<span>Request flows top to bottom. Gold = human step. Red outline = hard gate. Blue outline = new since the first diagram.</span></div>
 
 <div class="layer L-entry"><h2>1. Entry points</h2><div class="row">
 <div class="box"><b>Terminal</b><small>say "shipwright PD-123"; prompt_hint routes to the ship skill</small></div>
-<div class="box"><b>shipwright-driver</b><small>headless runs, budget and time limits, checkpoints, answer, resume</small></div>
+<div class="box new"><b>shipwright-driver</b><small>headless runs, time limits, checkpoints, answer, resume. Enforces the route budget per leg: a spent budget becomes a <code>budget</code> checkpoint; only a named <code>--add-budget</code> continues it</small></div>
 <div class="box"><b>slack_bridge</b><small>optional; fails closed without approvers</small></div>
 <div class="box"><b>jira_listener</b><small>optional; fails closed without approvers</small></div></div></div>
 <div class="arrow">▼</div>
@@ -58,12 +58,13 @@ h1{font-size:26px;margin:0 0 4px;letter-spacing:-.01em}
 
 <div class="layer L-orch"><h2>3. Orchestration</h2>
 <div class="row" style="margin-bottom:10px">
-<div class="box"><b><i class="dot opus"></i>chief</b><small>runs the phases; interactive or headless; 13 KB prompt</small></div>
-<div class="box"><b>Risk tier</b><small>standard by default; small set only by a named human</small></div>
+<div class="box"><b><i class="dot opus"></i>chief</b><small>runs the phases; interactive or headless; 8.3 KB prompt (was 13.6 KB); epic and local-stack detail load as skills on demand</small></div>
+<div class="box new"><b>Router (route.py)</b><small>no model cost. Classes the ticket <code>trivial-safe</code> / <code>standard</code> / <code>high-risk</code> from positive evidence; records reasons, steps to run or skip, and a budget guide ($0.75 / $4 / $8). Escalate only upward</small></div>
+<div class="box"><b>Risk tier</b><small>router sets <code>small</code> only for a test or docs only scope (approve, scope hook and finish check enforce it); a human can set it too</small></div>
 <div class="box"><b>Human checkpoints</b><small>plan approval, access, skip-verify, PR</small></div></div>
 <div class="sh">Phase order (task.json state machine)</div>
 <div class="phases">
-<span class="ph">triage</span><span class="sep">›</span><span class="ph">research (opt-in)</span><span class="sep">›</span>
+<span class="ph new">route</span><span class="sep">›</span><span class="ph">triage (light or full)</span><span class="sep">›</span><span class="ph">research (opt-in)</span><span class="sep">›</span>
 <span class="ph">surface-map</span><span class="sep">›</span><span class="ph gate">plan + plan-reviewer</span><span class="sep">›</span>
 <span class="ph human">human approval</span><span class="sep">›</span><span class="ph">access</span><span class="sep">›</span>
 <span class="ph">test-first</span><span class="sep">›</span><span class="ph gate">implement + gates</span><span class="sep">›</span>
@@ -73,10 +74,11 @@ h1{font-size:26px;margin:0 0 4px;letter-spacing:-.01em}
 <div class="arrow">▼</div>
 
 <div class="grid2">
-<div class="layer L-skill"><h2>4. Skills (15)</h2>
+<div class="layer L-skill"><h2>4. Skills (17)</h2>
 <div class="sh">Understand</div><div class="row"><div class="box">triage</div><div class="box">research</div><div class="box">understand</div><div class="box">surface-map</div></div>
 <div class="sh">Plan and build</div><div class="row"><div class="box">plan</div><div class="box">implement</div><div class="box">angular-build</div><div class="box">dotnet-build</div><div class="box">sql-build</div><div class="box">python-build</div></div>
-<div class="sh">Verify and deliver</div><div class="row"><div class="box">blast-radius</div><div class="box">drift-check</div><div class="box">figma-verify</div><div class="box">pr-update</div><div class="box">ship (entry)</div></div></div>
+<div class="sh">Verify and deliver</div><div class="row"><div class="box">blast-radius</div><div class="box">drift-check</div><div class="box">figma-verify</div><div class="box">pr-update</div><div class="box">ship (entry)</div></div>
+<div class="sh">Loaded on demand</div><div class="row"><div class="box new">epic (program mode)</div><div class="box new">local-verify (local stack, acceptance tools)</div></div></div>
 <div class="layer L-agent"><h2>5. Agents (15)</h2>
 <div class="sh">Understand and plan</div><div class="row">
 <div class="box"><i class="dot opus"></i>rca</div><div class="box"><i class="dot opus"></i>claim-verifier</div><div class="box"><i class="dot opus"></i>researcher</div>
@@ -88,8 +90,9 @@ h1{font-size:26px;margin:0 0 4px;letter-spacing:-.01em}
 <div class="arrow">▼</div>
 
 <div class="layer L-core"><h2>6. Core and knowledge</h2><div class="grid3">
-<div class="box"><b>sw.py CLI (1,790 lines)</b><small>checkers (triage, research, surfaces, playbook), gates from real exit codes, conform, design-compare, epic, stack, pr</small></div>
-<div class="box"><b>taskstate.py</b><small>.shipwright/task.json: phases, unmet items, approvals</small></div>
+<div class="box"><b>sw.py CLI (1,845 lines)</b><small>checkers (triage, research, surfaces, playbook), gates from real exit codes, conform, design-compare, epic, stack, pr</small></div>
+<div class="box"><b>taskstate.py</b><small>.shipwright/task.json: phases, unmet items, approvals, route and light-route scope check</small></div>
+<div class="box new"><b>route.py (116 lines)</b><small>decide() and escalate(); writes each ticket's budget to the run folder for the driver (<code>budget.json</code>)</small></div>
 <div class="box"><b>Playbooks (4)</b><small>fe-workspace, Degreed, degreed-coach-builder, degreed-assistant: gates, rules, never-lists, local_env</small></div></div></div>
 <div class="arrow">▼</div>
 
@@ -102,7 +105,8 @@ h1{font-size:26px;margin:0 0 4px;letter-spacing:-.01em}
 
 <div class="gaps"><h3>Known gaps</h3><ul>
 <li>Never run on a real ticket with a real approver; every recorded run used a simulated approver.</li>
-<li>No per-agent cost telemetry. In the H2H-1 run, triage and planning cost $4.68 of $5.93 before the risk tier was chosen.</li>
-<li>7 of 15 agents run on opus, the main known cost lever.</li>
-<li>Never merges or deploys. No CI on this repo; sw.py is one large file.</li></ul></div>
+<li>Router measured on one ticket (H2H-1: $5.93 down to $0.88, same verifier result). The $0.75 / $4 / $8 budgets are initial guesses, and the cap applies per leg because <code>claude -p</code> reports cost only when a leg ends.</li>
+<li>No per-agent cost telemetry yet.</li>
+<li>The local stack runs and answers (verified for .NET and Python from main) but is not yet wired to a real task, and no user journey has run on it.</li>
+<li>7 of 15 agents run on opus. Never merges or deploys. No CI on this repo; sw.py is one large file.</li></ul></div>
 </div></body></html>

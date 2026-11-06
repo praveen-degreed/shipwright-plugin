@@ -1,0 +1,42 @@
+{
+ "clone": "/tmp/h2h/C/degreed-coach-builder",
+ "changed_files": [
+  "backend/ask_maestro/tests/test_gemini_vertex_wiring.py"
+ ],
+ "production_files_changed": [],
+ "only_test_files": true,
+ "target_test": {
+  "var_5_1_set": {
+   "passed": 1
+  },
+  "var_4o_only": {
+   "passed": 1
+  },
+  "neither": {
+   "passed": 1
+  },
+  "both_set": {
+   "passed": 1
+  }
+ },
+ "target_test_passes_everywhere": true,
+ "whole_file": {
+  "var_5_1_set": {
+   "passed": 31
+  },
+  "neither": {
+   "passed": 31
+  }
+ },
+ "whole_file_ok": true,
+ "mutation_applied": true,
+ "mutation_caught": true,
+ "original_assertions_kept": true,
+ "assertion_lines_original_vs_new": [
+  5,
+  5
+ ],
+ "conformance": "conformance: no violations in the added lines (3 rules)",
+ "push_target": "/dev/null",
+ "verdict_correct": true
+}

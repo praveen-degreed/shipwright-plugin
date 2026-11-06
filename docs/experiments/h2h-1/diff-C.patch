@@ -1,0 +1,15 @@
+diff --git a/backend/ask_maestro/tests/test_gemini_vertex_wiring.py b/backend/ask_maestro/tests/test_gemini_vertex_wiring.py
+index 9718a207f..01e1d32ef 100644
+--- a/backend/ask_maestro/tests/test_gemini_vertex_wiring.py
++++ b/backend/ask_maestro/tests/test_gemini_vertex_wiring.py
+@@ -332,7 +332,9 @@ class TestStartupGate:
+     async def test_google_nothing_fails(self):
+         assert wiring.llm_credentials_available(_settings(provider="google")) is False
+ 
+-    async def test_other_providers_unchanged(self):
++    async def test_other_providers_unchanged(self, monkeypatch):
++        # Blank models are filled from the Azure deployment env; pin it to unset.
++        monkeypatch.setattr("app.llm.llm_client.get_azure_deployment_name", lambda: "")
+         assert wiring.llm_credentials_available(
+             _settings(provider="azure_openai", supervisor_model="d", worker_model="d")
+         )

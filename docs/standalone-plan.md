@@ -53,7 +53,7 @@ Done when: a `small` ticket has one human stop (the PR) and a `standard` one has
 ## C. Standalone setup
 `shipwright setup` (and `doctor`, read-only):
 1. Repos: check Degreed, fe-workspace, degreed-coach-builder, degreed-assistant per playbook. Missing: ask where it is or whether to clone (needs the user's GitHub access); never clone silently.
-2. Tools: Python, .NET 8, PowerShell and psake, `gh`, Jira CLI, Docker or colima, Node via fnm.
+2. Tools: Python, .NET 8, PowerShell and psake, `gh`, Jira CLI, Docker or colima, Node via fnm, `agent-browser`, and Playwright with Chromium for journey verification (see `docs/journey-verification.md`). Setup checks each one, says what is missing and what installing it changes (Playwright's browsers are a large download), and installs only after the user says yes, with a pinned version. It never installs silently.
 3. Credentials: check that they exist and work (GitHub token with SSO and a package feed, `az` login, Azure OpenAI keys, optional `LIVEKIT_*`); never read or print values. Tell the user the exact step for anything missing.
 4. `local-stack`: locate the ai_native checkout or clone a **pinned commit**; vendor it only with the owner's permission.
 5. Build or refresh the knowledge packs (D) and run a stack smoke test (A).

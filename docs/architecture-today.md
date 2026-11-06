@@ -1,4 +1,4 @@
-# Shipwright architecture, as of commit 9770f9e (2026-11-05)
+# Shipwright architecture, as of commit 59b116b (2026-11-05)
 
 Generated from the files in `plugins/shipwright/`, not from memory. Mermaid renders on GitHub.
 
@@ -27,8 +27,8 @@ flowchart TB
     TS["taskstate.py: .shipwright/task.json state machine"]
   end
 
-  subgraph Skills["Skills (15)"]
-    SK["ship (entry), triage, research, understand, surface-map, plan, implement, angular-build, dotnet-build, sql-build, python-build, blast-radius, drift-check, figma-verify, pr-update"]
+  subgraph Skills["Skills (17)"]
+    SK["ship (entry), triage, research, understand, surface-map, plan, implement, angular-build, dotnet-build, sql-build, python-build, blast-radius, drift-check, figma-verify, pr-update, epic, local-verify"]
   end
 
   subgraph Agents["Agents (15)"]
@@ -36,6 +36,7 @@ flowchart TB
     AG["14 specialists, see section 3"]
   end
 
+  RT["Router route.py: class, steps, budget"]
   PB["Playbooks (4): fe-workspace, Degreed, degreed-coach-builder, degreed-assistant"]
   EXT["External: Jira CLI, Figma, git/gh, local-stack, ai_native test skills"]
 
@@ -49,6 +50,9 @@ flowchart TB
   AG --> SW
   SW <--> TS
   SW --> PB
+  CH --> RT
+  RT --> SW
+  D -. "route budget per leg" .-> RT
   H3 & H4 & H5 & H6 --> TS
   SW --> EXT
 ```
@@ -57,20 +61,20 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-  A[triage] --> B[research, opt-in] --> C[surface-map] --> D["plan + plan-reviewer gate"]
+  R[route] --> A[triage: light or full] --> B[research, opt-in] --> C[surface-map] --> D["plan + plan-reviewer gate"]
   D --> E[access] --> F[test-first] --> G["implement + gates"]
   G --> H["verify-api / verify-ui"] --> I[design-check] --> J[ux-review]
   J --> K[blast-radius] --> L[review] --> M[finish] --> N[handoff]
   D -. "human approval checkpoint" .-> D
 ```
 
-Risk tier `small` (named human only) drops only the plan-reviewer requirement.
+The router sets class and tier before any step is paid for. `small` is set by the router only for a test or docs only scope (enforced by approve, the scope hook and the finish check), or by a named human; it drops the plan-reviewer requirement and the heavy triage.
 
 ## 3. Agents (15) with model and tools
 
 | Agent | Model | Tools | Phase / job |
 |---|---|---|---|
-| chief | opus | Agent, Read, Grep, Glob, Bash, Write | Orchestrates all phases; 13 KB prompt |
+| chief | opus | Agent, Read, Grep, Glob, Bash, Write | Orchestrates all phases; 8.3 KB prompt |
 | rca | opus | read-only + Bash | Root cause in triage |
 | claim-verifier | opus | read-only + Bash | Independently checks triage claims |
 | researcher | opus | read-only + Bash + Web | Opt-in research |
@@ -98,6 +102,7 @@ Risk tier `small` (named human only) drops only the plan-reviewer requirement.
 | Build | implement, angular-build, dotnet-build, sql-build, python-build |
 | Verify | figma-verify, blast-radius, drift-check |
 | Deliver | pr-update |
+| On demand | epic (program mode), local-verify (local stack, acceptance tools) |
 
 ## 5. Tools and scripts
 
@@ -105,6 +110,7 @@ Risk tier `small` (named human only) drops only the plan-reviewer requirement.
 |---|---|
 | `bin/shipwright` | Wrapper for `sw.py` |
 | `bin/shipwright-driver` | Wrapper for `swdriver.py` (also `slack`, `jira`) |
+| `route.py` | The router: `decide()` and `escalate()`; records each ticket's budget in the run folder |
 | `sw.py` | triage/research/pack/surface/playbook checkers; `task` subcommands (gates, criteria-check, review, handoff, pr, pr-update ...); `conform`, `design-compare`, `epic`, `stack`, `delivery`, `lesson`, `profile`, `repos`, `checkpoint` |
 | `taskstate.py` | Task state, unmet-item computation, phase blocks |
 | `swdriver.py` | Headless chief runs: start, answer, resume, tail, watch, epic run |
@@ -126,5 +132,6 @@ Risk tier `small` (named human only) drops only the plan-reviewer requirement.
 
 - Never run on a real ticket with a real approver; all recorded runs used `sim-approver`.
 - No per-agent cost telemetry; cost can't be attributed inside a leg.
-- Expensive triage runs before the risk tier is chosen (H2H-1: $4.68 of $5.93).
-- No CI on this repo; `sw.py` is a 1,790-line single file.
+- Router measured on one ticket only (H2H-1: $5.93 to $0.88). Budgets ($0.75 / $4 / $8) are initial guesses; the cap applies per leg.
+- Local stack verified for .NET and Python from main, but not yet wired to a real task.
+- No CI on this repo; `sw.py` is a 1,845-line single file.
