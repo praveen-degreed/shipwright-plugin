@@ -36,7 +36,7 @@ h1{font-size:26px;margin:0 0 4px;letter-spacing:-.01em}
 @media(max-width:800px){.grid2,.grid3{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 <h1>Shipwright architecture</h1>
-<div class="sub">Claude Code plugin for ticket-to-draft-PR delivery. As of 2026-11-05, after the router, budget enforcement and prompt trim (commit 59b116b). Counts taken from the files.</div>
+<div class="sub">Claude Code plugin for ticket-to-draft-PR delivery. As of 2026-11-06, after the router, budget enforcement, prompt trim, autonomous investigate mode, scout, capability index and benchmark. Counts taken from the files.</div>
 <div class="legend"><span><i class="dot opus"></i>opus agent (7)</span><span><i class="dot sonnet"></i>sonnet agent (8)</span>
 <span>Request flows top to bottom. Gold = human step. Red outline = hard gate. Blue outline = new since the first diagram.</span></div>
 
@@ -74,11 +74,11 @@ h1{font-size:26px;margin:0 0 4px;letter-spacing:-.01em}
 <div class="arrow">▼</div>
 
 <div class="grid2">
-<div class="layer L-skill"><h2>4. Skills (17)</h2>
+<div class="layer L-skill"><h2>4. Skills (18)</h2>
 <div class="sh">Understand</div><div class="row"><div class="box">triage</div><div class="box">research</div><div class="box">understand</div><div class="box">surface-map</div></div>
 <div class="sh">Plan and build</div><div class="row"><div class="box">plan</div><div class="box">implement</div><div class="box">angular-build</div><div class="box">dotnet-build</div><div class="box">sql-build</div><div class="box">python-build</div></div>
 <div class="sh">Verify and deliver</div><div class="row"><div class="box">blast-radius</div><div class="box">drift-check</div><div class="box">figma-verify</div><div class="box">pr-update</div><div class="box">ship (entry)</div></div>
-<div class="sh">Loaded on demand</div><div class="row"><div class="box new">epic (program mode)</div><div class="box new">local-verify (local stack, acceptance tools)</div></div></div>
+<div class="sh">Loaded on demand</div><div class="row"><div class="box new">investigate (autonomous, read-only)</div><div class="box new">epic (program mode)</div><div class="box new">local-verify (local stack, acceptance tools)</div></div></div>
 <div class="layer L-agent"><h2>5. Agents (15)</h2>
 <div class="sh">Understand and plan</div><div class="row">
 <div class="box"><i class="dot opus"></i>rca</div><div class="box"><i class="dot opus"></i>claim-verifier</div><div class="box"><i class="dot opus"></i>researcher</div>
