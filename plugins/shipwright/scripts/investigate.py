@@ -340,6 +340,109 @@ def lint_proposal(r: dict, roots: dict, check_ref) -> list:
     return p
 
 
+VERDICTS = ("already_delivered", "partial", "new", "inventory_only")
+REQUEST_KINDS = ("feature", "task", "analysis")
+CHANGE_SOURCES = ("code", "git history", "route trace")
+
+
+def lint_change(r: dict, roots: dict, check_ref, lint_surfaces) -> list:
+    """A developer's first proposal for a feature, task or 'what is available' check: what already exists, what depends on what, what to change, what to verify.
+    Empty means it may go to the human. Surfaces and work items reuse the surface-map checker (paths and citations verified on disk)."""
+    p = []
+    if not isinstance(r, dict):
+        return ["the proposal must be a JSON object"]
+    for f in ("ticket", "summary"):
+        if not r.get(f):
+            p.append("missing %r" % f)
+    if r.get("request_kind") not in REQUEST_KINDS:
+        p.append("request_kind must be %s" % " | ".join(REQUEST_KINDS))
+    v = r.get("verdict")
+    if v not in VERDICTS:
+        p.append("verdict must be %s: is what the request asks already there?" % " | ".join(VERDICTS))
+    seen = {c.get("name"): c for c in r.get("repos_considered") or [] if isinstance(c, dict)}
+    for name in CODE_REPOS:
+        c = seen.get(name)
+        if not c or c.get("status") not in ("read", "not_read") or not (c.get("note") or "").strip():
+            p.append("repos_considered must say for %s: read, or not_read with why it is not on this request's path" % name)
+    src = {s.get("name"): s for s in r.get("evidence_sources") or [] if isinstance(s, dict)}
+    for need in CHANGE_SOURCES:
+        s = src.get(need)
+        if not s or s.get("status") not in ("checked", "not_checked") or not (s.get("note") or "").strip():
+            p.append("evidence_sources must say whether %r was checked, with a note (for not_checked: why)" % need)
+    avail = r.get("available") or []
+    for i, a in enumerate(avail):
+        if a.get("status") not in ("delivered", "partial") or not (a.get("what") or "").strip():
+            p.append("available %d needs what and status delivered|partial" % i)
+        p += check_ref(a, roots, "available %d" % i)
+    gaps = [g for g in r.get("gaps") or [] if str(g).strip()]
+    surfaces = r.get("surfaces") or []
+    if v == "already_delivered":
+        if not any(a.get("status") == "delivered" for a in avail):
+            p.append("already_delivered needs at least one cited available entry with status delivered, in the repo that does the work")
+        if gaps:
+            p.append("already_delivered but gaps are listed: that is partial")
+    elif v == "inventory_only":
+        if not avail:
+            p.append("inventory_only needs the available list: what exists, cited")
+        if surfaces:
+            p.append("inventory_only lists changes: if the request asks for changes the verdict is partial or new")
+    elif v in ("partial", "new"):
+        if v == "partial" and not avail:
+            p.append("partial needs the available list: what already exists, cited")
+        if v == "new" and not [t for t in r.get("searched") or [] if str(t).strip()]:
+            p.append("new needs `searched`: the terms you looked for to be sure it does not already exist (shipwright scout shows what it searched)")
+        if not gaps:
+            p.append("%s needs gaps: what the request needs that is not there" % v)
+        if not surfaces:
+            p.append("%s needs the list of changes (surfaces): each file to modify or create, in which repo, and why" % v)
+    deps = r.get("dependencies") or []
+    if not deps and not (r.get("dependencies_note") or "").strip():
+        p.append("dependencies: list what this depends on and what depends on it (callers, consumers, settings, other repos), cited, or say in dependencies_note what you checked and found none")
+    for i, d in enumerate(deps):
+        if not (d.get("relation") or "").strip() or not (d.get("why") or "").strip():
+            p.append("dependency %d needs relation and why" % i)
+        p += check_ref(d, roots, "dependency %d" % i)
+    if v in ("partial", "new") and not [a for a in r.get("verify_areas") or [] if (a.get("area") or "").strip() and (a.get("how") or "").strip()]:
+        p.append("verify_areas: list what must be verified after the change (existing behaviour that could break, the new behaviour), each with how")
+    if surfaces or r.get("work_items") or r.get("open_questions"):
+        for msg in lint_surfaces(r, roots):
+            if "no surfaces" in msg and v in ("already_delivered", "inventory_only"):
+                continue
+            p.append(msg)
+    for i, q in enumerate(r.get("open_items") or []):
+        if not (q.get("question") or "").strip() or not (q.get("needs") or "").strip():
+            p.append("open item %d needs a question and who or what can answer it" % i)
+        if not q.get("tried"):
+            p.append("open item %d lists nothing that was tried: look it up first, ask only what that could not answer" % i)
+    return p
+
+
+def render_change(r: dict) -> str:
+    def ref(x):
+        return "%s:%s%s" % (x.get("repo"), x.get("path"), ":%s" % x["line"] if x.get("line") else "")
+
+    L = ["# %s: change proposal (%s)" % (r.get("ticket"), r.get("verdict")), "", r.get("summary", ""), ""]
+    L += ["## What is already there"] + (["- [%s] %s  (%s)%s" % (a.get("status"), a.get("what"), ref(a), " - " + a["note"] if a.get("note") else "") for a in r.get("available") or []] or ["- nothing found; searched: " + ", ".join(r.get("searched") or [])])
+    if r.get("gaps"):
+        L += ["", "## What the request needs that is not there"] + ["- %s" % g for g in r["gaps"]]
+    L += ["", "## Dependencies (areas to verify before and after)"] + (["- %s %s: %s" % (d.get("relation"), ref(d), d.get("why")) for d in r.get("dependencies") or []] or ["- " + (r.get("dependencies_note") or "")])
+    if r.get("surfaces"):
+        L += ["", "## Proposed changes"]
+        for i, s in enumerate(r["surfaces"]):
+            L.append("%d. [%s] %s `%s` in %s: %s" % (i, s.get("layer"), s.get("change"), s.get("path"), s.get("repo"), s.get("why")))
+    if r.get("work_items"):
+        L += ["", "## Work items and order"] + ["- %s: %s (surfaces %s; after %s)" % (w.get("id"), w.get("title"), w.get("surfaces"), ", ".join(w.get("depends_on") or []) or "nothing") for w in r["work_items"]]
+    if r.get("verify_areas"):
+        L += ["", "## What to verify"] + ["- %s: %s" % (a.get("area"), a.get("how")) for a in r["verify_areas"]]
+    qs = r.get("open_questions") or []
+    if qs:
+        L += ["", "## Open questions"] + ["- %s %s" % (q.get("question"), "(for you)" if q.get("ask_human") else "(answered from code: %s)" % q.get("answer")) for q in qs]
+    L += ["", "## Open items (could not be found out without a person)"] + (["- %s (needs: %s; tried: %s)" % (q.get("question"), q.get("needs"), "; ".join(q.get("tried") or [])) for q in r.get("open_items") or []] or ["- none"])
+    L += ["", "## Evidence sources"] + ["- %s: **%s**, %s" % (s.get("name"), s.get("status"), s.get("note")) for s in r.get("evidence_sources") or []]
+    L += ["", "## Repos considered"] + ["- %s: **%s**, %s" % (c.get("name"), c.get("status"), c.get("note")) for c in r.get("repos_considered") or []]
+    return "\n".join(L) + "\n"
+
+
 def render(r: dict) -> str:
     L = ["# %s: findings, bug proposal and solution proposal" % r.get("ticket"), "", r.get("summary", ""), ""]
     L += ["## Findings"]
@@ -380,7 +483,7 @@ def render(r: dict) -> str:
 
 
 # ---------------------------------------------------------------- command line
-def main(a: list, check_ref, find_repos) -> int:
+def main(a: list, check_ref, find_repos, lint_surfaces=None) -> int:
     def arg(flag, default=None):
         return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
 
@@ -428,12 +531,15 @@ def main(a: list, check_ref, find_repos) -> int:
             roots.setdefault(d.name, str(d))
         for n, pth in find_repos().items():
             roots.setdefault(n, pth)
-        p = lint_proposal(r, roots, check_ref)
+        if isinstance(r, dict) and r.get("kind") == "change":
+            p = lint_change(r, roots, check_ref, lint_surfaces or (lambda *_: []))
+        else:
+            p = lint_proposal(r, roots, check_ref)
         if p:
             print("proposal not accepted:\n- " + "\n- ".join(p), file=sys.stderr)
             return 1
         out = f.with_suffix(".md")
-        out.write_text(render(r))
+        out.write_text(render_change(r) if r.get("kind") == "change" else render(r))
         print("proposal accepted; written %s" % out)
         return 0
     print("usage: shipwright checkout|lookup|proposal ...", file=sys.stderr)

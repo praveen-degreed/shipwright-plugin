@@ -1842,7 +1842,7 @@ def main(argv: list) -> int:
         if a[:1] in (["checkout"], ["lookup"]) or a[:2] == ["proposal", "check"]:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import investigate
-            return investigate.main(a, _check_ref, find_repos)
+            return investigate.main(a, _check_ref, find_repos, lint_surfaces)
         if a[:1] == ["trace"]:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import routemap

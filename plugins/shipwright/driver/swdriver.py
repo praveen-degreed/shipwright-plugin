@@ -41,7 +41,8 @@ HEADLESS = (
 
 
 INVESTIGATE = (
-    "Investigate Jira ticket {key} on your own and finish with ONE report: findings, a bug proposal and a solution proposal. Use the shipwright:investigate skill. "
+    "Investigate Jira ticket {key} on your own and finish with ONE report: findings and a proposal. For a bug: a bug proposal and a solution proposal. For a feature, a task, or a request to check what is available: a change proposal, "
+    "the list of changes a developer would propose first (what already exists, what depends on what, what to change, what to verify). Use the shipwright:investigate skill. "
     "This is autonomous and read-only: change no repo file, make no branch, no worktree, no pull request, and write nothing to Jira, Confluence or Slack. "
     "Do not stop to ask the human anything. Look things up yourself: `shipwright checkout NAME` gives a read-only checkout of any repo (it clones from GitHub if there is no local copy; "
     "`shipwright checkout search TERM` finds a repo), `shipwright lookup release|history|before` answers release and history questions, and the route map traces a request across repos. "

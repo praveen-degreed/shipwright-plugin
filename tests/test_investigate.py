@@ -473,3 +473,104 @@ def test_scout_lists_recent_changes_to_the_top_files(repo, tmp_path):
     r, bad = repo
     text = sc.brief("the build_usage_payloads flush is wrong", {"svc": str(r)}, with_routes=False)
     assert "Recent changes to the top files" in text
+
+
+# ------------------------------------------------------------------ change proposals (feature, task, check what is available)
+def change(tmp_path, **kw):
+    (tmp_path / "svc" / "app").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "svc" / "app" / "ctx.py").write_text("a\nb\nc\nd\n")
+    (tmp_path / "svc" / "app" / "api.py").write_text("x\ny\nz\n")
+    ref = {"repo": "svc", "path": "app/ctx.py", "line": 2}
+    r = {"kind": "change", "ticket": "FEAT-1", "summary": "team context for Maestro", "request_kind": "feature", "verdict": "partial",
+         "repos_considered": [{"name": n, "status": "read" if n == "svc" else "not_read", "note": "on the path" if n == "svc" else "no call crosses to it"} for n in inv.CODE_REPOS],
+         "evidence_sources": [{"name": n, "status": "checked", "note": "read it"} for n in inv.CHANGE_SOURCES],
+         "available": [dict(ref, what="the team context hydrator", status="delivered")], "gaps": ["direct reports are not included"],
+         "dependencies": [dict(ref, relation="called_by", why="the prompt builder reads it")],
+         "surfaces": [{"layer": "api", "repo": "svc", "path": "app/ctx.py", "change": "modify", "why": "add direct reports", "cite": {"path": "app/ctx.py", "line": 2}},
+                      {"layer": "test", "repo": "svc", "path": "app/test_new.py", "change": "create", "why": "cover it"}],
+         "work_items": [{"id": "W1", "title": "add direct reports", "surfaces": [0, 1], "depends_on": []}],
+         "verify_areas": [{"area": "existing team context output", "how": "run the prompt builder tests"}]}
+    r.update(kw)
+    return r
+
+
+def lint_c(p, tmp_path):
+    return inv.lint_change(p, {"svc": str(tmp_path / "svc")}, sw._check_ref, sw.lint_surfaces)
+
+
+def test_a_complete_change_proposal_is_accepted_and_renders(tmp_path):
+    p = change(tmp_path)
+    assert lint_c(p, tmp_path) == []
+    md = inv.render_change(p)
+    assert "What is already there" in md and "Proposed changes" in md and "What to verify" in md and "direct reports" in md
+
+
+@pytest.mark.parametrize("mutate,expect", [
+    (lambda p: p.pop("verdict"), "verdict must be"),
+    (lambda p: p.update(request_kind="epic"), "request_kind"),
+    (lambda p: p["repos_considered"].pop(), "repos_considered must say"),
+    (lambda p: p["evidence_sources"].pop(), "evidence_sources must say"),
+    (lambda p: p["available"][0].update(path="ghost.py"), "does not exist"),
+    (lambda p: p.update(gaps=[]), "needs gaps"),
+    (lambda p: p.update(surfaces=[], work_items=[]), "needs the list of changes"),
+    (lambda p: p.update(dependencies=[]), "dependencies: list what this depends on"),
+    (lambda p: p["dependencies"][0].pop("why"), "needs relation and why"),
+    (lambda p: p.update(verify_areas=[]), "verify_areas"),
+    (lambda p: p["surfaces"][0].update(path="app/nope.py"), "does not exist"),
+    (lambda p: p["surfaces"][1].update(path="app/api.py"), "already exists"),
+    (lambda p: p["work_items"][0].update(depends_on=["W9"]), "depends on W9"),
+    (lambda p: p.update(open_items=[{"question": "q", "needs": "someone", "tried": []}]), "lists nothing that was tried"),
+])
+def test_each_change_proposal_rule_fires(tmp_path, mutate, expect):
+    p = change(tmp_path)
+    mutate(p)
+    assert any(expect in x for x in lint_c(p, tmp_path)), lint_c(p, tmp_path)
+
+
+def test_already_delivered_needs_cited_evidence_and_no_gaps_and_no_changes_are_required(tmp_path):
+    p = change(tmp_path, verdict="already_delivered", gaps=[], surfaces=[], work_items=[], verify_areas=[])
+    assert lint_c(p, tmp_path) == []
+    p["available"] = []
+    assert any("already_delivered needs at least one cited" in x for x in lint_c(p, tmp_path))
+    p = change(tmp_path, verdict="already_delivered", surfaces=[], work_items=[], verify_areas=[])           # gaps left in
+    assert any("that is partial" in x for x in lint_c(p, tmp_path))
+
+
+def test_inventory_only_and_new_have_their_own_rules(tmp_path):
+    inv_ok = change(tmp_path, verdict="inventory_only", request_kind="analysis", gaps=[], surfaces=[], work_items=[], verify_areas=[])
+    assert lint_c(inv_ok, tmp_path) == []
+    inv_bad = change(tmp_path, verdict="inventory_only", request_kind="analysis", gaps=[], verify_areas=[])  # still lists changes
+    assert any("lists changes" in x for x in lint_c(inv_bad, tmp_path))
+    new = change(tmp_path, verdict="new", available=[])
+    assert any("needs `searched`" in x for x in lint_c(new, tmp_path))
+    new["searched"] = ["team context", "teamcontext"]
+    assert lint_c(new, tmp_path) == []
+
+
+def test_cli_checks_a_change_proposal_and_writes_markdown(tmp_path):
+    p = change(tmp_path)
+    f = tmp_path / "change.json"
+    f.write_text(json.dumps(p))
+    env = dict(os.environ, SHIPWRIGHT_HOME=str(tmp_path / "h"))
+    ok = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "proposal", "check", str(f), "--root", "svc=%s" % (tmp_path / "svc")], capture_output=True, text=True, env=env)
+    assert ok.returncode == 0 and "Proposed changes" in (tmp_path / "change.md").read_text(), ok.stderr
+    p["verdict"] = "nonsense"
+    f.write_text(json.dumps(p))
+    bad = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "proposal", "check", str(f), "--root", "svc=%s" % (tmp_path / "svc")], capture_output=True, text=True, env=env)
+    assert bad.returncode == 1 and "verdict must be" in bad.stderr
+
+
+def test_plain_language_requests_are_searched_with_name_variants(tmp_path):
+    text = "# FEAT-1: Maestro needs access to team context\n\nAs a learner I want Maestro to know about my team so it can answer questions about my team."
+    terms = sc.extract_terms(text)
+    tc = [t for t in terms if t.startswith("team context")]
+    assert tc and set(tc[0].split("|")) == {"team context", "teamcontext", "team_context", "team-context"}
+    r = tmp_path / "svc"
+    r.mkdir()
+    git(r, "init", "-q", "-b", "main")
+    (r / "TeamContext.cs").write_text("class TeamContext {}\n")
+    (r / "unrelated.py").write_text("x = 1\n")
+    git(r, "add", "."); git(r, "commit", "-qm", "x")
+    brief = sc.brief(text, {"svc": str(r)}, with_routes=False)
+    assert "`TeamContext.cs`" in brief and "unrelated.py" not in brief            # found by a request written in plain words
+    assert "team context" in brief.split("Terms searched:")[1].split("\n")[0]

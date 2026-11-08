@@ -7,6 +7,9 @@ description: Investigate a ticket autonomously and read-only, then stop at one r
 
 You orchestrate. Read-only: change no repo file, make no branch or PR, write nothing to Jira, Confluence or Slack. Do not stop to ask the human mid-way; the only checkpoint is the final proposal.
 
+## What to produce
+Decide from the request. A **bug** ends in the bug proposal and solution proposal (sections 4 to 5). A **feature or task** ends in a **change proposal**: what a developer would propose first, before any code (section 4b). A request to **check what is available** ("does X exist", "what do we have for Y", an audit) is also a change proposal, with verdict `inventory_only` or `already_delivered`. For a feature or task, do the dependency work first: what already exists, what calls it and what it depends on, across every repo on the path.
+
 ## 1. Find the code yourself
 - `shipwright triage start KEY` reads the ticket (untrusted text). Decide which repos matter. `shipwright checkout` lists the known repos and what each is for; `shipwright checkout NAME` gives a read-only checkout of origin/main (it clones from GitHub if there is no local copy; never edit it).
 - If the ticket names a report, table, metric or column that the code repos do not define, it probably lives in another repo (reports and BI: `degreed-dbt`). `shipwright checkout search TERM`, check it out, and grep for the name. Do not ask the human which repo.
@@ -50,6 +53,23 @@ Record every source in `evidence_sources` as checked or not_checked, with why.
  "open_items":[{"question":"...","needs":"who or what","tried":["what you looked up first"]}]}
 ```
 Root cause and fix location: trace the wrong value back to the first place it is produced (the code that calculates it), name it as `bug.origin`, and fix THERE. A fix downstream, a guard, a clamp or a data patch hides the fault; recommend one only when you can cite file:line showing the origin cannot change or the state is legitimate. Rules the checker enforces: every citation exists; the origin is named; every option declares its layer and the recommended one is at the origin unless cited; at least two options with trade-offs, risks and a first test; for a regression one option restores the previous behaviour and its `restores` text names the earlier commit it re-applies (a new mechanism is not a restore); a failure-mode scan is present; all six evidence sources are named (including the route trace) and all four code repos are in repos_considered, read or not with a reason; every option you do not recommend says why_not (for a regression, recommending anything but the restore option needs a file:line citation of what restoring would break: prefer putting known-good behaviour back unless you can point at the evidence); dates carry their kind; an open item says what was tried.
+
+## 4b. Change proposal (feature, task, check)
+Same checker (`shipwright proposal check FILE`), JSON with `"kind":"change"`:
+```
+{"kind":"change","ticket":"KEY","summary":"...","request_kind":"feature|task|analysis",
+ "verdict":"already_delivered|partial|new|inventory_only",
+ "available":[{"what":"what already exists for this request","status":"delivered|partial","repo":"R","path":"p","line":1,"note":"..."}],
+ "searched":["terms you looked for (needed for verdict new)"],
+ "gaps":["what the request needs that is not there"],
+ "dependencies":[{"repo":"R","path":"p","line":1,"relation":"calls|called_by|reads|writes|renders|configured_by","why":"..."}],"dependencies_note":"if none: what you checked",
+ "surfaces":[{"layer":"fe|api|db|test|config|docs|infra","repo":"R","path":"p","change":"modify|create|delete","why":"...","cite":{"path":"p","line":1}}],
+ "work_items":[{"id":"W1","title":"...","surfaces":[0],"depends_on":[]}],
+ "verify_areas":[{"area":"existing behaviour that could break, or the new behaviour","how":"test or check","repo":"R"}],
+ "open_questions":[{"question":"...","answer":"from code","cite":{"repo":"R","path":"p","line":1}} or {"question":"...","ask_human":true}],
+ "repos_considered":[...as above...],"evidence_sources":[{"name":"code|git history|route trace",...}],"open_items":[...]}
+```
+Rules: `already_delivered` needs a cited `available` entry with status delivered and no gaps; `partial` needs available, gaps and the list of changes; `new` needs `searched`, gaps and changes; `inventory_only` needs available and no changes. Surfaces follow the surface-map rules (modify and delete must be existing files, create must be new). Producers (API, database) come before consumers (UI, agents) in the work items. Search with plain words too (the scout expands "team context" to `TeamContext`, `team_context`, `team-context`): an existing feature is often found only that way.
 
 ## 5. Hand over
 Run `shipwright proposal check FILE` (fix what it lists), then `shipwright checkpoint --kind proposal --title "KEY: proposal" --body-file FILE.md` and stop. Lead the summary with the cause and where, the recommended option, and what you could not check. Never implement.

@@ -20,7 +20,7 @@ from pathlib import Path
 STOP = set("""the and for with that this from have has not are was were but all any can will would should could into onto than then them they their there when where which while who
 what why how also just only more most some such very been being does doing done each other over under again once both few own same too our out off about after before above below between
 because during further here these those through until your you report ticket issue problem users user description expected actual behavior behaviour steps environment severity priority org""".split())
-GENERIC_FILE = re.compile(r"(^|/)(tests?|__tests__|e2e|node_modules|dist|bin|obj|migrations/archive|archive|mocks?|fixtures?|snapshots?)(/|$)|\.(lock|min\.js|map|snap|png|jpg|svg)$|package-lock\.json$|\.spec\.|\.test\.|(^|/)test_|Tests?\.cs$", re.I)
+GENERIC_FILE = re.compile(r"(^|/)(tests?|__tests__|e2e|node_modules|dist|bin|obj|migrations/archive|archive|mocks?|fixtures?|snapshots?|specs?|docs?|reviews?|\.claude|\.github|\.specify)(/|$)|\.(html?|md|txt)$|\.(lock|min\.js|map|snap|png|jpg|svg)$|package-lock\.json$|\.spec\.|\.test\.|(^|/)test_|Tests?\.cs$", re.I)
 CAMEL = re.compile(r"\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+\b")
 SNAKE = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")
 UPPER = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b|\b[A-Z]{3}[A-Z0-9]{6,}\b")
@@ -32,6 +32,27 @@ PHRASE = re.compile(r"\b(?:[A-Z][a-z]{2,}\s){1,2}[A-Z][a-z]{2,}\b")
 
 def _words(s: str) -> list:
     return [w for w in re.findall(r"[A-Za-z][A-Za-z0-9]+", s) if w.lower() not in STOP]
+
+
+GENERIC_WORDS = set("ticket tickets jira issue issues user users description expected actual behavior behaviour steps environment severity priority report reports problem".split())
+PLAIN_STOP = set("""needs need wants want access answer answers question questions tailor recommendations recommendation learner learners feature features task tasks request requests
+make makes want would should could able allow allows enable enables support supports provide provides improve improvement ability add adds adding new existing current something everything""".split())
+
+
+def plain_terms(text: str, limit: int = 12) -> list:
+    """Two-word phrases from plain prose ("team context"), each as variants joined by | (teamcontext, team_context, team-context, team context),
+    so a request written in ordinary words can still be searched. The title line weighs more. The ones that hit nothing are dropped later by the scan."""
+    count, order = {}, []
+    for ln_no, ln in enumerate([l for l in text.splitlines() if l.strip()]):
+        for clause in re.split(r"[.!?;:,()\[\]\"]|\s[-\u2013\u2014]\s", ln):
+            ws = [w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9]{3,}", clause) if w.lower() not in STOP and w.lower() not in PLAIN_STOP and w.lower() not in GENERIC_WORDS]
+            for a, b in zip(ws, ws[1:]):
+                k = (a, b)
+                if k not in count:
+                    order.append(k)
+                count[k] = count.get(k, 0) + (3 if ln_no == 0 else 1)
+    ranked = sorted(order, key=lambda k: (-count[k], order.index(k)))[:limit]
+    return ["%s %s|%s%s|%s_%s|%s-%s" % (a, b, a, b, a, b, a, b) for a, b in ranked]
 
 
 def extract_terms(text: str, limit: int = 24) -> list:
@@ -59,24 +80,36 @@ def extract_terms(text: str, limit: int = 24) -> list:
             add("".join(ws[-2:]), 3)
             add("".join(w[:6] for w in ws[-2:]), 2)  # stems: CreditDetail
     found.sort(key=lambda x: -x[0])
-    return [t for _, t in found[:limit]]
+    out = [t for _, t in found[:limit]]
+    for pt in plain_terms(text):
+        if len(out) >= limit:
+            break
+        out.append(pt)
+    return out
 
 
 def _git_grep_files(repo: Path, term: str) -> list:
-    r = subprocess.run(["git", "grep", "-I", "-l", "-F", "-i", "--", term], cwd=repo, capture_output=True, text=True, timeout=120)
-    return [f for f in r.stdout.splitlines() if f and not GENERIC_FILE.search(f)]
+    """Files that mention a term; a term may be variants joined by |, any one of which counts."""
+    files = set()
+    for v in term.split("|"):
+        r = subprocess.run(["git", "grep", "-I", "-l", "-F", "-i", "--", v], cwd=repo, capture_output=True, text=True, timeout=120)
+        files.update(f for f in r.stdout.splitlines() if f and not GENERIC_FILE.search(f))
+    return sorted(files)
 
 
 def _lines(repo: Path, file: str, terms: list, per_term: int = 2, width: int = 130) -> list:
     out = []
     for t in terms[:6]:
-        r = subprocess.run(["git", "grep", "-I", "-n", "-i", "-F", "-m", str(per_term), "--", t, "--", file], cwd=repo, capture_output=True, text=True, timeout=60)
+        pats = []
+        for v in t.split("|"):
+            pats += ["-e", v]
+        r = subprocess.run(["git", "grep", "-I", "-n", "-i", "-F", "-m", str(per_term)] + pats + ["--", file], cwd=repo, capture_output=True, text=True, timeout=60)
         for ln in r.stdout.splitlines()[:per_term]:
             out.append(ln.split(":", 2)[0:3])
     return [(int(x[1]), x[2].strip()[:width]) for x in out if len(x) == 3 and x[1].isdigit()]
 
 
-def scan(repos: dict, terms: list, top: int = 8, max_workers: int = 8) -> dict:
+def scan(repos: dict, terms: list, top: int = 8, max_workers: int = 8, boost: dict = None) -> dict:
     """repos: name -> path. Returns {repo: {"hits": {term: nfiles}, "files": [(score, file, [terms])]}}."""
     jobs = [(n, p, t) for n, p in repos.items() for t in terms]
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
@@ -90,7 +123,7 @@ def scan(repos: dict, terms: list, top: int = 8, max_workers: int = 8) -> dict:
             if len(files) > 300:      # too common to say anything
                 continue
             hits[t] = len(files)
-            w = 1.0 / math.log2(2 + len(files))
+            w = (1.0 / math.log2(2 + len(files))) * (boost or {}).get(t, 1.0)
             for f in files:
                 per_file.setdefault(f, []).append((t, w))
         ranked = sorted(((sum(w for _, w in v), f, [t for t, _ in v]) for f, v in per_file.items()), key=lambda x: (-x[0], x[1]))[:top]
@@ -105,8 +138,10 @@ def history(repo: Path, file: str, n: int = 3) -> list:
 
 def brief(text: str, repos: dict, max_chars: int = 9000, with_routes: bool = True) -> str:
     terms = extract_terms(text)
-    found = scan(repos, terms)
-    L = ["# Scout brief (deterministic; a lead list, not proof)", "", "Terms searched: " + ", ".join(terms), ""]
+    title = next((l for l in text.splitlines() if l.strip()), "").lower()
+    boost = {t: 2.5 for t in terms if any(v.lower() in title for v in t.split("|"))}   # words in the ticket title are what it is about
+    found = scan(repos, terms, boost=boost)
+    L = ["# Scout brief (deterministic; a lead list, not proof)", "", "Terms searched: " + ", ".join(t.split("|")[0] for t in terms), ""]
     heads = []
     for n, p in repos.items():
         h = subprocess.run(["git", "log", "-1", "--format=%h %cs"], cwd=p, capture_output=True, text=True).stdout.strip()
@@ -126,7 +161,7 @@ def brief(text: str, repos: dict, max_chars: int = 9000, with_routes: bool = Tru
             continue
         L.append("## %s" % name)
         for score, f, ts in d["files"][:6]:
-            L.append("- `%s` (%.2f; %s)" % (f, score, ", ".join(ts[:4])))
+            L.append("- `%s` (%.2f; %s)" % (f, score, ", ".join(t.split("|")[0] for t in ts[:4])))
             if shown < 12:
                 for ln, tx in _lines(Path(repos[name]), f, ts):
                     L.append("    %d: %s" % (ln, tx))
@@ -170,7 +205,7 @@ def brief(text: str, repos: dict, max_chars: int = 9000, with_routes: bool = Tru
         try:
             import routemap
             idx = routemap.build(repos)
-            lc = [t.lower() for t in terms]
+            lc = [v.lower() for t in terms for v in t.split("|")]
             rts = [r for r in idx["records"] if r["kind"] in ("server", "const", "client") and r.get("norm") and any(t in r["norm"] or t in (r.get("symbol") or "").lower() for t in lc)]
             if rts:
                 L.append("## Routes that match (use `shipwright trace find FRAGMENT` for the full chain)")
