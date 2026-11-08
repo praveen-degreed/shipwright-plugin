@@ -130,10 +130,10 @@ def good(tmp_path):
         "dates": [{"what": "change", "date": "2026-08-31", "kind": "commit"}, {"what": "first release tag", "date": "2026-10-09", "kind": "release"}],
         "bug": {"what": "usage rows no longer span the call", "cause": "one row at shutdown", "confidence": "medium", "where": [dict(ref, role="writer")],
                 "origin": dict(ref, why="the writer produces one row at shutdown, nothing earlier is wrong"),
-                "competing_explanations": ["the report sums durations"], "regression": {"is_regression": True, "commit": "abc", "previous_behaviour": "one row per response"}},
+                "competing_explanations": ["the report sums durations"], "regression": {"is_regression": True, "commit": "abc", "previous_behaviour": "one row per response", "intent": "post the usage once so the startup race cannot lose turns"}},
         "failure_modes": [{"text": "a failed shutdown post loses the session", "status": "possible", "evidence": [ref]}],
         "solution": {"options": [{"name": "restore per-turn rows", "summary": "s", "trade_offs": "t", "risks": "r", "first_test": "a 394 s session spans 394 s", "layer": "origin", "restores_previous": True,
-                                  "restores": "re-applies the per-response write from commit 37d513c30"},
+                                  "restores": "re-applies the per-response write from commit 37d513c30", "reintroduces": "register the writer before the session starts so early turns are not missed"},
                                  {"name": "start anchor row", "summary": "s", "trade_offs": "t", "risks": "r", "first_test": "x", "layer": "origin", "why_not": "adds a new mechanism where an earlier one existed"}],
                      "recommended": "restore per-turn rows", "why": "w", "decisions_for_human": ["pricing"]},
         "open_items": [{"question": "rows for org 775", "needs": "someone with data access", "tried": ["no database tool in the session"]}],
@@ -215,6 +215,7 @@ def test_the_driver_investigate_prompt_is_read_only_autonomous_and_ends_at_a_pro
 def test_a_restore_option_must_name_the_earlier_commit_it_reapplies(tmp_path):
     p = good(tmp_path)
     p["solution"]["options"][0]["restores"] = "brings back the old behaviour"
+    p["solution"]["options"][0]["reintroduces"] = "x"
     assert any("names no commit" in x for x in lint(p, tmp_path))
     p["solution"]["options"][0]["restores"] = ""
     assert any("names no commit" in x for x in lint(p, tmp_path))
@@ -439,3 +440,36 @@ def test_the_origin_is_named_and_fixes_belong_at_it(tmp_path):
     assert any("not the origin" in x for x in lint(p, tmp_path))
     p["solution"]["why"] = "the origin cannot change: usage.py:3 is generated code"
     assert lint(p, tmp_path) == []
+
+
+def test_every_bug_states_whether_a_recent_change_caused_it(tmp_path):
+    p = good(tmp_path)
+    p["bug"].pop("regression")
+    assert any("must be true or false" in x for x in lint(p, tmp_path))
+    p = good(tmp_path)
+    p["bug"]["regression"] = {"is_regression": False}
+    assert any("what recent history you examined" in x for x in lint(p, tmp_path)) or any("regression.checked" in x for x in lint(p, tmp_path))
+    p["bug"]["regression"]["checked"] = "last 60 days of usage.py: 3 commits, none touch the write path"
+    assert lint(p, tmp_path) == []
+    p = good(tmp_path)
+    p["bug"]["regression"].pop("intent")
+    assert any("what that commit was meant to fix" in x for x in lint(p, tmp_path))
+    p = good(tmp_path)
+    p["solution"]["options"][0].pop("reintroduces")
+    assert any("reintroduces" in x for x in lint(p, tmp_path))
+
+
+def test_suspects_rank_recent_commits_that_touch_the_files_and_the_terms(repo):
+    r, bad = repo
+    s = inv.suspects(r, ["usage.py"], days=900)
+    assert [c["subject"] for c in s][0] == "one row at shutdown" and all("usage.py" in c["files"] for c in s)
+    t = inv.suspects(r, ["usage.py"], days=900, terms=["post(sum"])
+    assert t[0]["terms"] == ["post(sum"] and t[0]["subject"] == "one row at shutdown"
+    assert inv.suspects(r, ["nothing.py"], days=900) == []
+    assert inv.commit_files(r, bad)["author"] == "t"
+
+
+def test_scout_lists_recent_changes_to_the_top_files(repo, tmp_path):
+    r, bad = repo
+    text = sc.brief("the build_usage_payloads flush is wrong", {"svc": str(r)}, with_routes=False)
+    assert "Recent changes to the top files" in text

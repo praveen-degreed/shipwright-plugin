@@ -4,7 +4,8 @@ final proposal (findings, bug proposal, solution proposal). Stdlib only, no mode
     shipwright checkout NAME [--asof DATE]    a checkout rewound to a date, for replaying an old ticket (nothing later exists in it)
     shipwright checkout NAME [--fresh]        a read-only checkout of origin/main under $SHIPWRIGHT_HOME/checkouts (local clone if there is one, else `gh repo clone`)
     shipwright checkout search TERM           repos in the degreed org whose name or description matches (read-only)
-    shipwright lookup commit COMMIT [--repo PATH]        the files a commit changed (what a revert of it would touch)
+    shipwright lookup suspects FILES [--days 60] [--terms a,b]   the recent changes to those files (most bugs are recent changes), terms ranked higher
+    shipwright lookup commit COMMIT [--repo PATH]        why and by whom a commit was made, and the files it changed
     shipwright lookup release COMMIT [--repo PATH]       commit date, the first release tag that contains it, and what is NOT known (the deploy date)
     shipwright lookup history FILE [--repo PATH] [--since DATE]   the commits that touched a file
     shipwright lookup before COMMIT FILE [--repo PATH]   the file as it was before a commit (what the code did previously)
@@ -141,6 +142,8 @@ def commit_files(repo: Path, commit: str, run=subprocess.run) -> dict:
     head = _run(["git", "log", "-1", "--format=%h|%cs|%s", commit], cwd=repo, run=run).stdout.strip()
     if not head:
         raise ValueError("no commit %s in %s" % (commit, repo))
+    who = _run(["git", "log", "-1", "--format=%an", commit], cwd=repo, run=run).stdout.strip()
+    body = _run(["git", "log", "-1", "--format=%b", commit], cwd=repo, run=run).stdout.strip()
     stat = _run(["git", "show", "--numstat", "--format=", commit], cwd=repo, run=run).stdout.splitlines()
     files = []
     for l in stat:
@@ -148,7 +151,33 @@ def commit_files(repo: Path, commit: str, run=subprocess.run) -> dict:
         if len(parts) == 3:
             files.append({"file": parts[2], "added": parts[0], "deleted": parts[1]})
     h, d, s = head.split("|", 2)
-    return {"commit": h, "date": d, "subject": s[:100], "files": files}
+    return {"commit": h, "date": d, "subject": s[:100], "author": who, "body": body[:1500], "files": files}
+
+
+def suspects(repo: Path, files: list, days: int = 60, terms: list = (), limit: int = 15, run=subprocess.run) -> list:
+    """Recent changes to the files where the wrong value is produced or shown: most bugs are caused by a recent change, so look here first.
+    The window ends at the checkout's HEAD (a rewound checkout ends at its as-of date). Commits whose diff added or removed a term rank higher."""
+    import datetime
+    ts = _run(["git", "log", "-1", "--format=%ct"], cwd=repo, run=run).stdout.strip()
+    if not ts:
+        return []
+    since = datetime.datetime.fromtimestamp(int(ts) - days * 86400, datetime.timezone.utc).strftime("%Y-%m-%d")
+    found = {}
+    for f in files:
+        for line in _run(["git", "log", "--since=%s" % since, "--format=%h|%cs|%an|%s", "--", f], cwd=repo, run=run).stdout.splitlines():
+            h, d, a, s = line.split("|", 3)
+            c = found.setdefault(h, {"commit": h, "date": d, "author": a, "subject": s[:100], "files": [], "terms": []})
+            if f not in c["files"]:
+                c["files"].append(f)
+    for t in terms:
+        for h in _run(["git", "log", "--since=%s" % since, "-S", t, "--format=%h", "--"] + list(files), cwd=repo, run=run).stdout.split():
+            if h in found and t not in found[h]["terms"]:
+                found[h]["terms"].append(t)
+    ranked = sorted(found.values(), key=lambda c: (len(c["terms"]), len(c["files"]), c["date"]), reverse=True)[:limit]
+    for c in ranked[:8]:
+        tags = [t for t in _run(["git", "tag", "--contains", c["commit"]], cwd=repo, run=run).stdout.split() if t]
+        c["first_tag"] = sorted(tags, key=lambda t: [int(x) if x.isdigit() else 0 for x in re.split(r"[.\-]", t.lstrip("vV"))])[0] if tags else ""
+    return ranked
 
 
 def history(repo: Path, file: str, since: str = "", limit: int = 15, run=subprocess.run) -> list:
@@ -239,9 +268,15 @@ def lint_proposal(r: dict, roots: dict, check_ref) -> list:
     else:
         p += _refs([org], "bug.origin", roots, check_ref)
     reg = bug.get("regression") or {}
+    if not isinstance(reg.get("is_regression"), bool):
+        p.append("bug.regression.is_regression must be true or false: most bugs are caused by a recent change, so say whether one did (shipwright lookup suspects FILES shows the "
+                 "last 60 days of changes to the origin files; the scout brief lists them too)")
+    elif not reg["is_regression"] and not (reg.get("checked") or "").strip():
+        p.append("not a regression? say what recent history you examined (window and commits) and why none of it explains the bug: bug.regression.checked")
     if reg.get("is_regression"):
-        if not reg.get("commit") or not (reg.get("previous_behaviour") or "").strip():
-            p.append("a regression needs the commit and what the code did before (shipwright lookup before COMMIT FILE)")
+        if not reg.get("commit") or not (reg.get("previous_behaviour") or "").strip() or not (reg.get("intent") or "").strip():
+            p.append("a regression needs the culprit commit, what the code did before (shipwright lookup before COMMIT FILE) and what that commit was meant to fix: "
+                     "read its message and body (shipwright lookup commit COMMIT), and fix without undoing that intent")
         has_release = any(d.get("kind") in ("release", "deploy") for d in dates) or (src.get("release or deploy") or {}).get("status") == "not_checked"
         if not has_release:
             p.append("a regression needs a release or deploy date, or the release/deploy source marked not_checked with why")
@@ -283,6 +318,8 @@ def lint_proposal(r: dict, roots: dict, check_ref) -> list:
         if not restoring:
             p.append("this is a regression: one option must restore the previous behaviour (restores_previous: true), so the human can compare it with a new design")
         for o in restoring:
+            if not (o.get("reintroduces") or "").strip():
+                p.append("option %r restores the previous behaviour: say in 'reintroduces' how it avoids bringing back what the culprit commit was meant to fix" % o.get("name"))
             if not re.search(r"\b[0-9a-f]{7,40}\b", o.get("restores") or ""):
                 p.append("option %r says it restores the previous behaviour but its 'restores' text names no commit: say which earlier code it re-applies, by commit "
                          "(shipwright lookup before COMMIT FILE shows it). Adding a new mechanism is not restoring the old one" % o.get("name"))
@@ -365,14 +402,19 @@ def main(a: list, check_ref, find_repos) -> int:
             print(json.dumps(release_info(repo, a[2]), indent=1))
         elif a[1] == "commit":
             c = commit_files(repo, a[2])
-            print("%s  %s  %s\n%s" % (c["commit"], c["date"], c["subject"], "\n".join("  +%s -%s  %s" % (f["added"], f["deleted"], f["file"]) for f in c["files"])))
+            print("%s  %s  %s  (%s)\n%s\n%s" % (c["commit"], c["date"], c["subject"], c["author"], c["body"], "\n".join("  +%s -%s  %s" % (f["added"], f["deleted"], f["file"]) for f in c["files"])))
+        elif a[1] == "suspects":
+            fl = [x for x in (arg("--files", a[2]) or "").split(",") if x]
+            for c in suspects(repo, fl, int(arg("--days", "60")), [t for t in (arg("--terms", "") or "").split(",") if t]):
+                print("%s  %s  %-14s %s%s%s" % (c["commit"], c["date"], c["author"][:14], c["subject"][:70], "  [terms: %s]" % ",".join(c["terms"]) if c["terms"] else "",
+                                                  "  [%s]" % c["first_tag"] if c.get("first_tag") else ""))
         elif a[1] == "history":
             for h, d, s in history(repo, a[2], arg("--since", "")):
                 print("%s  %s  %s" % (h, d, s[:100]))
         elif a[1] == "before" and len(a) >= 4:
             print(before(repo, a[2], a[3]))
         else:
-            print("usage: shipwright lookup release COMMIT | commit COMMIT | history FILE [--since DATE] | before COMMIT FILE   [--repo PATH]", file=sys.stderr)
+            print("usage: shipwright lookup release COMMIT | commit COMMIT | suspects FILE,FILE [--days 60] [--terms a,b] | history FILE [--since DATE] | before COMMIT FILE   [--repo PATH]", file=sys.stderr)
             return 1
         return 0
     if cmd == "proposal" and a[1:2] == ["check"] and len(a) >= 3:

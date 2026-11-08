@@ -135,6 +135,23 @@ def brief(text: str, repos: dict, max_chars: int = 9000, with_routes: bool = Tru
                 shown += 1
         L.append("")
     try:
+        import investigate
+        L.append("## Recent changes to the top files (last 60 days up to the checkout: most bugs are a recent change; read these first)")
+        shown_r = 0
+        for name, d in ranked_repos:
+            fl = [f for _, f, _ in d["files"][:5]]
+            if not fl:
+                continue
+            for c in investigate.suspects(Path(repos[name]), fl, 60, extract_terms(text)[:6], limit=5):
+                L.append("- %s %s %s (%s): %s  [%s]%s" % (name.split("@")[0], c["commit"], c["date"], c["author"][:12], c["subject"][:75], ", ".join(f.split("/")[-1] for f in c["files"][:3]),
+                                                           "  terms: " + ",".join(c["terms"]) if c["terms"] else ""))
+                shown_r += 1
+        if not shown_r:
+            L.append("- none in the window")
+        L.append("")
+    except Exception as e:
+        L.append("(recent-change scan skipped: %s)" % type(e).__name__)
+    try:
         import capabilities
         allc = capabilities.scan(repos)
         caps = capabilities.match(allc, text, limit=4)
