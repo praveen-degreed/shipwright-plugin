@@ -634,3 +634,9 @@ def test_the_layer_investigator_is_capped_and_the_skill_describes_the_relay():
     assert "maxTurns: 40" in (base / "agents" / "repo-mapper.md").read_text() and "Layer ask mode" in (base / "agents" / "repo-mapper.md").read_text()
     sk = (base / "skills" / "investigate" / "SKILL.md").read_text()
     assert "the chief relays between the layers" in sk and "never talk directly" in sk and "`dialogue`" in sk and "`contract`" in sk
+
+
+def test_a_ticket_file_stands_in_for_jira(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
+    t = drv.investigate_prompt("FEAT-1", ticket_path="/x/ticket.md")
+    assert "already saved at /x/ticket.md" in t and "do not run shipwright triage start" in t and "already saved" not in drv.investigate_prompt("FEAT-1")
