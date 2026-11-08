@@ -395,6 +395,46 @@ def lint_change(r: dict, roots: dict, check_ref, lint_surfaces) -> list:
             p.append("%s needs gaps: what the request needs that is not there" % v)
         if not surfaces:
             p.append("%s needs the list of changes (surfaces): each file to modify or create, in which repo, and why" % v)
+    # cross-layer: when the request spans UI and backend, the chief relays between the layers and records what each side needs and offers
+    fe_read = (seen.get("fe-workspace") or {}).get("status") == "read"
+    be_read = any((seen.get(n) or {}).get("status") == "read" for n in ("Degreed", "degreed-coach-builder", "degreed-assistant"))
+    cross = fe_read and be_read
+    contract = r.get("contract") or []
+    for i, c in enumerate(contract):
+        w = "contract %d" % i
+        if not (c.get("need") or "").strip():
+            p.append("%s needs `need`: what the UI (or consuming side) requires, in words and fields" % w)
+        if c.get("verdict") not in ("exists", "missing", "mismatch"):
+            p.append("%s: verdict must be exists | missing | mismatch" % w)
+        if c.get("needed_by"):
+            p += check_ref(c["needed_by"], roots, w + " needed_by")
+        if c.get("verdict") in ("exists", "mismatch"):
+            if not c.get("offered_by"):
+                p.append("%s is %s: cite where the producing side offers it (offered_by)" % (w, c.get("verdict")))
+            else:
+                p += check_ref(c["offered_by"], roots, w + " offered_by")
+        if c.get("verdict") in ("missing", "mismatch") and not (c.get("resolution") or "").strip():
+            p.append("%s is %s: say how it is resolved (a surface number from the list of changes, or an open item)" % (w, c.get("verdict")))
+    if cross and v in ("partial", "new", "already_delivered") and not contract:
+        p.append("the request spans UI and backend: list each thing the UI needs and the backend offers in `contract`, with verdict exists | missing | mismatch")
+    dlg = r.get("dialogue") or []
+    for i, d in enumerate(dlg):
+        w = "dialogue %d" % i
+        if d.get("round") not in (1, 2):
+            p.append("%s: round must be 1 or 2 (at most two rounds between the layers)" % w)
+        if d.get("from") not in ("chief", "backend", "frontend") or d.get("to") not in ("chief", "backend", "frontend") or d.get("from") == d.get("to"):
+            p.append("%s: from and to must be two different parties of chief | backend | frontend" % w)
+        if d.get("kind") not in ("ask", "answer") or not (d.get("text") or "").strip():
+            p.append("%s needs kind ask|answer and text" % w)
+        if d.get("kind") == "answer":
+            if not d.get("cites"):
+                p.append("%s is an answer with no citation: a layer investigator answers from code, cited" % w)
+            p += _refs(d.get("cites"), w, roots, check_ref)
+        if (d.get("from") in ("backend", "frontend")) and d.get("to") in ("backend", "frontend"):
+            p.append("%s goes straight between the layers: the chief relays (backend -> chief -> frontend)" % w)
+    if cross and v in ("partial", "new", "already_delivered"):
+        if not any(d.get("kind") == "ask" for d in dlg) or not any(d.get("kind") == "answer" for d in dlg):
+            p.append("the chief must relay between the layers: ask the backend investigator what exists, give its answer to the frontend investigator, and record the exchange in `dialogue`")
     deps = r.get("dependencies") or []
     if not deps and not (r.get("dependencies_note") or "").strip():
         p.append("dependencies: list what this depends on and what depends on it (callers, consumers, settings, other repos), cited, or say in dependencies_note what you checked and found none")
@@ -426,6 +466,15 @@ def render_change(r: dict) -> str:
     if r.get("gaps"):
         L += ["", "## What the request needs that is not there"] + ["- %s" % g for g in r["gaps"]]
     L += ["", "## Dependencies (areas to verify before and after)"] + (["- %s %s: %s" % (d.get("relation"), ref(d), d.get("why")) for d in r.get("dependencies") or []] or ["- " + (r.get("dependencies_note") or "")])
+    if r.get("contract"):
+        L += ["", "## Cross-layer contract (what the UI needs against what the backend offers)"]
+        for c in r["contract"]:
+            L.append("- [%s] %s%s%s%s" % (c.get("verdict"), c.get("need"), "  needed at " + ref(c["needed_by"]) if c.get("needed_by") else "", "  offered at " + ref(c["offered_by"]) if c.get("offered_by") else "",
+                                      "  -> " + c["resolution"] if c.get("resolution") else ""))
+    if r.get("dialogue"):
+        L += ["", "## Exchange between the layers (relayed by the chief)"]
+        for d in r["dialogue"]:
+            L.append("- round %s, %s to %s (%s): %s%s" % (d.get("round"), d.get("from"), d.get("to"), d.get("kind"), d.get("text"), "  [" + ", ".join(ref(c) for c in d.get("cites") or []) + "]" if d.get("cites") else ""))
     if r.get("surfaces"):
         L += ["", "## Proposed changes"]
         for i, s in enumerate(r["surfaces"]):

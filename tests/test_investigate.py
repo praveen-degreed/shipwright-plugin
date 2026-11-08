@@ -574,3 +574,63 @@ def test_plain_language_requests_are_searched_with_name_variants(tmp_path):
     brief = sc.brief(text, {"svc": str(r)}, with_routes=False)
     assert "`TeamContext.cs`" in brief and "unrelated.py" not in brief            # found by a request written in plain words
     assert "team context" in brief.split("Terms searched:")[1].split("\n")[0]
+
+
+# ------------------------------------------------------------------ the chief relays between UI and backend
+def cross_change(tmp_path, **kw):
+    p = change(tmp_path)
+    for c in p["repos_considered"]:
+        if c["name"] in ("svc", "fe-workspace"):
+            c.update(status="read", note="on the path")
+    p["repos_considered"] = [c if c["name"] != "Degreed" else dict(c, name="Degreed", status="read", note="the backend that offers it") for c in p["repos_considered"]]
+    ref = {"repo": "svc", "path": "app/ctx.py", "line": 2}
+    p["contract"] = [{"need": "GET team context returns direct reports", "needed_by": ref, "offered_by": ref, "verdict": "mismatch", "resolution": "surface 0"}]
+    p["dialogue"] = [{"round": 1, "from": "chief", "to": "backend", "kind": "ask", "text": "what exists for team context?"},
+                     {"round": 1, "from": "backend", "to": "chief", "kind": "answer", "text": "the hydrator returns manager and peers", "cites": [ref]},
+                     {"round": 1, "from": "chief", "to": "frontend", "kind": "ask", "text": "the backend offers manager and peers; what does the UI need?"},
+                     {"round": 1, "from": "frontend", "to": "chief", "kind": "answer", "text": "the tab reads the setting only", "cites": [ref]}]
+    p.update(kw)
+    return p
+
+
+def lint_x(p, tmp_path):
+    return inv.lint_change(p, {"svc": str(tmp_path / "svc")}, sw._check_ref, sw.lint_surfaces)
+
+
+def test_a_cross_layer_proposal_with_a_relayed_exchange_is_accepted_and_renders(tmp_path):
+    p = cross_change(tmp_path)
+    assert lint_x(p, tmp_path) == []
+    md = inv.render_change(p)
+    assert "Cross-layer contract" in md and "relayed by the chief" in md and "round 1, chief to backend (ask)" in md
+
+
+@pytest.mark.parametrize("mutate,expect", [
+    (lambda p: p.pop("contract"), "list each thing the UI needs"),
+    (lambda p: p.pop("dialogue"), "the chief must relay between the layers"),
+    (lambda p: p["dialogue"].__setitem__(1, dict(p["dialogue"][1], cites=[])), "answer with no citation"),
+    (lambda p: p["dialogue"].append({"round": 2, "from": "backend", "to": "frontend", "kind": "ask", "text": "do you need F?"}), "goes straight between the layers"),
+    (lambda p: p["dialogue"].append({"round": 3, "from": "chief", "to": "backend", "kind": "ask", "text": "again"}), "round must be 1 or 2"),
+    (lambda p: p["dialogue"][0].update(kind="chat"), "kind ask|answer"),
+    (lambda p: p["contract"][0].update(verdict="maybe"), "verdict must be exists | missing | mismatch"),
+    (lambda p: p["contract"][0].pop("offered_by"), "cite where the producing side offers it"),
+    (lambda p: p["contract"][0].pop("resolution"), "say how it is resolved"),
+    (lambda p: p["contract"][0].update(offered_by={"repo": "svc", "path": "app/ghost.py", "line": 1}), "does not exist"),
+])
+def test_each_cross_layer_rule_fires(tmp_path, mutate, expect):
+    p = cross_change(tmp_path)
+    mutate(p)
+    assert any(expect in x for x in lint_x(p, tmp_path)), lint_x(p, tmp_path)
+
+
+def test_single_layer_requests_do_not_need_an_exchange_and_missing_needs_no_offer(tmp_path):
+    assert lint_c(change(tmp_path), tmp_path) == []                         # only one repo read: no relay required
+    p = cross_change(tmp_path)
+    p["contract"] = [{"need": "a new endpoint for direct reports", "verdict": "missing", "resolution": "surface 0"}]
+    assert lint_x(p, tmp_path) == []
+
+
+def test_the_layer_investigator_is_capped_and_the_skill_describes_the_relay():
+    base = ROOT / "plugins" / "shipwright"
+    assert "maxTurns: 40" in (base / "agents" / "repo-mapper.md").read_text() and "Layer ask mode" in (base / "agents" / "repo-mapper.md").read_text()
+    sk = (base / "skills" / "investigate" / "SKILL.md").read_text()
+    assert "the chief relays between the layers" in sk and "never talk directly" in sk and "`dialogue`" in sk and "`contract`" in sk
