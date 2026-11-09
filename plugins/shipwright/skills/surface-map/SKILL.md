@@ -16,7 +16,7 @@ Input: the ticket, the triage or research report if any, and the knowledge packs
 3. **Open questions.** Write down every question the work raises. Answer each from the code first (`answer` plus `cite`). Only what the code cannot answer
    (product intent, data you cannot see, a decision that is the human's) gets `ask_human: true`, and all of those go to the human in one checkpoint.
 4. **Check and record:**
-   - write `~/.shipwright/surfaces/<ticket>.json` (`ticket`, `summary`, `surfaces`, `work_items`, `open_questions`);
+   - write `$SHIPWRIGHT_HOME/surfaces/<ticket>.json` (default `~/.shipwright`) (`ticket`, `summary`, `surfaces`, `work_items`, `open_questions`);
    - `shipwright surface check <file>` must accept it (paths and citations verified on disk);
    - `shipwright task surfaces --file <file>`.
 5. **Hand off:** a short summary to the plan: what changes where, the order, what exists, and the questions asked of the human. The plan's scope

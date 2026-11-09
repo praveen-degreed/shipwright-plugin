@@ -240,3 +240,16 @@ def test_a_later_leg_is_capped_to_what_remains_and_an_answer_must_name_who_added
 def test_no_route_means_the_global_limit_only(env):
     run = drv.start("fix PD-1", cwd=str(env))
     assert drv.route_budget(run) is None and "--max-budget-usd 10.0" in (drv.runs_dir() / run["id"] / "args.txt").read_text()
+
+
+def test_without_a_route_the_started_limit_is_the_total_for_all_legs(env):
+    run = drv.start("fix PD-1", cwd=str(env))                       # default fake run: one cheap leg
+    run["limits"]["max_budget_usd"], run["cost_usd"], run["session_id"] = 4.0, 3.0, "s1"
+    assert drv.total_budget(run) == 4.0
+    drv._launch(run, "go on")
+    assert "--max-budget-usd 1.0" in (drv.runs_dir() / run["id"] / "args.txt").read_text()   # only what the whole run has left
+    run["cost_usd"] = 4.0                                            # spent it all: ask, do not spend
+    out = drv._launch(run, "go on")
+    assert out["status"] == "awaiting_human" and out["checkpoint"]["kind"] == "budget"
+    run["budget_extra"] = 1.5                                        # a named person added budget
+    assert drv.total_budget(run) == 5.5

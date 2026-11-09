@@ -132,6 +132,13 @@ def route_budget(run: dict):
     return round(sum(tickets.values()) + float(run.get("budget_extra", 0)), 4) if tickets else None
 
 
+def total_budget(run: dict) -> float:
+    """What the whole run may spend: its route's budget when it has one, else the limit it was started with, plus any budget a named person added.
+    Legs share it; the `--max-budget-usd` of one leg is only what is left."""
+    rb = route_budget(run)
+    return rb if rb is not None else round(float(run["limits"]["max_budget_usd"]) + float(run.get("budget_extra", 0)), 4)
+
+
 def _budget_checkpoint(run: dict, budget: float) -> dict:
     return {"kind": "budget", "title": "route budget reached ($%.2f of $%.2f)" % (run["cost_usd"], budget),
             "body": "The run has spent $%.2f of the $%.2f its route allows and is not finished.\nChoices: stop it; or add budget as a named person "
@@ -143,15 +150,13 @@ def _launch(run: dict, prompt: str) -> dict:
     d = runs_dir() / run["id"]
     claude = os.environ.get("SHIPWRIGHT_CLAUDE", "claude")
     lim = run["limits"]
-    cap = lim["max_budget_usd"]
-    rb = route_budget(run)
-    if rb is not None:
-        if run["cost_usd"] >= rb:  # already at the route's budget: ask, do not spend
-            run["status"], run["checkpoint"] = "awaiting_human", _budget_checkpoint(run, rb)
-            notify(run, "needs a human (budget): %s" % run["checkpoint"]["title"])
-            save_meta(run)
-            return run
-        cap = min(cap, round(rb - run["cost_usd"], 2) or 0.01)
+    rb = total_budget(run)
+    if run["cost_usd"] >= rb:  # already at the run's budget: ask, do not spend
+        run["status"], run["checkpoint"] = "awaiting_human", _budget_checkpoint(run, rb)
+        notify(run, "needs a human (budget): %s" % run["checkpoint"]["title"])
+        save_meta(run)
+        return run
+    cap = min(lim["max_budget_usd"], round(rb - run["cost_usd"], 2) or 0.01)   # each leg gets only what the whole run has left
     cmd = [claude, "-p", prompt, "--agent", "shipwright:chief", "--plugin-dir", str(PLUGIN), "--output-format", "stream-json", "--verbose",
            "--max-turns", str(lim["max_turns"]), "--max-budget-usd", str(cap), "--allowedTools", os.environ.get("SHIPWRIGHT_ALLOWED_TOOLS", ALLOWED_TOOLS)]
     if run["session_id"]:
@@ -188,9 +193,9 @@ def _launch(run: dict, prompt: str) -> dict:
                 break
         proc.wait()
     cp = _read(d / "checkpoint.json")
-    rb = route_budget(run)
+    rb = total_budget(run)
     stopped_by_cap = bool(result) and result.get("subtype") == "error_max_budget_usd"
-    over = rb is not None and (stopped_by_cap or (run["cost_usd"] >= rb * 0.98 and not (result and result.get("subtype") == "success")))
+    over = stopped_by_cap or (run["cost_usd"] >= rb * 0.98 and not (result and result.get("subtype") == "success"))
     if over and not cp:
         run["status"], run["checkpoint"] = "awaiting_human", _budget_checkpoint(run, rb)
         notify(run, "needs a human (budget): %s" % run["checkpoint"]["title"])
