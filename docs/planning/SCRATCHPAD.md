@@ -137,7 +137,11 @@ Focus for quality: steps 4-6 and the benchmark.
 - Not measured yet: whether the notes change an investigation's result.
 - Open: fix the cross-leg budget cap; end-of-run Stop-hook check that proposals were written; not pushed, no version bump.
 
+### Decision to discuss after Phase 1 (2026-11-10)
+- D1 autonomy by ticket class: bugs and tasks with a clear cause run start to end and open a draft PR with a link; stop for a person only for big features, product/privacy/authorization questions, missing evidence, low confidence, high blast radius or budget. Needs a standing authorization for pushing. See docs/planning/2026-11-10-fix-plan.md, Decision D1.
+
 ## Change log
 - 2026-11-09: created from the discussion so far (bug workflow answers, plugin verification, Datadog and environment facts, gap list).
 - 2026-11-09: added section 10 (direction reset after PD-137744, tools and agents per step).
 - 2026-11-09: dry run result, knowledge layer, budget-cap gap.
+- 2026-11-10: D1 recorded (autonomy by ticket class); G-c done.
