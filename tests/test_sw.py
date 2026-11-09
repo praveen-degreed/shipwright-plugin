@@ -1522,3 +1522,15 @@ def test_scope_accepts_a_comma_list_and_keeps_commas_inside_braces(tmp_path):
     run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
     assert run("init", "PD-9", "--kind", "feature", "--scope", "x/a.py,x/b.py", "--gate", "ok=true").returncode == 0
     assert taskstate.find_task(tmp_path)[1]["scope"] == ["x/a.py", "x/b.py"]           # two entries, not one joined string
+
+
+def test_a_ref_with_a_quote_is_checked_against_the_cited_line(tmp_path):
+    (tmp_path / "a.py").write_text("one\ntwo = 2\nthree\nfour\nfive\nsix\nseven\neight\n")
+    roots = {"R": str(tmp_path)}
+    ok = sw._check_ref({"repo": "R", "path": "a.py", "line": 2, "quote": "two  =  2"}, roots, "finding")       # whitespace is normalised
+    near = sw._check_ref({"repo": "R", "path": "a.py", "line": 4, "quote": "two = 2"}, roots, "finding")        # within three lines
+    far = sw._check_ref({"repo": "R", "path": "a.py", "line": 8, "quote": "two = 2"}, roots, "finding")         # a real line, but not the cited one
+    wrong = sw._check_ref({"repo": "R", "path": "a.py", "line": 2, "quote": "two = 3"}, roots, "finding")
+    none = sw._check_ref({"repo": "R", "path": "a.py", "line": 2}, roots, "finding")                            # a quote is optional
+    assert ok == [] and near == [] and none == []
+    assert far and "the quote is not at the cited line" in far[0] and wrong and "two = 3" in wrong[0]

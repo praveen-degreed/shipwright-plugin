@@ -29,7 +29,7 @@ Status: `done` (built and checked), `partial`, `open` (nothing yet), `decision` 
 
 ## Pending, in the order I plan to do them
 1. ~~Open I9 issues~~ done 11-10: `--scope` accepts a comma list (braces kept), implement skill says gate helper scripts live under `.shipwright/`, not `/tmp`; `build` already sets SHIPWRIGHT_REPOS_ROOT.
-2. Simplify the two checkers (keep cited lines, quotes, the claim-verifier). (no input needed)
+2. ~~Simplify the two checkers~~ changed 11-10 after counting which rules fired in 7 real run logs: the citation and regression rules are the ones that fire and they caught real problems (lines past the end of a file, missing files, missing regression assessment); no form-only rule was seen firing, so nothing is cut. Added instead: an optional `quote` on a finding's evidence, verified within 3 lines of the cited line (`_check_ref`). Open: measure how often runs include it; make it required only if they do.
 3. Drift guard for secret-shaped strings and customer org ids (R1). (no input needed)
 4. Rest of L1: outcome record per run; review-feedback learning. (after G-a: now possible)
 5. First real use of `swdriver build` on a real ticket. (needs a ticket)

@@ -43,7 +43,7 @@ Record every source in `evidence_sources` as checked or not_checked, with why.
 ## 4. The proposal (one JSON file, checked by `shipwright proposal check FILE`)
 ```
 {"ticket":"PD-1","summary":"...",
- "findings":[{"text":"...","how_sure":1-5,"evidence":[{"repo":"R","path":"p","line":1}]}],
+ "findings":[{"text":"...","how_sure":1-5,"evidence":[{"repo":"R","path":"p","line":1,"quote":"exact words of that line"}]}],
  "repos_considered":[{"name":"Degreed|fe-workspace|degreed-coach-builder|degreed-assistant","status":"read|not_read","note":"why it is or is not on the request path"}],
  "evidence_sources":[{"name":"code|git history|release or deploy|observability logs|production data|route trace","status":"checked|not_checked","note":"why / what was tried"}],
  "dates":[{"what":"...","date":"YYYY-MM-DD","kind":"commit|release|deploy|ticket","evidence":"required for deploy"}],
@@ -56,6 +56,8 @@ Record every source in `evidence_sources` as checked or not_checked, with why.
  "open_items":[{"question":"...","needs":"who or what","tried":["what you looked up first"]}]}
 ```
 Root cause and fix location: trace the wrong value back to the first place it is produced (the code that calculates it), name it as `bug.origin`, and fix THERE. A fix downstream, a guard, a clamp or a data patch hides the fault; recommend one only when you can cite file:line showing the origin cannot change or the state is legitimate. Rules the checker enforces: every citation exists; the origin is named; every option declares its layer and the recommended one is at the origin unless cited; at least two options with trade-offs, risks and a first test; for a regression one option restores the previous behaviour and its `restores` text names the earlier commit it re-applies (a new mechanism is not a restore); a failure-mode scan is present; all six evidence sources are named (including the route trace) and all four code repos are in repos_considered, read or not with a reason; every option you do not recommend says why_not (for a regression, recommending anything but the restore option needs a file:line citation of what restoring would break: prefer putting known-good behaviour back unless you can point at the evidence); dates carry their kind; an open item says what was tried.
+
+On a finding's evidence, give `quote` (the exact words of the cited line) whenever the finding rests on what that line says. The checker verifies the quote appears within three lines of `line`: a quote that is not there means the citation is wrong, so re-read the file and fix the finding. Findings without a quote are still accepted, but a quote is the only check that a line says what you claim.
 
 ## 4b. Change proposal (feature, task, check)
 Same checker (`shipwright proposal check FILE`), JSON with `"kind":"change"`:

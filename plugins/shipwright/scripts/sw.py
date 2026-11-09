@@ -424,6 +424,12 @@ def _check_ref(ref: dict, roots: dict, where: str) -> list:
             return ["%s cannot be read" % label]
         if line > n:
             return ["%s is past the end of the file (%d lines)" % (label, n)]
+    quote = ref.get("quote")
+    if isinstance(quote, str) and quote.strip():              # optional: the exact words of the cited line; a line that does not say it is a wrong citation
+        lines = target.read_text("utf8", "replace").splitlines()
+        window = lines[max(0, (line or 1) - 4):(line or 0) + 3] if line else lines
+        if " ".join(quote.split()) not in " ".join(" ".join(window).split()):
+            return ["%s: the quote is not at the cited line (within 3 lines): \"%s\"" % (label, quote.strip()[:60])]
     return []
 
 
