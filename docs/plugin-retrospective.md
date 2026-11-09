@@ -35,7 +35,7 @@ About 5,500 lines of Python (sw.py 1,943; investigate.py 595; swdriver.py ~560; 
 | `capabilities` | candidate to cut | never seen used in the logs |
 | `bench` | run once or cut | built, never run |
 | `jira_listener`, `slack_bridge` | park | never used |
-| `sw.py` (1,943 lines) | split | intake, checkers, task state, epics, profiles in one file |
+| `sw.py` (1,943 lines) | split, started 2026-11-10 | ticket intake, checkers, profiles and shared constants moved out (now 1,323 lines); task state, PR, stack, delivery and main remain |
 | Skills and agents | audited | 22 findings, 18 fixed (docs/audit-skills-agents.md); structural items open |
 | UI and E2E agents and skills | unproven | not exercised; do not claim them |
 
