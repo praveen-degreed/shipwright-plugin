@@ -25,4 +25,10 @@ repositories on 2026-11-05; the files were reviewed by hand and contain no execu
   `principle-prove-it-works` and `principle-fix-root-causes`).
 - Changes: removed Cursor-specific steps (arena, worktree fan-out, unslop); rewired to Shipwright's task state, CLI and agents.
 
+## Ponytail (DietrichGebert/ponytail)
+- Source: https://github.com/DietrichGebert/ponytail, `skills/ponytail/SKILL.md` (read 2026-11-09)
+- License: MIT.
+- Adapted into: the "Smallest complete change" paragraph in `skills/implement/SKILL.md`, the reach and "skip or reuse first" lines in `skills/plan/SKILL.md`, and the size-and-reach check (3b) in `agents/independent-reviewer.md`.
+- Changes: paraphrased and shortened; dropped the always-on hooks, the lite/full/ultra levels and the "question the request" mode (a human decides in Shipwright); tied to Degreed's own rules (Central Package Management, existing projects).
+
 The MIT and Apache-2.0 license texts apply to the adapted portions; see the source repositories for the full texts.

@@ -14,6 +14,7 @@ You review a change you did not write. You are given the approved acceptance cri
 2. For every criterion: is it met, by which lines, and is there a test that would fail if it were not?
 3. Run `shipwright playbook show` in the worktree and check the change against each rule and `never` entry. Look for: behaviour outside the criteria, missing tests, broken callers, security and data issues, and anything in the repo's
    `CLAUDE.md` that the change violates.
+3b. Check size and reach: additions nobody asked for (a new abstraction, wrapper, option, config or dependency) and a simpler existing way the change bypassed; moved or merged code that lost its error handling or validation; and places the change should have reached but did not (a sibling mapper or caller that builds or reads the same object, a fixture, a test).
 4. Report findings ranked, each with `file:line`, why it is wrong and what would show it. No finding without evidence from the code.
 5. Check the change's own tests against this list: assertions that cannot fail (vacuous), filters or globs that silently match
    nothing, checks that error and read as absence, values read back from the variable that was supposed to be written instead

@@ -9,8 +9,8 @@ Before showing the plan, check it against `standards.md` in this folder (Alterna
 
 Inputs: the ticket; for a bug the accepted triage report (`~/.shipwright/triage/<key>/triage.md`); for a new idea the research report (`shipwright:research`); a routine feature needs neither.
 
-1. **Zoom out first, cheaply.** Read the repo's CLAUDE.md and only the files and direct callers the change touches (grep, not a repo sweep). Name the user-visible goal, the other callers/consumers of what you will touch, and what must not change.
-2. **Alternatives Rule (features).** Start from the research report's candidates and its recommendation; give two or three real approaches with the trade-off of each and your recommendation.
+1. **Zoom out first, cheaply.** Read the repo's CLAUDE.md and only the files and direct callers the change touches (grep, not a repo sweep). Name the user-visible goal, the other callers/consumers of what you will touch, every place that builds or fills the objects involved (mappers, copies, DTO builders, fixtures, config), and what must not change.
+2. **Alternatives Rule (features).** Start from the research report's candidates and its recommendation; give two or three real approaches with the trade-off of each and your recommendation; the first candidate is always "skip it or reuse what exists", and say why it is or is not enough.
    A small bug fix with an accepted triage report skips this: the fix direction in the report is the plan.
 3. **Zero-Decision Rule.** Before showing the plan, resolve every open choice from the code or the repo's own rules. What the
    code cannot answer goes to the human as one batched list of questions. The plan you present has no "or we could" left in it.
