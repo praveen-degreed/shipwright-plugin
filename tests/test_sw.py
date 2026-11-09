@@ -1467,3 +1467,50 @@ def test_every_shipped_conformance_rule_carries_its_quote():
     for r in ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant"):
         for c in json.loads((base / ("%s.json" % r)).read_text())["conformance"]:
             assert c["source"].get("quote"), (r, c["name"])
+
+
+RAW_DISCUSSION = {"key": "PD-1", "fields": {
+    "summary": "s", "issuetype": {"name": "Bug"}, "status": {"name": "To Do"},
+    "comment": {"comments": [{"author": {"displayName": "Ann"}, "created": "2026-11-08T10:00:00",
+                              "body": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "seen on beta"}]}]}}]},
+    "attachment": [{"id": "9", "filename": "a b.png", "mimeType": "image/png", "size": 5, "content": "https://x.atlassian.net/rest/api/3/attachment/content/9"},
+                   {"id": "8", "filename": "big.bin", "mimeType": "x", "size": 99999999, "content": "https://x.atlassian.net/rest/api/3/attachment/content/8"},
+                   {"id": "7", "filename": "evil", "mimeType": "x", "size": 1, "content": "https://evil.example/x"}],
+    "issuelinks": [{"type": {"name": "Relates"}, "outwardIssue": {"key": "PD-2", "fields": {"summary": "other", "status": {"name": "Done"}, "issuetype": {"name": "Bug"}}}}]}}
+
+
+def test_comments_and_link_details_are_read():
+    t = sw.parse_ticket(RAW_DISCUSSION, {})
+    assert t["comments"][0]["text"] == "seen on beta"
+    assert "PD-2 (Bug, Done) other" in t["links"][0]
+    assert "Ann, 2026-11-08: seen on beta" in sw.render_ticket_md(t)
+
+
+def test_download_sends_credentials_only_to_jira_and_skips_the_unsafe(tmp_path):
+    import email.message
+    import io
+    import urllib.error
+    calls = []
+
+    def opener(req, timeout=0):
+        calls.append((req.full_url, req.get_header("Authorization")))
+        if "atlassian.net" in req.full_url:
+            h = email.message.Message()
+            h["Location"] = "https://media.example/signed"
+            raise urllib.error.HTTPError(req.full_url, 302, "found", h, None)
+        return io.BytesIO(b"PNG!!")
+
+    t = sw.parse_ticket(RAW_DISCUSSION, {})
+    sw.download_attachments(t, tmp_path, opener=opener, login=("https://x.atlassian.net", "me@x"), token="tok")
+    assert Path(t["attachments"][0]["saved"]).read_bytes() == b"PNG!!"
+    assert calls[0][1].startswith("Basic ")
+    assert calls[1][1] is None                      # the file-store hop carries no credentials
+    assert "larger" in t["attachments"][1]["skipped"]
+    assert "not on the Jira server" in t["attachments"][2]["skipped"]
+    assert len(calls) == 2
+
+
+def test_no_login_means_skipped_with_a_reason(tmp_path):
+    t = sw.parse_ticket(RAW_DISCUSSION, {})
+    sw.download_attachments(t, tmp_path, login=("", ""), token="")
+    assert "no Jira login" in t["attachments"][0]["skipped"]

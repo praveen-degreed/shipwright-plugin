@@ -29,14 +29,18 @@ State lives in $SHIPWRIGHT_HOME (default ~/.shipwright)."""
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 KEY_RE = re.compile(r"^[A-Z][A-Z0-9]{1,9}-\d{1,7}$")
+MAX_COMMENTS, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES = 40, 12, 10_000_000
 USEFUL_FIELD = re.compile(
     r"steps to reproduce|repro steps|expected|actual|severity|environment|workaround|affects|regression|"
     r"acceptance criteria|root cause|customer|system info|affected services",
@@ -137,14 +141,20 @@ def parse_ticket(raw: dict, field_names: dict = None) -> dict:
             if text:
                 useful.setdefault(name, text[:MAX_FIELD_CHARS])
     attachments = [
-        {"id": str(a.get("id", "")), "filename": a.get("filename", ""), "mime": a.get("mimeType", ""), "size": a.get("size", 0)}
+        {"id": str(a.get("id", "")), "filename": a.get("filename", ""), "mime": a.get("mimeType", ""), "size": a.get("size", 0), "url": a.get("content", "")}
         for a in f.get("attachment") or []
+    ]
+    comments = [
+        {"author": _text(c.get("author")), "created": str(c.get("created", ""))[:10], "text": adf_to_text(c.get("body")).strip()[:3000]}
+        for c in ((f.get("comment") or {}).get("comments") or [])[-MAX_COMMENTS:]
     ]
     links = []
     for link in f.get("issuelinks") or []:
         other = link.get("outwardIssue") or link.get("inwardIssue") or {}
         if other.get("key"):
-            links.append("%s: %s" % ((link.get("type") or {}).get("name", "relates"), other["key"]))
+            of = other.get("fields") or {}
+            links.append("%s: %s%s" % ((link.get("type") or {}).get("name", "relates"), other["key"],
+                                       " (%s, %s) %s" % (_text(of.get("issuetype")), _text(of.get("status")), _text(of.get("summary"))) if of else ""))
     ticket = {
         "key": key,
         "type": _text(f.get("issuetype")),
@@ -156,6 +166,7 @@ def parse_ticket(raw: dict, field_names: dict = None) -> dict:
         "components": [_text(c) for c in f.get("components") or []],
         "fields": useful,
         "attachments": attachments,
+        "comments": comments,
         "links": links,
     }
     ticket["is_bug"] = ticket["type"].lower() in ("bug", "defect")
@@ -193,9 +204,13 @@ def render_ticket_md(t: dict) -> str:
         lines += ["## Steps to reproduce (taken from the description)", steps, ""]
     elif not steps:
         lines += ["## Steps to reproduce", "(none found in a field or in the description)", ""]
+    if t.get("comments"):
+        lines += ["## Comments and discussion (oldest first)"]
+        lines += ["- %s, %s: %s" % (c["author"] or "?", c["created"], c["text"].replace("\n", " ")) for c in t["comments"]]
+        lines.append("")
     if t["attachments"]:
-        lines += ["## Attachments (not downloaded: the Jira CLI cannot fetch them)"]
-        lines += ["- %s (%s, %s bytes)" % (a["filename"], a["mime"], a["size"]) for a in t["attachments"]]
+        lines += ["## Attachments (open the saved file to see it)"]
+        lines += ["- %s (%s, %s bytes): %s" % (a["filename"], a["mime"], a["size"], a.get("saved") or "not downloaded: " + a.get("skipped", "not tried")) for a in t["attachments"]]
         lines.append("")
     if t["links"]:
         lines += ["## Links"] + ["- " + x for x in t["links"]] + [""]
@@ -305,6 +320,62 @@ def _epic_cmd(a: list) -> int:
         print("%-12s %-15s %s%s  %s" % (c["key"], c["state"], "approved " if c.get("approved") else "         ", ("after " + ",".join(c["blocked_by"])) if c["blocked_by"] else "", c["summary"][:70]))
     print("scope approved by: %s · ready now: %s" % (epic["approved_by"] or "nobody yet", ", ".join(epic_ready(epic)) or "none"))
     return 0
+
+
+def _jira_login(config: Path = None) -> tuple:
+    """(server, login) from the Jira CLI's own config. The token is read from JIRA_API_TOKEN only when downloading and is never printed or stored."""
+    try:
+        text = (config or Path.home() / ".config" / ".jira" / ".config.yml").read_text()
+    except OSError:
+        return "", ""
+    g = lambda k: (re.search(r"^%s:\s*(\S+)" % k, text, re.MULTILINE) or [None, ""])[1].strip("'\"")
+    return g("server").rstrip("/"), g("login")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def download_attachments(ticket: dict, out: Path, opener=None, login: tuple = None, token: str = None) -> None:
+    """Save the ticket's attachments under out/attachments and record each file's path (or why it was skipped). Credentials go only to the Jira server;
+    the signed redirect to the file store is followed without them."""
+    server, user = login if login is not None else _jira_login()
+    token = os.environ.get("JIRA_API_TOKEN", "") if token is None else token
+    if not ticket["attachments"]:
+        return
+    if not (server and user and token):
+        for a in ticket["attachments"]:
+            a["skipped"] = "no Jira login (set JIRA_API_TOKEN and configure the jira CLI)"
+        return
+    dest = out / "attachments"
+    dest.mkdir(parents=True, exist_ok=True)
+    auth = "Basic " + base64.b64encode(("%s:%s" % (user, token)).encode()).decode()
+    open_ = opener or urllib.request.build_opener(_NoRedirect).open
+    for n, a in enumerate(ticket["attachments"]):
+        if n >= MAX_ATTACHMENTS:
+            a["skipped"] = "more than %d attachments" % MAX_ATTACHMENTS
+            continue
+        if not a.get("url", "").startswith(server + "/") or int(a.get("size") or 0) > MAX_ATTACHMENT_BYTES:
+            a["skipped"] = "not on the Jira server or larger than %d MB" % (MAX_ATTACHMENT_BYTES // 1000000)
+            continue
+        name = "%s-%s" % (a["id"] or n, re.sub(r"[^\w.\-]+", "_", a["filename"]) or "file")
+        try:
+            try:
+                resp = open_(urllib.request.Request(a["url"], headers={"Authorization": auth}), timeout=60)
+            except urllib.error.HTTPError as e:
+                loc = e.headers.get("Location", "") if e.code in (301, 302, 303, 307) else ""
+                if not loc.startswith("https://"):
+                    raise
+                resp = open_(urllib.request.Request(loc), timeout=60)
+            data = resp.read(MAX_ATTACHMENT_BYTES + 1)
+            if len(data) > MAX_ATTACHMENT_BYTES:
+                a["skipped"] = "larger than %d MB" % (MAX_ATTACHMENT_BYTES // 1000000)
+                continue
+            (dest / name).write_bytes(data)
+            a["saved"] = str(dest / name)
+        except Exception as e:  # noqa: BLE001 - a failed download must not stop the triage
+            a["skipped"] = "download failed: %s" % str(e)[:80]
 
 
 def fetch_ticket(key: str, run=subprocess.run, names: dict = None) -> dict:
@@ -1642,6 +1713,7 @@ def main(argv: list) -> int:
             ticket = fetch_ticket(a[2])
             out = Path(_arg(a, "--out") or home() / "triage" / ticket["key"].lower())
             out.mkdir(parents=True, exist_ok=True)
+            download_attachments(ticket, out)
             (out / "ticket.json").write_text(json.dumps(ticket, indent=2))
             (out / "ticket.md").write_text(render_ticket_md(ticket))
             print("%s: %s" % (ticket["key"], ticket["summary"]))
@@ -1649,7 +1721,7 @@ def main(argv: list) -> int:
             print("  type %s · status %s" % (ticket["type"] or "?", ticket["status"]))
             print("  route: %s (%s)" % (rt["route"], rt["why"]))
             print("  steps to reproduce: %s" % ("found" if ticket["steps_to_reproduce"] else "none found in a field or the description"))
-            print("  attachments: %d (listed, not downloaded) · links: %d" % (len(ticket["attachments"]), len(ticket["links"])))
+            print("  attachments: %d saved of %d · comments: %d · links: %d" % (sum(1 for x in ticket["attachments"] if x.get("saved")), len(ticket["attachments"]), len(ticket["comments"]), len(ticket["links"])))
             print("  written: %s" % (out / "ticket.md"))
             return 0
         if a[:2] == ["triage", "check"] and len(a) >= 3:
