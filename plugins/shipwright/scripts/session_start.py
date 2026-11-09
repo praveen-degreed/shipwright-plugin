@@ -29,6 +29,12 @@ def decide(event: dict):
     ls = lessons()
     if ls:
         text += "\nLessons from earlier work (apply them):\n" + ls
+    hot = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "knowledge", "hot.md")
+    try:
+        with open(hot) as f:
+            text += "\nShipwright knowledge (leads to check against the code, not answers; notes are in %s):\n%s" % (os.path.dirname(hot), f.read()[:1500])
+    except OSError:
+        pass
     tail = taskstate.handoff_tail(_root)
     if tail:
         text += "\nHandoff notes so far:\n" + tail

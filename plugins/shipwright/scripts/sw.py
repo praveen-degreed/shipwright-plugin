@@ -1902,6 +1902,10 @@ def main(argv: list) -> int:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import bench
             return bench.main(a, find_repos)
+        if a[:2] == ["knowledge", "check"]:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import knowledge
+            return knowledge.main(a[2:])
         if a[:1] == ["capabilities"]:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import capabilities

@@ -130,6 +130,14 @@ Spend tokens carefully; keep the tool general; fix at the origin of the wrong va
 | Measure | `bench`, `swdriver cost` | none | never run |
 Focus for quality: steps 4-6 and the benchmark.
 
+### Update 2026-11-09 (later)
+- **Dry run PD-137744 end to end (approve, failing test, 2-line fix, gates, reviews) finished at a local PR checkpoint, nothing pushed.** Same core change as the real Degreed PR; QuizHelper line and Python guard not in scope (option A only). Cost $5.44 against a $4 cap: **the cap holds per leg, not across the run (driver gap)**. The run was blocked ~20 min on an expired NuGet token until the driver was started from a shell that had sourced ~/.zshrc.
+- **Knowledge layer built (inspired by the Second Brain article, saved in ~/.shipwright-replays/article/):** `plugins/shipwright/knowledge/` (README format, hot.md, index.md, 5 sourced notes), `scripts/knowledge.py` + `shipwright knowledge check` (front matter, verbatim quotes against the checkouts, stale when the cited file changed after `updated`), a PostToolUse hook that checks a note after an edit, hot.md at session start while a task is active, `investigate` step 0 (read notes first) and 4c (propose at most 3 notes to $SHIPWRIGHT_HOME/knowledge-proposed/, a person accepts). Never writes into a repo or its CLAUDE.md.
+- Decisions: notes are leads not answers; runs only propose; a person accepts by PR; feature-internal knowledge stays in the repos' own skills (read, never edited).
+- Not measured yet: whether the notes change an investigation's result.
+- Open: fix the cross-leg budget cap; end-of-run Stop-hook check that proposals were written; not pushed, no version bump.
+
 ## Change log
 - 2026-11-09: created from the discussion so far (bug workflow answers, plugin verification, Datadog and environment facts, gap list).
 - 2026-11-09: added section 10 (direction reset after PD-137744, tools and agents per step).
+- 2026-11-09: dry run result, knowledge layer, budget-cap gap.

@@ -1,0 +1,6 @@
+# Index (one line per note: [path] title (updated))
+- [cross/language-flow-net-to-coach-builder.md] Language is sent from .NET; coach-builder defaults to English when missing (2026-11-09)
+- [cross/python-request-models-drop-undeclared-fields.md] Python request models only receive the fields they declare (2026-11-09)
+- [dotnet/mappers-copy-fields-by-hand.md] .NET quiz mappers copy fields by hand, and one can forget a field (2026-11-09)
+- [env/build-degreed-locally.md] Building and testing Degreed locally on macOS (2026-11-09)
+- [process/bugs-are-mostly-recent-changes.md] Ask first who changed this code recently (2026-11-09)

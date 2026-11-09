@@ -59,6 +59,15 @@
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/post_task.py\""
           }
         ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/knowledge.py\" hook"
+          }
+        ]
       }
     ]
   }
