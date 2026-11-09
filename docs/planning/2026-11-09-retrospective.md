@@ -36,7 +36,7 @@ Evidence: PD-137744 dry run (investigate, approve, failing test, 2-line fix, gat
 ### Gaps
 | # | Gap | Fix | Status |
 |---|---|---|---|
-| G-a | Investigation and build are separate runs joined by hand | One flow: `swdriver build FROM_RUN` carrying the approved proposal and the human's answers | open |
+| G-a | Investigation and build are separate runs joined by hand | `swdriver build FROM_RUN --repo --by --text`: records the approval on the investigation, prepares an isolated local copy (no remote), carries the proposal, sets the build tools and citation root, starts the delivery; refuses without words, wrong state, non-approver or a second time | **fixed** (driver + 3 tests); first real use pending |
 | G-b | Budget cap holds per leg, not per run ($5.44 vs $4) | `total_budget`: legs share the run's budget; a leg is capped to what is left; a run at its total asks the human | **fixed** (driver + test) |
 | G-c | Cost and progress invisible until a leg ends | Driver writes `live` (estimated cost, tool calls, last action) every 15 s; `status` and `list` show `~$` while running; the real cost replaces it at leg end. Estimate checked against 6 real runs: -19% to +22% | **fixed** (driver + 2 tests) |
 | G-d | `surface-map` writes into the real ~/.shipwright, breaking isolation | Skill text now uses $SHIPWRIGHT_HOME | **fixed in the skill; confirm what path the scripts read** |

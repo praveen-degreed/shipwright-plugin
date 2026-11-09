@@ -273,3 +273,63 @@ def test_a_finished_run_shows_the_real_cost_and_a_running_one_shows_an_estimate(
     assert run["live"]["estimated"] is False and run["live"]["est_cost_usd"] == run["cost_usd"]
     run["status"], run["live"] = "running", {"estimated": True, "est_cost_usd": 2.34, "tool_calls": 7, "last_action": "Bash ls"}
     assert "~$2.34" in drv._line(run) and "7 tool calls" in drv._line(run)
+
+
+def _prepared_investigation(env, monkeypatch, key="PD-7", checkpoint_kind="proposal", status="awaiting_human"):
+    """A finished investigation waiting at its proposal, with its proposal file and a checkout of one repo."""
+    import subprocess as sp
+    monkeypatch.setenv("FAKE_MODE", "plain")
+    for var in ("SHIPWRIGHT_ALLOWED_TOOLS", "SHIPWRIGHT_REPOS_ROOT"):      # build_from sets these in the process: have pytest put them back afterwards
+        monkeypatch.setenv(var, "x")
+        monkeypatch.delenv(var)
+    run = drv.new_run("Investigate Jira ticket %s on your own" % key, str(env), dict(drv.DEFAULT_LIMITS))
+    run.update({"mode": "investigate", "ticket": key, "status": status, "checkpoint": {"kind": checkpoint_kind, "title": "%s: proposal" % key, "body": "x"}})
+    drv.save_meta(run)
+    inv = drv.home() / "investigations" / key
+    inv.mkdir(parents=True)
+    (inv / "proposal.md").write_text("# proposal\n")
+    co = drv.home() / "checkouts" / "Repo"
+    co.mkdir(parents=True)
+    for c in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]):
+        sp.run(["git"] + c, cwd=co, check=True)
+    sp.run(["git", "remote", "add", "origin", "https://example.invalid/x.git"], cwd=co, check=True)
+    return run
+
+
+def test_build_carries_an_approved_proposal_into_an_isolated_local_copy(env, monkeypatch):
+    src = _prepared_investigation(env, monkeypatch)
+    built = drv.build_from(src["id"], "Repo", "alice", "approved, option A only", max_budget_usd=3.0)
+    copy = drv.home() / "build" / "PD-7" / "Repo"
+    assert built["mode"] == "build" and built["ticket"] == "PD-7" and built["built_from"] == src["id"] and built["cwd"] == str(copy.resolve())
+    assert subprocess.run(["git", "remote"], cwd=copy, capture_output=True, text=True).stdout.strip() == ""            # nothing can be pushed
+    assert subprocess.run(["git", "branch", "--show-current"], cwd=copy, capture_output=True, text=True).stdout.strip() == "build/PD-7"
+    args = (drv.runs_dir() / built["id"] / "args.txt").read_text()
+    assert "Edit" in args and "--max-budget-usd 3.0" in args
+    after = drv.load(src["id"])                                                                                         # the approval is recorded verbatim on the investigation
+    rec = json.loads((drv.runs_dir() / src["id"] / "answers.jsonl").read_text().splitlines()[-1])
+    assert after["status"] == "done" and after["built_into"] == built["id"]
+    assert rec["by"] == "alice" and rec["text"] == "approved, option A only" and rec["action"] == "approved for build"
+    assert (drv.home() / "build" / "PD-7" / "proposal.md").read_text() == "# proposal\n"
+
+
+def test_build_refuses_without_words_wrong_state_approver_or_a_second_time(env, monkeypatch):
+    src = _prepared_investigation(env, monkeypatch)
+    with pytest.raises(ValueError):
+        drv.build_from(src["id"], "Repo", "", "ok")
+    with pytest.raises(ValueError):
+        drv.build_from(src["id"], "Repo", "alice", "  ")
+    monkeypatch.setenv("SHIPWRIGHT_APPROVERS", "bob")
+    with pytest.raises(ValueError):
+        drv.build_from(src["id"], "Repo", "alice", "ok")
+    monkeypatch.delenv("SHIPWRIGHT_APPROVERS")
+    with pytest.raises(ValueError, match="no checkout"):
+        drv.build_from(src["id"], "Missing", "alice", "ok")
+    drv.build_from(src["id"], "Repo", "alice", "ok")
+    with pytest.raises(ValueError):
+        drv.build_from(src["id"], "Repo", "alice", "ok again")        # the proposal was already carried over
+
+
+def test_build_only_starts_from_an_investigation_waiting_at_its_proposal(env, monkeypatch):
+    src = _prepared_investigation(env, monkeypatch, checkpoint_kind="budget")
+    with pytest.raises(ValueError, match="not an investigation waiting at its proposal"):
+        drv.build_from(src["id"], "Repo", "alice", "ok")
