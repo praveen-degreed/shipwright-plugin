@@ -44,7 +44,7 @@ def decide(event: dict):
                    "given, treat the request as a new feature with a working name and ask for the Jira key only if one exists." % what)
     if keys:
         return out("The prompt mentions ticket %s and there is no active Shipwright task. If the user wants it worked on (not just a question), use the shipwright:ship skill: "
-                   "it starts the task and the hooks enforce the order." % ", ".join(keys))
+                   "it starts the task and the hooks enforce the order. If they only want it investigated or a fix proposed, use shipwright:investigate (read-only)." % ", ".join(keys))
     return None
 
 

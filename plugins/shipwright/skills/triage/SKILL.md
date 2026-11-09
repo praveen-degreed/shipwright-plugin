@@ -1,6 +1,6 @@
 ---
 name: triage
-description: Triage a bug ticket the Degreed way before any fix: read the ticket with the Jira CLI, find the root cause from the code, have a different agent try to refute it, ask the human what the code cannot answer, try to reproduce it on staging in a browser, and end with a verified triage report. Use when the user gives a bug ticket (a Jira key like AIDATASCI-5418), asks to triage, find the root cause, or check whether a bug reproduces.
+description: Triage a bug ticket the Degreed way before any fix (use this when going on to fix it; for a read-only report where nothing will be changed use `shipwright:investigate`): read the ticket with the Jira CLI, find the root cause from the code, have a different agent try to refute it, ask the human what the code cannot answer, try to reproduce it on staging in a browser, and end with a verified triage report. Use when the user gives a bug ticket (a Jira key like AIDATASCI-5418), asks to triage, find the root cause, or check whether a bug reproduces.
 ---
 
 # Bug triage
@@ -36,7 +36,7 @@ rounds. Put the objections into the report and mark each resolved only if the RC
 `verifier_rounds`. If doubt remains, the report goes out with the gap listed: do not loop.
 
 ## 5. Questions for the human
-Collect `questions` from the report. Ask them together, once (use the question tool), and offer "I don't know" for each.
+Collect `questions` from the report. Ask them together, once (interactive: the question tool; headless: `shipwright checkpoint --kind questions` and stop), and offer "I don't know" for each.
 Record each answer verbatim in the report with `answered_by` set to the person's name (`git config user.name`). Never
 answer for them and never add constraints they did not give.
 
@@ -45,15 +45,14 @@ Check `shipwright profile list`. Ask the user which test user and environment to
 (for example `staging-test`) and "a different user": if they pick another, record it with `shipwright profile add` (name,
 URL, user name, org; never a password). Ask whether writes on staging are allowed (default no). The agent uses a browser session a
 person signed in: if there is none, ask the user to sign in (`agent-browser --headed --ignore-https-errors open <url>` in
-that session) and wait; do not sign in for them unless they give credentials in chat for that login, and never write
-them to a file, a profile or a command you keep. Spawn `reproducer` with the ticket steps, the profile, the session name, `writes_approved`
+that session) and wait; never sign in for them and never take or ask for a password; wait until they have signed in. Spawn `reproducer` with the ticket steps, the profile, the session name, `writes_approved`
 and the output folder. Backend-only bugs: reproduce with a GET call or a test. Merge its `reproduction.json` into the report.
 
 ## 7. Report
 Set `verdict` from what was found (`reproduced`, `not_reproduced`, `cannot_reproduce`, `not_a_bug`, `needs_data`), then run
 `shipwright triage check <triage.json>`. Fix what it lists (at most twice). It renders `triage.md`. Show the user the verdict,
 the root cause with confidence and the "how sure" of each claim, the objections and their outcome, the reproduction with
-screenshots, what was not checked, and the fix direction. Then ask what next: fix it, dig deeper, or close. Do not start a fix
+screenshots, what was not checked, and the fix direction. When the human accepts the cause, record it with `shipwright task triage <triage.json>` (until then the hooks refuse every edit for a bug). Do not start a fix
 without their answer.
 
 Rules that always hold: read-only on staging unless approved; no secrets in files or commands; nothing is pushed or merged;

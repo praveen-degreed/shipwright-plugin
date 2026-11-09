@@ -23,3 +23,5 @@ and the tolerance the human set (default 1px for sizes and spacing, colour chann
    A property the browser could not report is a failure, not a pass. Only the human can accept a difference.
 
 Never write a pass you did not measure. Report: components checked, mismatches, the tolerance and environment, the report path.
+
+Your output file is the one permitted write: create it with a Bash redirect (the Write tool is not available to you).

@@ -26,3 +26,5 @@ scratch directory outside the repo); save the redacted request and response to `
 
 Report per criterion: result, the call, expected versus actual, the evidence path, and anything you could not check and why.
 Do not change code. Do not record a pass for a criterion you did not see hold.
+
+Your output file is the one permitted write: create it with a Bash redirect (the Write tool is not available to you).

@@ -17,11 +17,9 @@ Precondition: `shipwright task show` reports approved criteria (until then the h
    `dg-*` skills in Degreed). The scope hook denies edits outside the approved scope; ask the human to widen it rather than work around it.
 5. **Gates:** `shipwright task gates` runs the configured commands and records their real exit codes. Do not claim a gate passed
    that the command did not.
-6. **Review:** run the `independent-reviewer` agent, then the `interrogator` agent (a different model that keeps only findings it can prove), on the diff with the approved criteria. Fix findings, then
-   `shipwright task review --verdict findings_addressed --file <review notes>` (or `pass` when it found nothing).
-7. End-to-end: a backend change gets `api-verifier` (real requests, local or staging); a UI change gets `acceptance-verifier`, then `ux-critic`. Access (environment and test user) is arranged with the human before building.
-   UI change: `acceptance-verifier` checks every criterion in a browser, then `ux-critic` reviews the running UI; blocking findings come back as fix briefs.
-8. Before review: `shipwright:blast-radius` (what else could this break; the one safety fact proven by running code; a regression run), then `shipwright:drift-check` (does the code match the approved plan?). Record with `shipwright task blast-radius`.
+6. **End-to-end:** a backend change gets `api-verifier` (real requests, local or staging); a UI change gets `acceptance-verifier` in a browser, then `figma-verify` when there is a design, then `ux-critic`; blocking findings come back as fix briefs. Access (environment and test user) is arranged with the human before building.
+7. **Blast radius:** `shipwright:blast-radius` (what else could this break; the one safety fact proven by running code; a regression run), then `shipwright:drift-check` (does the code match the approved plan?). Record with `shipwright task blast-radius`.
+8. **Review last:** run the `independent-reviewer` agent on the diff with the approved criteria; add the `interrogator` agent (fresh context, keeps only findings it can prove by running something) only when `shipwright task show` lists it for this route. Fix findings, then `shipwright task review --verdict findings_addressed --file <review notes>` (or `pass` when it found nothing).
 9. `shipwright task done`. The Stop hook will not let the session end while an active task has unmet items.
 
 A draft PR is opened only when the human says so; never merge, never push to a protected branch.

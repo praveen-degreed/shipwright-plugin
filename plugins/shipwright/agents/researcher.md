@@ -29,3 +29,5 @@ Write JSON to the path you were given: `ticket`, `summary`, `current` (`{repo, p
 `kind` existing|open_source|paid|build, `source`, `license_or_price`, `version_or_release`, `fit`, `risks`,
 `validation: {method: docs|spike|trial|code_read, how_sure, notes}`), `recommendation` (`choice`, `reason`,
 `needs_human_approval`, `cost_note`, `unvalidated_flag`), `not_checked`. Then run `shipwright research check <file>` and fix what it reports.
+
+Your output file is the one permitted write: create it with a Bash redirect (the Write tool is not available to you).

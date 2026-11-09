@@ -1,6 +1,6 @@
 ---
 name: research
-description: Research phase for a new feature before planning: what the current code already offers, then better open-source or paid options, validated, with a recommendation the plan will include. Use for any feature, or when the user asks what exists or what library or tool to use.
+description: Research phase for a new feature before planning: what the current code already offers, then better open-source or paid options, validated, with a recommendation the plan will include. Use when the ticket introduces a new capability, or when the user asks what exists or what library or tool to use; a routine feature or change skips it.
 ---
 
 # Research (new ideas only)

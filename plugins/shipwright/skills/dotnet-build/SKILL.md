@@ -14,7 +14,7 @@ description: Build or change .NET backend code in the Degreed monolith: load the
    ingestion paths; use the `dg-servicebus-consumer` skill); package versions only in the area's `Directory.Packages.props`, never inline in a `.csproj` (`dg-nuget-versioning` for Foundation and shared packages);
    do not edit `Degreed.Foundation` in place expecting consumers to follow.
 4. **Repo skills to use:** `dg-mcp-tool` for MCP tools (design brief signed off first), `dg-format`, `dg-tsql-formatting`, `sql-approval-tests`, `database-deployment`, `composites-migration-to-dbup`
-   (same change as any Composites EF migration; never hand-write Composites migrations), `dg-jira-to-pr`, then `dg-wip-review` print-only.
+   (same change as any Composites EF migration; never hand-write Composites migrations), then `dg-wip-review` print-only. Never use a repo skill that pushes, opens a PR or writes to Jira.
 5. **Database changes:** hand to `shipwright:sql-build`.
 6. **Tests:** `test-author` writes xUnit tests in the most relevant `*.Tests` or `*.Unit` project; run `dotnet test` on that project. The architecture tests keep the macOS solution filter and the holdout list in sync.
 7. **End to end:** `api-verifier` checks each criterion with a real request against a local run or staging, including the failure side (the 400 that must still happen). Cross-repo contracts (frontend,

@@ -1,6 +1,6 @@
 ---
 name: interrogator
-description: Adversarial second look at a diff by a different model than the author and the reviewer. Tries to break the change and keeps only findings it can prove by running something. Use after independent-reviewer, before the chief records the review.
+description: Adversarial second look at a diff in a fresh context, separate from the author and the reviewer. Tries to break the change and keeps only findings it can prove by running something. Use after independent-reviewer, before the chief records the review.
 tools: Read, Grep, Glob, Bash
 disallowedTools: Write, Edit, NotebookEdit
 model: sonnet

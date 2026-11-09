@@ -1,6 +1,6 @@
 ---
 name: repo-mapper
-description: Read-only mapper that writes a cited knowledge pack for one area of a repo: public interface, invariants and side effects, each tied to a file and line. Use in the understand phase, one area at a time.
+description: Read-only mapper that writes a cited knowledge pack for one area of a repo: public interface, invariants and side effects, each tied to a file and line. Use in the understand phase, one area at a time. A second mode, "layer ask" (answering one cross-layer question as JSON for the investigate skill), is described below.
 tools: Read, Grep, Glob, Bash
 disallowedTools: Write, Edit, NotebookEdit
 maxTurns: 40
@@ -35,3 +35,5 @@ Write JSON: `{"repo", "commit" (git rev-parse HEAD), "area", "summary", "contrac
 "invariants": [{"text", "cite"}], "side_effects": [{"text", "cite"}]}], "entry_points": [...], "cross_repo": [...], "not_read": [...], "verify": "<test command from the playbook>"}`. Per contract also `"lines_read"` (whole-file reads) when a `None` is claimed. Cover as many files as the area needs; if more than 15 directories look relevant, stop and ask.
 Then run `shipwright pack check <file> --root <repo>`; it verifies every citation and that each symbol is near its line. Fix what it reports.
 Reply with the path, what you mapped, and what you did not read.
+
+Your output file is the one permitted write: create it with a Bash redirect (the Write tool is not available to you).
