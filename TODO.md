@@ -7,6 +7,8 @@ Status: `done` (built and checked), `partial`, `open` (nothing yet), `decision` 
 
 | Date | Request | Status | Where |
 |---|---|---|---|
+| 11-10 | Design principle: keep skills small and targeted so agents work with a directed goal | partial | `investigate` 14.4 KB -> 9.5 KB with `bug-proposal.md` and `change-proposal.md` as references; next: the same for `triage` (5.3 KB), `implement` (5.3 KB), the `chief` agent (8.7 KB) and `rca` (5.2 KB) |
+| 11-10 | Once all done: push to the repo and make a clean README | done | README rewritten (guarded by a test so it cannot drift); 0.5.2 pushed and installed |
 | 11-10 | Always add whatever I ask to the todo | done | this file; saved as a standing instruction |
 | 11-10 | Fix the things that do not need my input, one by one | partial | G-a, G-b, G-c, G-d done; rest of Phase 1 and 3-5 open (`docs/planning/2026-11-10-fix-plan.md`) |
 | 11-10 | Install the latest plugin | done | 0.5.1 pushed and installed (restart Claude Code); later work needs 0.5.2 |
@@ -34,7 +36,7 @@ Status: `done` (built and checked), `partial`, `open` (nothing yet), `decision` 
 4. ~~Rest of L1~~ done 11-10: `swdriver outcome RUN [--pr URL] [--by --verdict --text]` and `outcomes`; PR state and human feedback read with gh (read-only); the `learn` skill reads `outcomes.jsonl`. First record: PD-135551's PR (open, ready for review, 0 human comments yet). The user's verdict on that run is still to be recorded.
 5. First real use of `swdriver build` on a real ticket. (needs a ticket)
 6. ~~Split `sw.py`~~ partly done 11-10: ticket intake, the checkers, profiles and shared constants moved to `ticket.py`, `checks.py`, `profiles.py`, `common.py` (sw.py 1,970 -> 1,323 lines; sw.py re-exports every name so nothing else changed; 340 tests pass, static undefined-name check clean). Left in sw.py: the task state commands (281 lines), PR helpers, stack and delivery, main. Further split waits for the cuts (scout, routemap, capabilities, bench) decided by the measured run.
-7. Publish 0.5.2 with the above. (needs your yes)
+7. ~~Publish 0.5.2~~ done 11-10 on the user's instruction ("once all done push it").
 Decisions waiting for the user: D1 autonomy, R1 where the repo lives, structural audit items, accept or reject the 7 proposed notes, the measured run (about $10).
 Access waiting: a real-model check for PD-135551 (Azure, Gemini evals), Datadog and DB sign-in, a ticket from someone else.
 

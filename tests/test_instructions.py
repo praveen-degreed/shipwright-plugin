@@ -71,3 +71,27 @@ def test_the_read_only_flows_never_tell_the_model_to_implement_or_publish():
         text = FILES[key].read_text().lower()
         for bad in ("git push", "gh pr create", "gh pr merge"):
             assert bad not in text, (key, bad)
+
+
+def test_the_change_proposal_reference_exists_and_is_pointed_to():
+    ref = SKILLS["investigate"].parent / "change-proposal.md"
+    assert ref.is_file() and "available" in ref.read_text() and "dependencies" in ref.read_text()
+    assert "skills/investigate/change-proposal.md" in SKILLS["investigate"].read_text()
+
+
+def test_every_plugin_root_path_named_in_an_instruction_exists():
+    for key, p in FILES.items():
+        for m in set(re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]+\.(?:md|json|py|sh))", p.read_text())):
+            assert (PLUGIN / m).exists(), (key, "path under the plugin root not found: %s" % m)
+
+
+def test_the_readme_only_points_at_files_that_exist():
+    root = PLUGIN.parent.parent
+    text = (root / "README.md").read_text()
+    for m in set(re.findall(r"`((?:[\w.-]+/)+[\w.-]+\.(?:md|json|py|html|yaml))`", text)):
+        if m.startswith((".shipwright", "~", "$")) or "<" in m:        # runtime paths (a worktree's task file, the user's home), not repo files
+            continue
+        assert (root / m).exists(), "README names a file that does not exist: %s" % m
+    for m in set(re.findall(r"`(docs/[\w./-]+/)`", text)):
+        assert (root / m).is_dir(), m
+    assert "19 skills" in text and "15 agents" in text and len(SKILLS) == 19 and len(AGENTS) == 15     # counts in the README stay true

@@ -633,7 +633,9 @@ def test_the_layer_investigator_is_capped_and_the_skill_describes_the_relay():
     base = ROOT / "plugins" / "shipwright"
     assert "maxTurns: 40" in (base / "agents" / "repo-mapper.md").read_text() and "Layer ask mode" in (base / "agents" / "repo-mapper.md").read_text()
     sk = (base / "skills" / "investigate" / "SKILL.md").read_text()
-    assert "the chief relays between the layers" in sk and "never talk directly" in sk and "`dialogue`" in sk and "`contract`" in sk
+    ref = (base / "skills" / "investigate" / "change-proposal.md").read_text()            # the relay protocol lives in the change-proposal reference
+    assert "the chief relays between them" in sk and "never talk directly" in sk and "change-proposal.md" in sk
+    assert "the chief relays between the layers" in ref and "never talk directly" in ref and "`dialogue`" in ref and "`contract`" in ref
 
 
 def test_a_ticket_file_stands_in_for_jira(tmp_path, monkeypatch):
