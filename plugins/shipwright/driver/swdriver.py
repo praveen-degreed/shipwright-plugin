@@ -132,6 +132,35 @@ def route_budget(run: dict):
     return round(sum(tickets.values()) + float(run.get("budget_extra", 0)), 4) if tickets else None
 
 
+# A leg's real cost is known only when it ends, so while it runs we show an estimate from the tokens seen so far. The rate is calibrated on 6 finished
+# runs (2026-11-10): weighted tokens (input 1, output 5, cache write 1.25, cache read 0.1) cost 3.3 to 4.9 USD per million, mean about 4.0. It is shown as "~".
+LIVE_RATE_USD_PER_MTOK = 4.0
+
+
+def _live_new(base: float) -> dict:
+    return {"seen": set(), "tok": 0.0, "tools": 0, "last": "", "base": base}
+
+
+def _live_step(st: dict, e: dict) -> None:
+    m = e.get("message")
+    if e.get("type") != "assistant" or not isinstance(m, dict):
+        return
+    mid, u = m.get("id"), m.get("usage") or {}
+    if mid and mid not in st["seen"]:
+        st["seen"].add(mid)
+        st["tok"] += (u.get("input_tokens", 0) + 5 * u.get("output_tokens", 0) + 1.25 * u.get("cache_creation_input_tokens", 0) + 0.1 * u.get("cache_read_input_tokens", 0))
+    for c in m.get("content") or []:
+        if isinstance(c, dict) and c.get("type") == "tool_use":
+            st["tools"] += 1
+            i = c.get("input") or {}
+            st["last"] = ("%s %s" % (c.get("name"), i.get("command") or i.get("file_path") or i.get("description") or i.get("prompt") or ""))[:140].replace("\n", " ")
+
+
+def _live_view(st: dict) -> dict:
+    return {"tool_calls": st["tools"], "last_action": st["last"], "est_cost_usd": round(st["base"] + st["tok"] / 1e6 * LIVE_RATE_USD_PER_MTOK, 2),
+            "estimated": True, "updated": int(time.time())}
+
+
 def total_budget(run: dict) -> float:
     """What the whole run may spend: its route's budget when it has one, else the limit it was started with, plus any budget a named person added.
     Legs share it; the `--max-budget-usd` of one leg is only what is left."""
@@ -173,6 +202,7 @@ def _launch(run: dict, prompt: str) -> dict:
         save_meta(run)
         deadline = launched + lim["timeout_min"] * 60
         timed_out = False
+        live, live_saved = _live_new(run["cost_usd"]), 0.0
         for line in proc.stdout:
             raw.write(line)
             raw.flush()
@@ -187,11 +217,16 @@ def _launch(run: dict, prompt: str) -> dict:
                 result = e
                 run["cost_usd"] = round(max(run["cost_usd"], float(e.get("total_cost_usd") or 0)), 4)  # a resumed session reports its cumulative cost: never add legs together
             ev.write(json.dumps({"type": e.get("type"), "subtype": e.get("subtype")}) + "\n")
+            _live_step(live, e)
+            if time.time() - live_saved > 15:                     # progress and an estimated cost while the leg runs, not only after it
+                run["live"], live_saved = _live_view(live), time.time()
+                save_meta(run)
             if time.time() > deadline:
                 timed_out = True
                 proc.kill()
                 break
         proc.wait()
+    run["live"] = dict(_live_view(live), est_cost_usd=run["cost_usd"], estimated=False)   # the leg is over: the real cost is known
     cp = _read(d / "checkpoint.json")
     rb = total_budget(run)
     stopped_by_cap = bool(result) and result.get("subtype") == "error_max_budget_usd"
@@ -468,7 +503,12 @@ def cost_report(run_id: str) -> str:
 
 def _line(run: dict) -> str:
     cp = run.get("checkpoint") or {}
-    return "%-22s %-15s $%-6.2f %s" % (run["id"], run["status"], run["cost_usd"], ("[%s] %s" % (cp.get("kind"), cp.get("title"))) if cp else run["prompt"][:60].replace("\n", " "))
+    live = run.get("live") or {}
+    if run["status"] == "running" and live.get("estimated"):
+        cost, what = "~$%-5.2f" % live["est_cost_usd"], "%d tool calls, last: %s" % (live["tool_calls"], live["last_action"][:50])
+    else:
+        cost, what = "$%-6.2f" % run["cost_usd"], ("[%s] %s" % (cp.get("kind"), cp.get("title"))) if cp else run["prompt"][:60].replace("\n", " ")
+    return "%-22s %-15s %s %s" % (run["id"], run["status"], cost, what)
 
 
 def main(argv: list) -> int:
@@ -512,7 +552,7 @@ def main(argv: list) -> int:
         if a[:1] == ["status"]:
             runs = [load(a[1])] if len(a) > 1 else []
             for run in runs:
-                print(json.dumps({k: run[k] for k in ("id", "status", "cost_usd", "answers", "checkpoint", "session_id")}, indent=2))
+                print(json.dumps({k: run[k] for k in ("id", "status", "cost_usd", "live", "answers", "checkpoint", "session_id") if k in run}, indent=2))
             return 0
         if a[:1] == ["list"]:
             for d in sorted(runs_dir().glob("*/meta.json")) if runs_dir().exists() else []:

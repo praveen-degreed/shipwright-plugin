@@ -253,3 +253,23 @@ def test_without_a_route_the_started_limit_is_the_total_for_all_legs(env):
     assert out["status"] == "awaiting_human" and out["checkpoint"]["kind"] == "budget"
     run["budget_extra"] = 1.5                                        # a named person added budget
     assert drv.total_budget(run) == 5.5
+
+
+def test_live_view_estimates_cost_and_progress_while_a_leg_runs():
+    st = drv._live_new(1.0)                      # 1.0 USD already spent in earlier legs
+    msg = lambda i, tool: {"type": "assistant", "message": {"id": i, "usage": {"input_tokens": 1000, "output_tokens": 1000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 10000},
+                                                              "content": [{"type": "tool_use", "name": "Bash", "input": {"command": tool}}]}}
+    drv._live_step(st, msg("m1", "ls"))
+    drv._live_step(st, msg("m1", "ls"))          # the same message seen again: counted once
+    drv._live_step(st, msg("m2", "git log\nsecond line"))
+    v = drv._live_view(st)
+    weighted = 2 * (1000 + 5000 + 1000)          # two messages: input 1000, output 1000 x5, cache read 10000 x0.1
+    assert v["tool_calls"] == 3 and v["last_action"] == "Bash git log second line" and v["estimated"] is True
+    assert v["est_cost_usd"] == round(1.0 + weighted / 1e6 * drv.LIVE_RATE_USD_PER_MTOK, 2)
+
+
+def test_a_finished_run_shows_the_real_cost_and_a_running_one_shows_an_estimate(env):
+    run = drv.start("fix PD-1", cwd=str(env))
+    assert run["live"]["estimated"] is False and run["live"]["est_cost_usd"] == run["cost_usd"]
+    run["status"], run["live"] = "running", {"estimated": True, "est_cost_usd": 2.34, "tool_calls": 7, "last_action": "Bash ls"}
+    assert "~$2.34" in drv._line(run) and "7 tool calls" in drv._line(run)
