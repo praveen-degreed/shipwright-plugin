@@ -20,7 +20,7 @@ def _front(text):
 
 
 def test_there_are_files_to_check():
-    assert len(SKILLS) >= 19 and len(AGENTS) >= 15
+    assert len(SKILLS) >= 20 and len(AGENTS) >= 15
 
 
 def test_every_file_has_a_name_that_matches_and_a_description_that_says_the_job():
@@ -94,4 +94,4 @@ def test_the_readme_only_points_at_files_that_exist():
         assert (root / m).exists(), "README names a file that does not exist: %s" % m
     for m in set(re.findall(r"`(docs/[\w./-]+/)`", text)):
         assert (root / m).is_dir(), m
-    assert "19 skills" in text and "15 agents" in text and len(SKILLS) == 19 and len(AGENTS) == 15     # counts in the README stay true
+    assert "20 skills" in text and "15 agents" in text and len(SKILLS) == 20 and len(AGENTS) == 15     # counts in the README stay true

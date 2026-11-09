@@ -147,7 +147,7 @@ def phase(t: dict) -> tuple:
     if not (c.get("text") and c.get("approved_by")):
         return "plan", "Use the shipwright:plan skill; present the plan and criteria, stop for the human's approval, then `shipwright task approve --by NAME --criteria TEXT --scope GLOB`."
     if verify_mode(t) and not (t.get("access") or {}).get("confirmed_by"):
-        return "access", "Ask the human, in one checkpoint (`shipwright checkpoint --kind access`), which environment (local, staging or a PR preview) and which test user the verification will use and whether the browser session is signed in. Never production. Record it with `shipwright task access --by NAME --env URL --profile NAME`."
+        return "access", "Run the shipwright:local-setup skill first (read-only machine checks, ask only for what is missing). Then ask the human, in one checkpoint (`shipwright checkpoint --kind access`), which environment (local, staging or a PR preview) and which test user the verification will use and whether the browser session is signed in. Never production. Record it with `shipwright task access --by NAME --env URL --profile NAME`."
     if t.get("kind") == "bug" and not t.get("repro_test"):
         return "test-first", "Use the shipwright:implement skill step 2: write the failing test, watch it fail, `shipwright task repro-test PATH`."
     gates = t.get("gates") or {}
