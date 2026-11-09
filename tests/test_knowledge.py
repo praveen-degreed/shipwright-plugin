@@ -79,3 +79,40 @@ def test_the_shipped_notes_are_well_formed():
         if p.name not in ("README.md", "index.md", "hot.md"):
             fm = knowledge._front(p.read_text())
             assert fm and all(k in fm for k in knowledge.NEED), p
+
+
+def _gate(tmp_path, monkeypatch, kind="proposal", note=False, notes_txt=False, active=False):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("finish_gate", Path(knowledge.__file__).parent / "finish_gate.py")
+    fg = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fg)
+    run, home = tmp_path / "run", tmp_path / "home"
+    run.mkdir()
+    (run / "checkpoint.json").write_text(json.dumps({"kind": kind, "at": 1_800_000_000}))
+    monkeypatch.setenv("SHIPWRIGHT_RUN_DIR", str(run))
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(home))
+    if note:
+        (home / "knowledge-proposed" / "a").mkdir(parents=True)
+        p = home / "knowledge-proposed" / "a" / "n.md"
+        p.write_text("x")
+        import os
+        os.utime(p, (1_800_000_100, 1_800_000_100))
+    if notes_txt:
+        (run / "notes.txt").write_text("no notes: nothing new")
+    return fg.decide({"stop_hook_active": active, "cwd": str(tmp_path)})
+
+
+def test_a_proposal_handover_without_notes_is_blocked_once(tmp_path, monkeypatch):
+    out = _gate(tmp_path, monkeypatch)
+    assert out and out["decision"] == "block" and "worth remembering" in out["reason"]
+
+
+def test_notes_or_a_no_notes_line_or_a_second_stop_lets_it_through(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    assert _gate(tmp_path / "a", monkeypatch, note=True) is None
+    (tmp_path / "b").mkdir()
+    assert _gate(tmp_path / "b", monkeypatch, notes_txt=True) is None
+    (tmp_path / "c").mkdir()
+    assert _gate(tmp_path / "c", monkeypatch, active=True) is None
+    (tmp_path / "d").mkdir()
+    assert _gate(tmp_path / "d", monkeypatch, kind="plan") is None
