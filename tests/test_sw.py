@@ -1514,3 +1514,11 @@ def test_no_login_means_skipped_with_a_reason(tmp_path):
     t = sw.parse_ticket(RAW_DISCUSSION, {})
     sw.download_attachments(t, tmp_path, login=("", ""), token="")
     assert "no Jira login" in t["attachments"][0]["skipped"]
+
+
+def test_scope_accepts_a_comma_list_and_keeps_commas_inside_braces(tmp_path):
+    assert sw.split_globs(["a.py,b.py", " c.py "]) == ["a.py", "b.py", "c.py"]
+    assert sw.split_globs(["src/{a,b}.py,docs/*"]) == ["src/{a,b}.py", "docs/*"]
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
+    assert run("init", "PD-9", "--kind", "feature", "--scope", "x/a.py,x/b.py", "--gate", "ok=true").returncode == 0
+    assert taskstate.find_task(tmp_path)[1]["scope"] == ["x/a.py", "x/b.py"]           # two entries, not one joined string

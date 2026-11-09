@@ -1095,7 +1095,7 @@ def _task_cmd(a: list) -> int:
         kind = _arg(a, "--kind", "feature")
         if kind not in ("bug", "feature"):
             raise ValueError("--kind is bug or feature")
-        scope = [x for i, x in enumerate(a) if i and a[i - 1] == "--scope"]
+        scope = split_globs([x for i, x in enumerate(a) if i and a[i - 1] == "--scope"])
         gates = dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--gate" and "=" in x)
         pb = playbook_for(Path.cwd())
         if not gates and pb:
@@ -1134,7 +1134,7 @@ def _task_cmd(a: list) -> int:
             raise ValueError("approve needs --by NAME (the human) and --criteria TEXT (their words)")
         if ts.verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
             raise ValueError("the plan has not been through the plan-reviewer: run it before asking the human to approve")
-        scope = [x for i, x in enumerate(a) if i and a[i - 1] == "--scope"]
+        scope = split_globs([x for i, x in enumerate(a) if i and a[i - 1] == "--scope"])
         if ts.routed_small(t) and not ts.safe_scope(scope or t.get("scope") or []):
             raise ValueError("the router chose the light route because only test or docs files are involved: --scope must list only those paths. "
                              "If a production file must change, escalate: shipwright task route --escalate standard --reason TEXT")
@@ -1700,6 +1700,23 @@ def record_route_budget(ticket: str, usd: float) -> None:
         data = {}
     data.setdefault("tickets", {})[ticket] = float(usd)
     f.write_text(json.dumps(data, indent=2))
+
+
+def split_globs(values: list) -> list:
+    """--scope takes one glob per argument, but a person or a model often writes a comma list ("a.py,b.py"): split it, keeping commas inside braces ("{a,b}")."""
+    out = []
+    for v in values:
+        cur, depth = "", 0
+        for ch in v:
+            depth += ch == "{"
+            depth -= ch == "}"
+            if ch == "," and depth <= 0:
+                out.append(cur.strip())
+                cur = ""
+            else:
+                cur += ch
+        out.append(cur.strip())
+    return [x for x in out if x]
 
 
 def _arg(args: list, flag: str, default=None):

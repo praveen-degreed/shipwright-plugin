@@ -28,7 +28,7 @@ Status: `done` (built and checked), `partial`, `open` (nothing yet), `decision` 
 | 11-09 | Download attachments, read comments in triage | done | `triage start` |
 
 ## Pending, in the order I plan to do them
-1. Open I9 issues: scope as a comma list in `task approve --scope`; the gate wrapper out of `/tmp` into the run folder. (no input needed)
+1. ~~Open I9 issues~~ done 11-10: `--scope` accepts a comma list (braces kept), implement skill says gate helper scripts live under `.shipwright/`, not `/tmp`; `build` already sets SHIPWRIGHT_REPOS_ROOT.
 2. Simplify the two checkers (keep cited lines, quotes, the claim-verifier). (no input needed)
 3. Drift guard for secret-shaped strings and customer org ids (R1). (no input needed)
 4. Rest of L1: outcome record per run; review-feedback learning. (after G-a: now possible)
