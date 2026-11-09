@@ -428,6 +428,23 @@ def render(chs: list) -> str:
     return "\n".join(lines)
 
 
+def render_payloads(chs: list, repos: dict, terms: list) -> str:
+    """Under each chain with a .NET use of the route constant and a Python route: the fields the .NET type sends against the Python request model."""
+    import contract
+    paths = {k.split("@")[0]: v for k, v in repos.items()}
+    out = []
+    for n, c in enumerate(chs, 1):
+        use, py = (c.get("uses") or [None])[0], c.get("py")
+        if not use or not py or not use["file"].endswith(".cs") or use["repo"] not in paths or py["repo"] not in paths:
+            continue
+        try:
+            rep = contract.payload_report(paths[use["repo"]], use["file"], use["line"], paths[py["repo"]], py["file"], py["line"], terms)
+        except (OSError, ValueError) as e:
+            rep = {"note": "payload comparison failed: %s" % e}
+        out.append("chain %d payload\n%s" % (n, contract.render_report(rep)))
+    return "\n".join(out)
+
+
 def main(a: list, find_repos) -> int:
     def arg(flag, default=None):
         return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
@@ -447,7 +464,11 @@ def main(a: list, find_repos) -> int:
             idx = json.loads(Path(f).read_text())
         else:
             idx = build(dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--repo" and "=" in x) or find_repos())
-        print(render(chains(idx, a[2])))
+        repos = dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--repo" and "=" in x) or find_repos()
+        chs = chains(idx, a[2])
+        print(render(chs))
+        if "--no-payload" not in a:
+            print(render_payloads(chs, repos, [t for t in (arg("--terms") or "").split(",") if t]))
         return 0
     print("usage: shipwright trace routes|find ...", file=sys.stderr)
     return 1

@@ -21,7 +21,7 @@ Do this:
 2. Find the code that produces the symptom. Follow it from the entry point (route, handler, UI event) to the failing line.
    Use `grep`, `git log -S`, `git blame` and `git log -p` on the relevant files: when did this behaviour appear, and was a
    nearby fix made recently? A report may predate a fix.
-2b. If you were given a route index or chains (`shipwright trace find`), start from them: open each cited line and confirm the hop. A chain is a lead, not proof (a naming-guess hop
+2b. If you were given a route index or chains (`shipwright trace find`), start from them: open each cited line and confirm the hop. Read its `payload` block too: a field the .NET type sends that the Python model does not declare is dropped, and a missing value downstream is often a field nobody passes. A chain is a lead, not proof (a naming-guess hop
    is flagged). It covers path strings only; for a report, export or data bug also read the data path yourself: stored procedures, views and tables are `.sql` files under
    `trunk/Degreed.SqlDb`, and the code that writes the stored values (units, rounding, time zones, aggregation) matters as much as the code that reads them. Use `shipwright trace find <fragment>` yourself
    for any further endpoint you meet.
