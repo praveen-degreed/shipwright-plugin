@@ -125,7 +125,7 @@ def good(tmp_path):
         "findings": [{"text": "the report spans first to last timestamp", "how_sure": 4, "evidence": [ref]}],
         "repos_considered": [{"name": n, "status": "read" if n == "svc" else "not_read", "note": "on the path" if n == "svc" else "not on this path: no call crosses to it"} for n in inv.CODE_REPOS],
         "evidence_sources": [{"name": n, "status": "checked", "note": "read it"} for n in ("code", "git history", "release or deploy", "route trace")] + [
-            {"name": "observability logs", "status": "not_checked", "note": "no log tool in the session; query: [VOICE_USAGE] for org 775"},
+            {"name": "observability logs", "status": "not_checked", "note": "no log tool in the session; query: [VOICE_USAGE] for org 100"},
             {"name": "production data", "status": "not_checked", "note": "needs database access; tried: none available"}],
         "dates": [{"what": "change", "date": "2026-08-31", "kind": "commit"}, {"what": "first release tag", "date": "2026-10-09", "kind": "release"}],
         "bug": {"what": "usage rows no longer span the call", "cause": "one row at shutdown", "confidence": "medium", "where": [dict(ref, role="writer")],
@@ -136,7 +136,7 @@ def good(tmp_path):
                                   "restores": "re-applies the per-response write from commit 37d513c30", "reintroduces": "register the writer before the session starts so early turns are not missed"},
                                  {"name": "start anchor row", "summary": "s", "trade_offs": "t", "risks": "r", "first_test": "x", "layer": "origin", "why_not": "adds a new mechanism where an earlier one existed"}],
                      "recommended": "restore per-turn rows", "why": "w", "decisions_for_human": ["pricing"]},
-        "open_items": [{"question": "rows for org 775", "needs": "someone with data access", "tried": ["no database tool in the session"]}],
+        "open_items": [{"question": "rows for org 100", "needs": "someone with data access", "tried": ["no database tool in the session"]}],
     }
 
 
