@@ -103,5 +103,33 @@ Spend tokens carefully; keep the tool general; fix at the origin of the wrong va
 1. Keep answering questions step by step (this file records the answers).
 2. When the user says so: order the gaps, add acceptance checks per gap, and build one at a time as small commits with tests.
 
+## 10. Direction reset (2026-11-09, after PD-137744)
+- Goal restated by the user: **not to beat Claude, but to make Claude better with Degreed-specific tools and skills that find the right place for bugs and features.** Judge the tools by whether Claude lands on the right files and fields sooner, not by process or tidy output.
+- PD-137744 run (local checkout, $1.69, about 10 min): right cause and right place; missed that `SourceLanguage` is on the .NET quiz but not on the Python `Quiz` model (both real PRs add it). Plain Claude's PRs were more complete (code, tests, SourceLanguage payload); Shipwright added competing explanations and open items.
+- Fundamental problem named: machinery built before a baseline; checkers reward form not correctness; never measured; tuned on single tickets. Heavy parts (router, checker, gates) are optional; stop investing.
+- **Next:** (1) `trace` shows fields crossing each hop and flags one-sided fields (deterministic, general, helps features too); (2) baseline on about 20 mined held-out cases, tools vs no tools, scored on right files/fields; (3) fix the tool behind each miss, re-run.
+- Open: what "herd", "omp", "magpie" are (user asked; not looked up). EGM (Google) = memory idea, useful later for G12, not for finding places.
+- Fact: `triage start` lists Jira attachments but does not download them (the Jira CLI cannot); screenshots are therefore unread.
+
+### Tools and agents per step (what exists / missing)
+| Step | Tools (no model) | Agents / skills | Missing |
+|---|---|---|---|
+| 1 Read ticket | `triage start` | triage | attachment download |
+| 2 Classify, route | `route` | chief | bug-type step |
+| 3 Get code | `checkout` | none | none |
+| 4 Find where | `scout`, `capabilities` | understand, repo-mapper | none |
+| 5 Follow across layers | `trace` | surface-map | field comparison per hop |
+| 6 Recent change, release | `lookup commit/history/before/suspects/release` | rca | env-to-release map |
+| 7 Reproduce | none | reproducer | Playwright MCP, API probe, DB rows, Datadog |
+| 8 Name cause | `proposal check` | rca, claim-verifier, investigate | none |
+| 9 Feature: what exists | trace, scout, capabilities | researcher, chief, investigate | field comparison |
+| 10 Propose | `proposal check` | plan, plan-reviewer | none |
+| 11 Build | none | implementer, test-author, *-build skills | unproven |
+| 12 Check | blast-radius, drift-check, local-verify | independent-reviewer, interrogator, api/acceptance/design-verifier, ux-critic | unproven |
+| 13 PR | none | pr-update, ship | draft on request only |
+| Measure | `bench`, `swdriver cost` | none | never run |
+Focus for quality: steps 4-6 and the benchmark.
+
 ## Change log
 - 2026-11-09: created from the discussion so far (bug workflow answers, plugin verification, Datadog and environment facts, gap list).
+- 2026-11-09: added section 10 (direction reset after PD-137744, tools and agents per step).
