@@ -37,7 +37,7 @@ Status: `done` (built and checked), `partial`, `open` (nothing yet), `decision` 
 4. ~~Rest of L1~~ done 11-10: `swdriver outcome RUN [--pr URL] [--by --verdict --text]` and `outcomes`; PR state and human feedback read with gh (read-only); the `learn` skill reads `outcomes.jsonl`. First record: PD-135551's PR (open, ready for review, 0 human comments yet). The user's verdict on that run is still to be recorded.
 5. First real use of `swdriver build` on a real ticket. (needs a ticket)
 6. ~~Split `sw.py`~~ partly done 11-10: ticket intake, the checkers, profiles and shared constants moved to `ticket.py`, `checks.py`, `profiles.py`, `common.py` (sw.py 1,970 -> 1,323 lines; sw.py re-exports every name so nothing else changed; 340 tests pass, static undefined-name check clean). Left in sw.py: the task state commands (281 lines), PR helpers, stack and delivery, main. Further split waits for the cuts (scout, routemap, capabilities, bench) decided by the measured run.
-7. ~~Publish 0.5.2~~ done 11-10 on the user's instruction ("once all done push it"). 0.5.3 (the `local-setup` skill) is committed, not yet published.
+7. ~~Publish 0.5.2~~ done 11-10 on the user's instruction ("once all done push it"). 0.5.3 (the `local-setup` skill) published and installed 11-10.
 Decisions waiting for the user: D1 autonomy, R1 where the repo lives, structural audit items, accept or reject the 7 proposed notes, the measured run (about $10).
 Access waiting: a real-model check for PD-135551 (Azure, Gemini evals), Datadog and DB sign-in, a ticket from someone else.
 
