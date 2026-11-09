@@ -1,6 +1,45 @@
 # Shipwright: todo
 
-## Open (needs a person, or a real run)
+> **Standing rule (user, 2026-11-10): whatever the user asks is added here**, with a date and a status, whether it is done at once or later. Newest first. Update the status when it changes; never drop a line.
+
+## Requests log
+Status: `done` (built and checked), `partial`, `open` (nothing yet), `decision` (waiting for the user), `access` (needs the user's sign-in or an environment).
+
+| Date | Request | Status | Where |
+|---|---|---|---|
+| 11-10 | Always add whatever I ask to the todo | done | this file; saved as a standing instruction |
+| 11-10 | Fix the things that do not need my input, one by one | partial | G-a, G-b, G-c, G-d done; rest of Phase 1 and 3-5 open (`docs/planning/2026-11-10-fix-plan.md`) |
+| 11-10 | Install the latest plugin | done | 0.5.1 pushed and installed (restart Claude Code); later work needs 0.5.2 |
+| 11-10 | Record the usage report, pending todos, PD-135551 record in the repo | done | `docs/usage-report.md`, `docs/runs/PD-135551.md`, fix plan |
+| 11-10 | Check whether the remote has code other than plugin code | partial | checked and recorded (R1); decisions open: where the repo lives, org id in history, quote policy, secret scanning |
+| 11-10 | Post-work learning recorded in the knowledge notes | partial | notes proposed at the proposal and PR checkpoints (done); outcome record and review-feedback learning open (L1) |
+| 11-10 | Decide how much human input is really needed (bugs and tasks run to a draft PR with a link; stop for big features and questions) | decision | D1 in the fix plan; needs a standing authorization and the open questions answered |
+| 11-10 | Retrospective about the plugin, and a plan to fix the retrospective | done | `docs/plugin-retrospective.md`, `docs/planning/2026-11-09-retrospective.md`, `docs/planning/2026-11-10-fix-plan.md` |
+| 11-10 | What was our usage report of the plugin | done | `docs/usage-report.md` |
+| 11-10 | Check quality and issues; record everything in the PD-135551 full cycle | done | run record, ISSUES log I1-I11 (open issues listed there) |
+| 11-10 | Full cycle on PD-135551 (investigate, decide, build, test, review, PR) | partial | draft PR degreed-coach-builder#1737; open: LLM evals, review by the user, hotfix or release |
+| 11-10 | Make sure no skill has misleading instructions and each has one clear job | partial | 18 of 22 fixed + drift-guard test; structural items open (split `investigate`, overlaps, layer-skill ownership) |
+| 11-09 | Ponytail: add its ideas in the respective layers | done | implement, plan, implementer, independent-reviewer, third-party notice |
+| 11-09 | Pre-session and post-session knowledge | partial | pre-session done; post-session at proposal and PR done; outcomes open |
+| 11-09 | Knowledge notes from the Second Brain article; `learn` skill; seed the Maestro area | done | `plugins/shipwright/knowledge/`, `skills/learn`; accepting the 7 proposed notes: decision |
+| 11-09 | Revisit each script (confusing), claude does the reading; keep decision layer, verification, questions, evidence, build, test | partial | retrospective gives keep/fix/cut; cuts (scout, routemap, capabilities, bench) wait for the measured run |
+| 11-09 | Add trace field comparison (what is sent vs what Python declares) | done | `scripts/contract.py`, `trace find --terms` |
+| 11-09 | Investigate PD-137744 fresh with a local checkout; compare with the PRs | done | misses recorded; payload step found the Python side |
+| 11-09 | Download attachments, read comments in triage | done | `triage start` |
+
+## Pending, in the order I plan to do them
+1. Open I9 issues: scope as a comma list in `task approve --scope`; the gate wrapper out of `/tmp` into the run folder. (no input needed)
+2. Simplify the two checkers (keep cited lines, quotes, the claim-verifier). (no input needed)
+3. Drift guard for secret-shaped strings and customer org ids (R1). (no input needed)
+4. Rest of L1: outcome record per run; review-feedback learning. (after G-a: now possible)
+5. First real use of `swdriver build` on a real ticket. (needs a ticket)
+6. Split `sw.py` after the cuts are decided.
+7. Publish 0.5.2 with the above. (needs your yes)
+Decisions waiting for the user: D1 autonomy, R1 where the repo lives, structural audit items, accept or reject the 7 proposed notes, the measured run (about $10).
+Access waiting: a real-model check for PD-135551 (Azure, Gemini evals), Datadog and DB sign-in, a ticket from someone else.
+
+## Older open items
+### Needs a person, or a real run
 - [ ] Real runs, scored, with a REAL approver: a UI change with a real Figma file (fe-workspace), a .NET change (needs the dotnet SDK), a real PR on a real ticket. (Done with a simulated approver: a real bug in a real coach-builder clone with its playbook, a backend feature, a UI feature, a cross-repo full-stack feature.) (Two simulations, a backend change and a UI change in a real browser, are in `docs/e2e-simulation-2026-11-05.md`.)
 - [ ] Figma plan, seat and rate limit; the pixel tolerance to enforce
 - [ ] Slack app and bot token (`plugins/shipwright/driver/slack-app-manifest.yaml`); approver lists for Slack and Jira; run both listeners against the real services
