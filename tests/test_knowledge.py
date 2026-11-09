@@ -94,11 +94,12 @@ def _gate(tmp_path, monkeypatch, kind="proposal", note=False, notes_txt=False, a
     if note:
         (home / "knowledge-proposed" / "a").mkdir(parents=True)
         p = home / "knowledge-proposed" / "a" / "n.md"
-        p.write_text("x")
+        p.write_text(NOTE % ("2026-11-09", "x = 1"))
         import os
         os.utime(p, (1_800_000_100, 1_800_000_100))
     if notes_txt:
         (run / "notes.txt").write_text("no notes: nothing new")
+    sys.path.insert(0, str(Path(knowledge.__file__).parent))
     return fg.decide({"stop_hook_active": active, "cwd": str(tmp_path)})
 
 
@@ -112,7 +113,36 @@ def test_notes_or_a_no_notes_line_or_a_second_stop_lets_it_through(tmp_path, mon
     assert _gate(tmp_path / "a", monkeypatch, note=True) is None
     (tmp_path / "b").mkdir()
     assert _gate(tmp_path / "b", monkeypatch, notes_txt=True) is None
-    (tmp_path / "c").mkdir()
-    assert _gate(tmp_path / "c", monkeypatch, active=True) is None
     (tmp_path / "d").mkdir()
     assert _gate(tmp_path / "d", monkeypatch, kind="plan") is None
+
+
+def test_it_blocks_at_most_twice_and_a_bad_quote_in_a_written_note_is_sent_back(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(tmp_path / "nowhere"))
+    first = _gate(tmp_path, monkeypatch)
+    assert first and "worth remembering" in first["reason"]
+    run = Path(__import__("os").environ["SHIPWRIGHT_RUN_DIR"])
+    assert (run / ".notes_gate").read_text() == "1"
+    (run / ".notes_gate").write_text("2")
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fg2", Path(knowledge.__file__).parent / "finish_gate.py")
+    fg = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fg)
+    assert fg.decide({"cwd": str(tmp_path)}) is None      # never a third block
+
+
+def test_a_written_note_with_a_wrong_quote_blocks_with_the_error(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    repos = tmp_path / "repos"
+    r = repos / "Repo"
+    r.mkdir(parents=True)
+    (r / "a.py").write_text("x = 1\n")
+    subprocess.run(["git", "init", "-q"], cwd=r, check=True)
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(repos))
+    d = tmp_path / "home" / "knowledge-proposed" / "a"
+    d.mkdir(parents=True)
+    (d / "n.md").write_text(NOTE % ("2026-11-09", "x = 2"))
+    os.utime(d / "n.md", (1_800_000_100, 1_800_000_100))
+    out = _gate(tmp_path, monkeypatch)
+    assert out and "QUOTE NOT IN SOURCE" in out["reason"]
