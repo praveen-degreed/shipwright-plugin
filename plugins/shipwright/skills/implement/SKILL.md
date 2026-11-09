@@ -20,7 +20,8 @@ Precondition: `shipwright task show` reports approved criteria (until then the h
 6. **End-to-end:** a backend change gets `api-verifier` (real requests, local or staging); a UI change gets `acceptance-verifier` in a browser, then `figma-verify` when there is a design, then `ux-critic`; blocking findings come back as fix briefs. Access (environment and test user) is arranged with the human before building.
 7. **Blast radius:** `shipwright:blast-radius` (what else could this break; the one safety fact proven by running code; a regression run), then `shipwright:drift-check` (does the code match the approved plan?). Record with `shipwright task blast-radius`.
 8. **Review last:** run the `independent-reviewer` agent on the diff with the approved criteria; add the `interrogator` agent (fresh context, keeps only findings it can prove by running something) only when `shipwright task show` lists it for this route. Fix findings, then `shipwright task review --verdict findings_addressed --file <review notes>` (or `pass` when it found nothing).
-9. `shipwright task done`. The Stop hook will not let the session end while an active task has unmet items.
+9. **Record what building taught** before the PR checkpoint: at most three candidate notes in `$SHIPWRIGHT_HOME/knowledge-proposed/` (format and rules in step 4c of the `investigate` skill and `knowledge/README.md`): a build, test or access fact that blocked you, a habit of this repo, or what the reviewers or the interrogator caught; or one line `no notes: <why>` in `$SHIPWRIGHT_RUN_DIR/notes.txt`. The stop gate asks once if you skip this.
+10. `shipwright task done`. The Stop hook will not let the session end while an active task has unmet items.
 
 A draft PR is opened only when the human says so; never merge, never push to a protected branch.
 

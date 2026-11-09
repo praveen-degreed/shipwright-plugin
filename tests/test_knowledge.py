@@ -146,3 +146,8 @@ def test_a_written_note_with_a_wrong_quote_blocks_with_the_error(tmp_path, monke
     os.utime(d / "n.md", (1_800_000_100, 1_800_000_100))
     out = _gate(tmp_path, monkeypatch)
     assert out and "QUOTE NOT IN SOURCE" in out["reason"]
+
+
+def test_the_gate_also_asks_at_the_pr_checkpoint(tmp_path, monkeypatch):
+    out = _gate(tmp_path, monkeypatch, kind="pr")
+    assert out and out["decision"] == "block" and "worth remembering" in out["reason"]

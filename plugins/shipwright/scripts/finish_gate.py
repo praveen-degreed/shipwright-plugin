@@ -14,7 +14,7 @@ import taskstate  # noqa: E402
 
 
 def notes_gate():
-    """Under the driver, an investigation that hands over its proposal must first say what is worth remembering: candidate notes in
+    """Under the driver, a run that hands over its proposal or its PR must first say what is worth remembering: candidate notes in
     $SHIPWRIGHT_HOME/knowledge-proposed (written within the last hour) or a line in $SHIPWRIGHT_RUN_DIR/notes.txt saying why there are none.
     Notes it wrote must pass `knowledge check`. It blocks at most twice per run (a counter in the run folder), so it can never trap a run."""
     run_dir = os.environ.get("SHIPWRIGHT_RUN_DIR")
@@ -30,7 +30,7 @@ def notes_gate():
         used = int(open(counter).read().strip() or 0)
     except (OSError, ValueError):
         used = 0
-    if cp.get("kind") != "proposal" or os.path.exists(os.path.join(run_dir, "notes.txt")) or used >= 2:
+    if cp.get("kind") not in ("proposal", "pr") or os.path.exists(os.path.join(run_dir, "notes.txt")) or used >= 2:
         return None
     home = os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")
     cutoff = float(cp.get("at") or 0) - 3600
@@ -43,7 +43,7 @@ def notes_gate():
         return {"decision": "block", "reason": reason}
 
     if not fresh:
-        return block("Before you stop: was anything in this run worth remembering for a later ticket (a cross-repo habit, a dropped field, a build or access fact)? "
+        return block("Before you stop: was anything in this run worth remembering for a later ticket (a cross-repo habit, a dropped field, a build, test or access fact, something the reviewers or the interrogator caught)? "
                      "Write up to 3 candidate notes as in step 4c of the investigate skill (into $SHIPWRIGHT_HOME/knowledge-proposed/), or write one line 'no notes: <why>' to "
                      "$SHIPWRIGHT_RUN_DIR/notes.txt. Then stop again.")
     import knowledge

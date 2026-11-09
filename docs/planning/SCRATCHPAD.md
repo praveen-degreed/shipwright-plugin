@@ -145,3 +145,4 @@ Focus for quality: steps 4-6 and the benchmark.
 - 2026-11-09: added section 10 (direction reset after PD-137744, tools and agents per step).
 - 2026-11-09: dry run result, knowledge layer, budget-cap gap.
 - 2026-11-10: D1 recorded (autonomy by ticket class); G-c done.
+- 2026-11-10: R1 remote content check recorded (private, personal account, no secrets; org id 775 in a test; 8 lines of private source quoted in notes). L1 post-work learning: stop gate now also fires at the `pr` checkpoint; outcome record and review-feedback learning still open.
