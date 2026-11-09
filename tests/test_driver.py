@@ -333,3 +333,45 @@ def test_build_only_starts_from_an_investigation_waiting_at_its_proposal(env, mo
     src = _prepared_investigation(env, monkeypatch, checkpoint_kind="budget")
     with pytest.raises(ValueError, match="not an investigation waiting at its proposal"):
         drv.build_from(src["id"], "Repo", "alice", "ok")
+
+
+class _GH:
+    """A fake `gh`: one PR view and one inline-comments call."""
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, cmd, capture_output=True, text=True):
+        self.calls.append(cmd)
+        out = {"returncode": 0, "stderr": ""}
+        if cmd[1] == "pr":
+            out["stdout"] = json.dumps({"state": "OPEN", "isDraft": True, "mergedAt": None, "additions": 10, "deletions": 6, "changedFiles": 4, "reviewDecision": "",
+                                        "reviews": [{"author": {"login": "bob"}, "body": "please add a test for the edge case"}, {"author": {"login": "ci[bot]"}, "body": "APPROVE MERGE"}],
+                                        "comments": [{"author": {"login": "github-actions"}, "body": "deploy preview ready"}]})
+        else:
+            out["stdout"] = json.dumps([{"user": {"login": "carol"}, "body": "this wording drops the third-party rule"}])
+        return type("R", (), out)()
+
+
+def test_outcome_records_the_persons_verdict_and_the_prs_human_feedback(env):
+    run = drv.start("fix PD-1", cwd=str(env))
+    gh = _GH()
+    rec = drv.outcome(run["id"], "alice", "partly", "right cause, needed a second test", "https://github.com/o/r/pull/9", gh=gh)
+    assert rec["verdict"] == "partly" and rec["by"] == "alice" and rec["pr"]["state"] == "OPEN" and rec["pr"]["draft"] is True
+    texts = [x["text"] for x in rec["pr"]["human_feedback"]]
+    assert texts == ["please add a test for the edge case", "this wording drops the third-party rule"]       # bots are counted apart, not learned from
+    assert rec["pr"]["bot_comment_count"] == 2 and rec["pr"]["human_feedback_count"] == 2
+    assert json.loads((drv.runs_dir() / run["id"] / "outcome.json").read_text())["by"] == "alice"
+    assert (drv.home() / "outcomes.jsonl").read_text().count(run["id"]) == 1
+    assert "partly" in drv.outcomes_table()[0] and "2 human comments" in drv.outcomes_table()[0]
+
+
+def test_outcome_needs_a_named_verdict_with_words_or_a_pr(env):
+    run = drv.start("fix PD-1", cwd=str(env))
+    with pytest.raises(ValueError):
+        drv.outcome(run["id"], "alice", "great", "text")          # not a verdict word
+    with pytest.raises(ValueError):
+        drv.outcome(run["id"], "", "right", "text")                # no name
+    with pytest.raises(ValueError):
+        drv.outcome(run["id"])                                    # nothing to record
+    with pytest.raises(ValueError):
+        drv.outcome(run["id"], pr="https://example.com/x")       # not a PR url

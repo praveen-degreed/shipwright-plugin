@@ -12,7 +12,7 @@ Status: `done` (built and checked), `partial`, `open` (nothing yet), `decision` 
 | 11-10 | Install the latest plugin | done | 0.5.1 pushed and installed (restart Claude Code); later work needs 0.5.2 |
 | 11-10 | Record the usage report, pending todos, PD-135551 record in the repo | done | `docs/usage-report.md`, `docs/runs/PD-135551.md`, fix plan |
 | 11-10 | Check whether the remote has code other than plugin code | partial | checked and recorded (R1); decisions open: where the repo lives, org id in history, quote policy, secret scanning |
-| 11-10 | Post-work learning recorded in the knowledge notes | partial | notes proposed at the proposal and PR checkpoints (done); outcome record and review-feedback learning open (L1) |
+| 11-10 | Post-work learning recorded in the knowledge notes | done | notes proposed at the proposal and PR checkpoints; `swdriver outcome` records verdict and PR feedback; `learn` reads it (L1); open: the user's verdict on PD-135551 and 137744 runs |
 | 11-10 | Decide how much human input is really needed (bugs and tasks run to a draft PR with a link; stop for big features and questions) | decision | D1 in the fix plan; needs a standing authorization and the open questions answered |
 | 11-10 | Retrospective about the plugin, and a plan to fix the retrospective | done | `docs/plugin-retrospective.md`, `docs/planning/2026-11-09-retrospective.md`, `docs/planning/2026-11-10-fix-plan.md` |
 | 11-10 | What was our usage report of the plugin | done | `docs/usage-report.md` |
@@ -30,8 +30,8 @@ Status: `done` (built and checked), `partial`, `open` (nothing yet), `decision` 
 ## Pending, in the order I plan to do them
 1. ~~Open I9 issues~~ done 11-10: `--scope` accepts a comma list (braces kept), implement skill says gate helper scripts live under `.shipwright/`, not `/tmp`; `build` already sets SHIPWRIGHT_REPOS_ROOT.
 2. ~~Simplify the two checkers~~ changed 11-10 after counting which rules fired in 7 real run logs: the citation and regression rules are the ones that fire and they caught real problems (lines past the end of a file, missing files, missing regression assessment); no form-only rule was seen firing, so nothing is cut. Added instead: an optional `quote` on a finding's evidence, verified within 3 lines of the cited line (`_check_ref`). Open: measure how often runs include it; make it required only if they do.
-3. Drift guard for secret-shaped strings and customer org ids (R1). (no input needed)
-4. Rest of L1: outcome record per run; review-feedback learning. (after G-a: now possible)
+3. ~~Drift guard for secrets and customer ids~~ done 11-10: `tests/test_repo_hygiene.py` (secrets, real emails, customer names, org ids; it can fail).
+4. ~~Rest of L1~~ done 11-10: `swdriver outcome RUN [--pr URL] [--by --verdict --text]` and `outcomes`; PR state and human feedback read with gh (read-only); the `learn` skill reads `outcomes.jsonl`. First record: PD-135551's PR (open, ready for review, 0 human comments yet). The user's verdict on that run is still to be recorded.
 5. First real use of `swdriver build` on a real ticket. (needs a ticket)
 6. Split `sw.py` after the cuts are decided.
 7. Publish 0.5.2 with the above. (needs your yes)

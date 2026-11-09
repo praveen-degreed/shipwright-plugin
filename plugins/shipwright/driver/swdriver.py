@@ -6,6 +6,7 @@ files, enforces limits, tells people when something changed, and records their a
 
     swdriver.py cost RUN_ID                       where a run's money went: by agent, biggest tool results, repeated reads, waste signals
     swdriver.py investigate KEY [--background] [--max-budget-usd N] [--asof DATE] [--sub-model sonnet|opus] [--ticket-file FILE] [--observability none|staging|production]   autonomous read-only run that ends with findings, a bug proposal and a solution proposal
+    swdriver.py outcome RUN_ID [--pr URL] [--by NAME --verdict right|partly|wrong --text "their words"]   record how a run turned out (the person's verdict, and the PR's state and review feedback read with gh, read-only); swdriver.py outcomes lists them
     swdriver.py build FROM_RUN --repo NAME --by NAME --text "approval in their words" [--max-budget-usd N] [--test-cmd "..."] [--background]   carry an approved investigation proposal into the delivery (plan, build, test, review) in an isolated local copy; stops at the plan and PR checkpoints, never pushes
     swdriver.py start "TASK TEXT" [--cwd DIR] [--foreground] [--max-budget-usd N] [--max-turns N] [--timeout-min N]
     swdriver.py resume RUN_ID [--background]      continue a run that failed, timed out or was stopped (crash recovery)
@@ -264,6 +265,68 @@ def start(task: str, cwd: str = None, limits: dict = None, foreground: bool = Tr
         subprocess.Popen([sys.executable, __file__, "_run", run["id"]], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return run
     return _launch(run, task + "\n\n" + HEADLESS)
+
+
+def _gh_pr(url: str, run=subprocess.run) -> dict:
+    """The state of a pull request and the feedback it got, read-only through `gh`. Bodies are cut short; bot comments are counted apart from people's."""
+    m = re.fullmatch(r"https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)", url)
+    if not m:
+        raise ValueError("--pr must be a GitHub pull request URL")
+    owner, repo, n = m.groups()
+    r = run(["gh", "pr", "view", url, "--json", "state,isDraft,mergedAt,additions,deletions,changedFiles,reviewDecision,reviews,comments"], capture_output=True, text=True)
+    if r.returncode:
+        raise ValueError("`gh pr view` failed: %s" % (r.stderr or r.stdout).strip()[:200])
+    d = json.loads(r.stdout)
+    inline = run(["gh", "api", "repos/%s/%s/pulls/%s/comments" % (owner, repo, n), "--paginate"], capture_output=True, text=True)
+    inline_comments = json.loads(inline.stdout or "[]") if inline.returncode == 0 else []
+    items = ([[(x.get("author") or {}).get("login", ""), x.get("body", ""), "review"] for x in d.get("reviews", [])]
+             + [[(x.get("author") or {}).get("login", ""), x.get("body", ""), "comment"] for x in d.get("comments", [])]
+             + [[(x.get("user") or {}).get("login", ""), x.get("body", ""), "inline"] for x in inline_comments])
+    is_bot = lambda login: any(x in login.lower() for x in ("[bot]", "bot", "github-actions", "copilot"))   # noqa: E731
+    human = [i for i in items if i[0] and not is_bot(i[0]) and i[1].strip()]
+    return {"url": url, "state": d.get("state"), "draft": d.get("isDraft"), "merged_at": d.get("mergedAt"), "review_decision": d.get("reviewDecision"),
+            "files": d.get("changedFiles"), "additions": d.get("additions"), "deletions": d.get("deletions"),
+            "human_feedback": [{"by": b, "kind": k, "text": t.strip()[:300]} for b, t, k in human[:20]], "human_feedback_count": len(human), "bot_comment_count": len(items) - len(human)}
+
+
+def outcome(run_id: str, by: str = "", verdict: str = "", text: str = "", pr: str = "", gh=subprocess.run) -> dict:
+    """Record how a run turned out: the person's verdict in their own words and, with --pr, the PR's state and the feedback it got. This is the learning loop's input:
+    the `learn` skill reads outcomes.jsonl to find what reviewers asked for and where a proposal was wrong."""
+    run = load(run_id)
+    rec = {"run": run_id, "ticket": run.get("ticket"), "mode": run.get("mode"), "cost_usd": run.get("cost_usd"), "at": int(time.time())}
+    if verdict or text or by:
+        if verdict not in ("right", "partly", "wrong") or not by or not text.strip():
+            raise ValueError("a verdict needs --by NAME, --verdict right|partly|wrong and --text (their words)")
+        rec.update({"by": by, "verdict": verdict, "text": text})
+    if pr:
+        rec["pr"] = _gh_pr(pr, gh)
+    if len(rec) <= 5:
+        raise ValueError("give a verdict (--by, --verdict, --text) and/or --pr URL")
+    d = runs_dir() / run_id
+    prev = _read(d / "outcome.json", {}) or {}
+    merged = dict(prev, **rec)
+    (d / "outcome.json").write_text(json.dumps(merged, indent=2))
+    with (home() / "outcomes.jsonl").open("a") as f:
+        f.write(json.dumps(merged) + "\n")
+    return merged
+
+
+def outcomes_table() -> list:
+    f = home() / "outcomes.jsonl"
+    latest = {}
+    for line in (f.read_text().splitlines() if f.exists() else []):
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        latest[o["run"]] = o
+    out = []
+    for o in latest.values():
+        pr = o.get("pr") or {}
+        out.append("%-22s %-10s $%-5.2f %-7s %s%s" % (o["run"], o.get("ticket") or "?", float(o.get("cost_usd") or 0), o.get("verdict", "-"),
+                   ("PR %s, %d human comments" % (pr.get("state"), pr.get("human_feedback_count", 0))) if pr else "no PR recorded",
+                   ("  | " + o["text"][:60]) if o.get("text") else ""))
+    return out
 
 
 BUILD_TOOLS = ("Agent,Read,Grep,Glob,Write,Edit,Bash(shipwright:*),Bash(git:*),Bash(ls:*),Bash(mkdir:*),Bash(cat:*),Bash(python3:*),Bash(uv:*),Bash(dotnet:*),"
@@ -586,6 +649,13 @@ def main(argv: list) -> int:
             return 0
         if a[:1] == ["cost"] and len(a) >= 2:
             print(cost_report(a[1]))
+            return 0
+        if a[:1] == ["outcome"] and len(a) >= 2:
+            o = outcome(a[1], opt("--by", ""), opt("--verdict", ""), opt("--text", ""), opt("--pr", ""))
+            print("recorded: %s %s %s" % (o["run"], o.get("verdict", "(PR only)"), ("PR %s" % o["pr"]["state"]) if o.get("pr") else ""))
+            return 0
+        if a[:1] == ["outcomes"]:
+            print("\n".join(outcomes_table()) or "no outcomes recorded")
             return 0
         if a[:1] == ["build"] and len(a) >= 2:
             run = build_from(a[1], opt("--repo", ""), opt("--by", ""), opt("--text", ""), opt("--max-budget-usd", 4.0, float), opt("--test-cmd", ""), foreground="--background" not in a)
