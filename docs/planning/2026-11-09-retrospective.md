@@ -28,3 +28,37 @@ Purpose: ownership, not blame. For each failure: the evidence, who or what cause
 
 ## Rule for next week
 One measurable target, one thread at a time, no new script unless a measured miss needs it, and every claim says how it was checked.
+
+## Update 2026-11-10: after the first full-cycle runs (PD-137744 dry run, PD-135551)
+
+Evidence: PD-137744 dry run (investigate, approve, failing test, 2-line fix, gates, reviews; $5.44 vs $4 cap); PD-135551 (investigate $3.42, plan with 3 blocking plan-review findings fixed, build running); skills and agents audit (22 findings, docs/audit-skills-agents.md); usage across 17 driver runs, $39.55 reported.
+
+### Gaps
+| # | Gap | Fix | Status |
+|---|---|---|---|
+| G-a | Investigation and build are separate runs joined by hand | One flow: `swdriver build FROM_RUN` carrying the approved proposal and the human's answers | open |
+| G-b | Budget cap holds per leg, not per run ($5.44 vs $4) | Cap the sum across legs | open |
+| G-c | Cost and progress invisible until a leg ends | Report running cost and the latest action during a leg | open |
+| G-d | `surface-map` writes into the real ~/.shipwright, breaking isolation | Use $SHIPWRIGHT_HOME | open |
+| G-e | No real-model check for prompt or behaviour changes | Name an environment with a person, or a small eval harness; until then say "not run" in every PR | open |
+| G-f | Production evidence (Datadog, DB) needs a person's sign-in | Keep emitting the exact query; wire the MCP when signed in | open |
+| G-g | Structural skill issues from the audit (investigate split, understand/repo-mapper/surface-map overlap, layer-skill ownership) | Decide and split | open |
+| G-h | Nothing measured (notes, payload comparison, Ponytail rules, benchmark) | Small held-out run | open |
+| G-i | 7 local commits unpublished | Bump 0.5.1, push, update install | open |
+| G-j | Only we have used it, on tickets we chose | A real ticket from someone else | open |
+
+### Mistakes (Claude)
+Built before measuring and tuned on single tickets; checkers rewarded form; unverified or wrong statements; 22 instructions contradicting the code (written and never audited until asked); silent runs (my watcher filtered only the chief's lines); heavy rewound checkout; the `rm -rf /tmp/$3` wipe; claimed Ponytail coverage of the implementer agent before doing it.
+
+### Learnings
+1. Claude reads code well; our value is access, history, cost control, safety, approvals and a record.
+2. A stranger lacks experience: sourced notes checked against the code help more than extra process.
+3. Verification must come from someone other than the author: an independent reviewer found 22 skill problems; plan review caught 3 blocking plan issues; the quote check caught a wrong quote.
+4. For an unreproducible bug, an honest "cause medium confidence, call ending unknown, here is what a person must check" is the right output.
+5. Product and privacy rules are the human's decision; the runs ask.
+6. Environment blocks (NuGet token) cost real time: write them down once.
+7. Visibility matters as much as accuracy.
+
+### Fix order
+1. G-d (one path in a skill), G-b and G-c (driver: total budget and live cost), then G-a (one flow), then G-i (publish).
+2. G-g after a decision; G-h as one small measured run; G-e, G-f need a person.
