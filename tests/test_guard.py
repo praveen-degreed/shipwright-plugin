@@ -112,7 +112,8 @@ def test_reading_ordinary_files_or_mentioning_env_in_text_is_fine(cmd):
     assert guard.decide(bash(cmd)) is None
 
 
-def test_guard_blocks_every_way_to_merge_close_or_ready_a_pr():
+def test_guard_blocks_every_way_to_merge_close_or_ready_a_pr(monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", "/nonexistent-home")   # a real standing authorization on this machine must not change the result
     import importlib.util, pathlib, sys as _s
     spec = importlib.util.spec_from_file_location("guard2", pathlib.Path(__file__).resolve().parent.parent / "plugins" / "shipwright" / "scripts" / "guard.py")
     g = importlib.util.module_from_spec(spec)
@@ -124,3 +125,27 @@ def test_guard_blocks_every_way_to_merge_close_or_ready_a_pr():
         assert g.decide({"tool_name": "Bash", "tool_input": {"command": cmd}}), cmd
     for cmd in ["gh pr view 12", "gh pr edit 12 --body-file x.md", "gh pr create --draft --title t --body b", "gh pr checks 12"]:
         assert not g.decide({"tool_name": "Bash", "tool_input": {"command": cmd}}), cmd
+
+
+def test_an_approving_review_needs_the_persons_standing_authorization_and_nothing_else_opens(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    sys.path.insert(0, str(SCRIPT.parent))
+    import standing
+    approve = "gh pr review 12 --repo degreed/Degreed --approve --body ok"
+    assert guard.decide(bash(approve)), "no authorization: blocked"
+    standing.set_auth("Pat", "we should allow it, just github comments and approve", classes=["bug"], repos=["Degreed"], actions=["approve-review"])
+    assert guard.decide(bash(approve)) is None
+    assert guard.decide(bash("gh api repos/degreed/Degreed/pulls/12/reviews -f event=APPROVE")) is None
+    assert guard.decide(bash("gh pr review 12 --repo degreed/fe-workspace --approve")), "another repo is not covered"
+    for cmd in ["gh pr merge 12", "gh pr ready 12", "gh pr close 12", "gh pr merge 12 --auto", "gh pr review 12 --approve && gh pr merge 12"]:
+        assert guard.decide(bash(cmd)), cmd   # only approving is opened, never merging, closing or marking ready
+    assert guard.decide(bash("gh pr review 12 --comment --body x")) is None and guard.decide(bash("gh pr comment 12 --body x")) is None
+    standing.revoke("Pat")
+    assert guard.decide(bash(approve))
+
+
+def test_approve_review_is_never_a_default_action(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    sys.path.insert(0, str(SCRIPT.parent))
+    import standing
+    assert "approve-review" not in standing.set_auth("Pat", "their words")["actions"]

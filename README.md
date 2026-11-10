@@ -65,7 +65,7 @@ In a normal Claude Code session: `/shipwright:ship KEY` (delivery) or ask to inv
 - **Playbooks** for fe-workspace, Degreed, degreed-coach-builder and degreed-assistant.
 
 ## Safety rules
-- Never merge, deploy or push to a protected branch. A draft PR only when a person says so.
+- Never merge, deploy or push to a protected branch. A draft PR only when a person says so. Posting a review comment is allowed; an approving review is allowed only when the person named `approve-review` in their standing authorization (`shipwright authorize set --actions approve-review`); marking ready, merging and closing are never allowed.
 - Approvals and answers are a named person's own words, recorded verbatim.
 - Investigations are read-only. Edits stay inside the approved scope. No Jira, Confluence or Slack writes.
 - Never writes into a product repo's `CLAUDE.md`. The repo's own skills and reviewers win; the plugin calls them and does not copy them.
