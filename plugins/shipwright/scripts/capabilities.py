@@ -83,6 +83,23 @@ def scan_user(base: Path = None) -> list:
     return found
 
 
+BEFORE_PR = re.compile(r"wip[-_ ]?review|self[-_ ]?review|local[-_ ]?review|branch[-_ ]?review|fe[-_]review|maestro[-_]review|review[-_ ]?(wip|local|diff)", re.I)
+BEFORE_PR_TEXT = re.compile(r"before (opening|you open|raising|a) (a )?pr|branch delta|local diff|uncommitted|your changes", re.I)
+AFTER_PR = re.compile(r"pr[-_ ]?review|review[-_ ]?prs?\b|by (pr )?number|github pr", re.I)
+
+
+def review_kind(c: dict) -> str:
+    """'before_pr' for a skill that reviews a branch or local diff, 'after_pr' for one that needs a pull request, '' for anything else. Decided from its name and description."""
+    text = c["name"] + " " + c["description"]
+    if re.match(r"(install|setup|set-up|configure)", c["name"], re.I):          # an installer of a review skill is not a review
+        return ""
+    if not (REVIEW_WORDS.search(c["name"]) or REVIEW_WORDS.search(c["description"][:120])):
+        return ""
+    if BEFORE_PR.search(c["name"]) or (BEFORE_PR_TEXT.search(c["description"]) and not AFTER_PR.search(c["name"])):
+        return "before_pr"
+    return "after_pr" if AFTER_PR.search(text) else ""
+
+
 REVIEW_WORDS = re.compile(r"review|findings", re.I)
 
 

@@ -1581,3 +1581,19 @@ def test_capabilities_finds_the_persons_own_review_skills_and_agents(tmp_path):
     found = cap.scan_user(tmp_path)
     assert {c["name"] for c in found} == {"review-prs", "i18n-push", "py-code-reviewer"} and all(c["repo"] == "(your own)" for c in found)
     assert {c["name"] for c in cap.reviews(found)} == {"review-prs", "py-code-reviewer"}      # the translation skill is not a review skill
+
+
+def test_the_repos_own_review_skills_are_found_in_its_code_and_classified(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("capabilities", SCRIPT.parent / "capabilities.py")
+    cap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cap)
+    mk = lambda name, desc: (tmp_path / ".claude" / "skills" / name).mkdir(parents=True) or (tmp_path / ".claude" / "skills" / name / "SKILL.md").write_text("---\nname: %s\ndescription: %s\n---\n" % (name, desc))  # noqa: E731
+    mk("zz-wip-review", "Review the full branch delta against base before opening a PR.")
+    mk("zz-pr-review", "Review a GitHub PR by number for code quality.")
+    mk("zz-format", "Format the code to house style.")
+    mk("install-review-prs", "Install the review-prs skill for frontend PR reviews")
+    kinds = {c["name"]: cap.review_kind(c) for c in cap.scan({"R": str(tmp_path)})}
+    assert kinds == {"zz-wip-review": "before_pr", "zz-pr-review": "after_pr", "zz-format": "", "install-review-prs": ""}
+    assert sw.repo_review_skills({"repo": "R", "experts": []}, tmp_path) == ["zz-wip-review"]      # found at run time, only the before-PR one
+    assert sw.repo_review_skills({"repo": "R", "experts": []}, tmp_path / "empty") == []          # none: the plugin's own reviewers are the review

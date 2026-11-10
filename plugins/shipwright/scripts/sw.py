@@ -479,7 +479,7 @@ def _task_cmd(a: list) -> int:
         if pb:
             t["playbook"] = pb["repo"]
             t["pr_title_pattern"] = pb.get("pr_title_pattern", "")
-            t["repo_review_skills"] = repo_review_skills(pb)
+            t["repo_review_skills"] = repo_review_skills(pb, Path.cwd())
         ts.save(Path.cwd(), t)
         print("task %s (%s) started in %s; scope %s; gates %s%s; end-to-end verification: %s" % (a[2], kind, Path.cwd(), scope or "any", sorted(gates) or "none", "; playbook %s" % pb["repo"] if pb else "; no playbook for this repo", ts.verify_mode(t) or "not required"))
         return 0
@@ -1109,10 +1109,17 @@ def review_skills_set(repo: str, before_pr: list, after_pr: list, by: str) -> di
     return cfg["repos"][repo]
 
 
-def repo_review_skills(pb: dict) -> list:
-    """The repo's own skills for reviewing a branch before a PR, found in its playbook's experts (their names say what they are): a self-review of the branch
-    delta (wip-review), a local diff review (fe-review), or a surface-specific review (maestro-review). PR-number reviews run after the PR and are not listed."""
+def repo_review_skills(pb: dict, root=None) -> list:
+    """The repo's own skills for reviewing a branch before a PR: those its playbook names and those found in the repo's own `.claude` now (a self-review of the branch
+    delta, a local diff review, a surface-specific review), plus any the person added with `review-skills set`. A PR-number review runs after the PR and is not listed.
+    Nothing found means the plugin's own reviewers (independent-reviewer, interrogator) are the review; that is the fallback, not a gap."""
     found = [e["name"] for e in pb.get("experts", []) if isinstance(e, dict) and re.search(r"wip-review|fe-review|maestro-review", e.get("name", ""))]
+    if root:                                                      # what the repo's own code carries now, found at run time, not from a list
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import capabilities
+        for c in capabilities.scan({pb.get("repo", "repo"): str(root)}):
+            if capabilities.review_kind(c) == "before_pr" and c["name"] not in found:
+                found.append(c["name"])
     chosen = (review_skills_config().get("repos") or {}).get(pb.get("repo", ""), {}).get("before_pr", [])      # the person's own choice, including skills outside the repo
     return found + [x for x in chosen if x not in found]
 
