@@ -346,7 +346,9 @@ BUILD = (
     "Follow the plan, build, test and review stages: run `shipwright task show`, write the failing test first for a bug, keep to the approved scope, run the repo's gates "
     "(`shipwright playbook show`), have the change reviewed, and stop at your plan and PR checkpoints for the human. Put every question the proposal left for the human "
     "in the plan checkpoint. For citation checks set SHIPWRIGHT_REPOS_ROOT={root}. Before the PR checkpoint record what building taught as candidate notes or write "
-    "`no notes: <why>` to $SHIPWRIGHT_RUN_DIR/notes.txt.{test}"
+    "`no notes: <why>` to $SHIPWRIGHT_RUN_DIR/notes.txt. Small-fix lane: when the proposal is one repo, about ten production lines or fewer, high confidence and has no blocking question, "
+    "write the failing test and the change yourself (no test-author or implementer agent), skip the plan-reviewer and the interrogator, use one independent-reviewer, run each gate once, "
+    "and do not ask for what the approval text, the proposal or a default already answers; the PR checkpoint is the only stop.{test}"
 )
 
 

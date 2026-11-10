@@ -108,3 +108,15 @@ def test_agents_that_query_datadog_list_only_its_read_tools_and_can_load_them():
         dd = {x for x in names if x.startswith("mcp__plugin_datadog_mcp__")}
         assert dd == allowed, (a, "its Datadog tools must be exactly the read-only list in the driver")
         assert "ToolSearch" in names, (a, "Datadog tools are deferred: an agent cannot load them without ToolSearch")
+
+
+def test_no_hardcoded_home_paths_in_skills_and_agents():
+    """A run must write under $SHIPWRIGHT_HOME, never the real ~/.shipwright (the line that explains the default is the one exception)."""
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parent.parent / "plugins" / "shipwright"
+    bad = []
+    for f in list((root / "skills").glob("*/SKILL.md")) + list((root / "agents").glob("*.md")):
+        for n, line in enumerate(f.read_text().splitlines(), 1):
+            if "~/.shipwright" in line and "SHIPWRIGHT_HOME" not in line:
+                bad.append("%s:%d" % (f.name, n))
+    assert not bad, bad

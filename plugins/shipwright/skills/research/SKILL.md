@@ -14,10 +14,10 @@ Before anyone plans:
 
 1. Create the task in the worktree: `shipwright task init KEY --kind feature --research` (add `--verify ui` for a UI change). Edits stay refused until research is recorded.
 2. **Repo first:** spawn the `researcher` agent with the ticket, the repo paths and the output path
-   `~/.shipwright/research/<key>.json`. It records what the code already offers and names the questions that need outside sources
+   `$SHIPWRIGHT_HOME/research/<key>.json`. It records what the code already offers and names the questions that need outside sources
    (is there a library for X, what does Y cost, is Z maintained).
 3. **Outside options:** for each such question run the `research` skill (mattpocock/skills, primary sources only, runs as a
-   background agent, writes a Markdown note with a source per claim) with the note saved under `~/.shipwright/research/<key>/`.
+   background agent, writes a Markdown note with a source per claim) with the note saved under `$SHIPWRIGHT_HOME/research/<key>/`.
    If that skill is not installed, the `researcher` agent does the same itself with the same rule: official docs, source code,
    registry and vendor pages only. The agent then turns the notes into the candidates, and each candidate's `notes` field points at its note.
 4. `shipwright research check <file>` must accept the report (sources on https, license or price, version, validation, a named

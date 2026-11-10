@@ -666,7 +666,9 @@ def test_backend_task_is_verified_with_api_requests_and_needs_no_ux_review():
     t["access"] = {"confirmed_by": "Pat", "env": "local"}
     assert taskstate.phase(t)[0] == "verify-api" and "api-verifier" in taskstate.phase(t)[1]
     assert not any("UX" in x or "local stack" in x for x in taskstate.unmet(t))
-    t["criteria_checks"] = {"1": {"result": "pass"}}
+    t["criteria_checks"] = {"1": {"result": "pass", "env": "https://staging"}}
+    assert any("not on the local stack" in x for x in taskstate.unmet(t))   # the access label says local, the check was made elsewhere
+    t["criteria_checks"] = {"1": {"result": "pass", "env": "http://localhost:5000"}}
     t["blast_radius"] = {"file": "b.md", "level": 3}
     assert taskstate.unmet(t) == []
 

@@ -253,6 +253,8 @@ def ui_unmet(t: dict) -> list:
             out.append("criterion %d has not been verified %s: %s (shipwright task criteria-check --ac %d ...)" % (n, how, item[:70], n))
         elif c.get("result") != "pass":
             out.append("criterion %d is %s %s: %s" % (n, c.get("result"), how, item[:70]))
+        elif mode in ("api", "full-stack") and not re.match(r"(https?://)?(localhost|127\.0\.0\.1|local)\b", (c.get("env") or "").lower()):
+            out.append("criterion %d passed on %r, not on the local stack: a local label alone is not evidence, record the check with the request made against the local stack" % (n, (c.get("env") or "")[:40]))
     if mode in ("ui", "full-stack") and t.get("figma") and not (t.get("design_check") or {}).get("file"):
         out.append("the ticket has a Figma design, and the match has not been verified (figma-verify, then shipwright task design-check)")
     if mode in ("ui", "full-stack") and (t.get("ux_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
