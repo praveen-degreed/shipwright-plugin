@@ -233,7 +233,7 @@ def test_a_later_leg_is_capped_to_what_remains_and_an_answer_must_name_who_added
     done = drv.answer(run["id"], "alice", "the ticket is riskier than it looked", add_budget=1.0)
     d = drv.runs_dir() / run["id"]
     assert done["status"] == "done" and done["budget_extra"] == 1.0
-    assert "--max-budget-usd 0.85" in (d / "args.txt").read_text()  # 0.75 + 1.0 - 0.9 spent, rounded
+    assert "--max-budget-usd 0.77" in (d / "args.txt").read_text()  # (0.75 + 1.0 - 0.9 spent) x 0.9 headroom, rounded
     assert any('"alice"' in l and "riskier" in l for l in (d / "answers.jsonl").read_text().splitlines())
 
 
@@ -247,7 +247,7 @@ def test_without_a_route_the_started_limit_is_the_total_for_all_legs(env):
     run["limits"]["max_budget_usd"], run["cost_usd"], run["session_id"] = 4.0, 3.0, "s1"
     assert drv.total_budget(run) == 4.0
     drv._launch(run, "go on")
-    assert "--max-budget-usd 1.0" in (drv.runs_dir() / run["id"] / "args.txt").read_text()   # only what the whole run has left
+    assert "--max-budget-usd 0.9" in (drv.runs_dir() / run["id"] / "args.txt").read_text()   # 90% of what the whole run has left
     run["cost_usd"] = 4.0                                            # spent it all: ask, do not spend
     out = drv._launch(run, "go on")
     assert out["status"] == "awaiting_human" and out["checkpoint"]["kind"] == "budget"

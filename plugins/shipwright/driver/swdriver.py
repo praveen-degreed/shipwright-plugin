@@ -188,7 +188,8 @@ def _launch(run: dict, prompt: str) -> dict:
         notify(run, "needs a human (budget): %s" % run["checkpoint"]["title"])
         save_meta(run)
         return run
-    cap = min(lim["max_budget_usd"], round(rb - run["cost_usd"], 2) or 0.01)   # each leg gets only what the whole run has left
+    left = rb - run["cost_usd"]
+    cap = min(lim["max_budget_usd"], round(left * (0.9 if run["cost_usd"] else 1.0), 2) or 0.01)   # a later leg gets 90% of what the whole run has left: claude checks the cap between turns and overshoots by about a turn
     cmd = [claude, "-p", prompt, "--agent", "shipwright:chief", "--plugin-dir", str(PLUGIN), "--output-format", "stream-json", "--verbose",
            "--max-turns", str(lim["max_turns"]), "--max-budget-usd", str(cap), "--allowedTools", os.environ.get("SHIPWRIGHT_ALLOWED_TOOLS", ALLOWED_TOOLS)]
     if run["session_id"]:
@@ -348,7 +349,7 @@ BUILD = (
     "in the plan checkpoint. For citation checks set SHIPWRIGHT_REPOS_ROOT={root}. Before the PR checkpoint record what building taught as candidate notes or write "
     "`no notes: <why>` to $SHIPWRIGHT_RUN_DIR/notes.txt. Small-fix lane: when the proposal is one repo, about ten production lines or fewer, high confidence and has no blocking question, "
     "write the failing test and the change yourself (no test-author or implementer agent), skip the plan-reviewer and the interrogator, use one independent-reviewer, run each gate once, "
-    "and do not ask for what the approval text, the proposal or a default already answers; the PR checkpoint is the only stop.{test}"
+    "and do not ask for what the approval text, the proposal or a default already answers; the PR checkpoint is the only stop. In the PR checkpoint say that the reviews ran on this copy and name the repo review skill (`shipwright review-skills`) to run on the final PR branch once it is rebased on the latest main.{test}"
 )
 
 
