@@ -11,8 +11,8 @@ Status: `done` (built and checked), `partial`, `open` (nothing yet), `decision` 
 | 11-10 | Does it ask the user to set up local (Mac) before starting, so Python and .NET can be tested end to end, with a local setup skill? | done (skill built, not yet used on a real run) | `skills/local-setup`: read-only checks per repo and runtime, one table, asks only for what is missing, decides the verification level and says it; the chief and the access hint run it before the access checkpoint. Still open: the full Python + .NET stack has never been brought up for real (G5) |
 | 11-10 | Once all done: push to the repo and make a clean README | done | README rewritten (guarded by a test so it cannot drift); 0.5.2 pushed and installed |
 | 11-10 | Always add whatever I ask to the todo | done | this file; saved as a standing instruction |
-| 11-10 | Fix the things that do not need my input, one by one | partial | G-a, G-b, G-c, G-d done; rest of Phase 1 and 3-5 open (`docs/planning/2026-11-10-fix-plan.md`) |
-| 11-10 | Install the latest plugin | done | 0.5.1 pushed and installed (restart Claude Code); later work needs 0.5.2 |
+| 11-10 | Fix the things that do not need my input, one by one | partial | done: G-a one flow, G-b budget, G-c live cost, G-d isolation, I9 setup issues, checker evidence, hygiene guard, outcome record, sw.py split (first part); open: the items that need a decision or access (see Pending) |
+| 11-10 | Install the latest plugin | done | 0.5.3 pushed and installed 11-10 (restart Claude Code) |
 | 11-10 | Record the usage report, pending todos, PD-135551 record in the repo | done | `docs/usage-report.md`, `docs/runs/PD-135551.md`, fix plan |
 | 11-10 | Check whether the remote has code other than plugin code | partial | checked and recorded (R1); decisions open: where the repo lives, org id in history, quote policy, secret scanning |
 | 11-10 | Post-work learning recorded in the knowledge notes | done | notes proposed at the proposal and PR checkpoints; `swdriver outcome` records verdict and PR feedback; `learn` reads it (L1); open: the user's verdict on PD-135551 and 137744 runs |
@@ -21,9 +21,9 @@ Status: `done` (built and checked), `partial`, `open` (nothing yet), `decision` 
 | 11-10 | What was our usage report of the plugin | done | `docs/usage-report.md` |
 | 11-10 | Check quality and issues; record everything in the PD-135551 full cycle | done | run record, ISSUES log I1-I11 (open issues listed there) |
 | 11-10 | Full cycle on PD-135551 (investigate, decide, build, test, review, PR) | partial | draft PR degreed-coach-builder#1737; open: LLM evals, review by the user, hotfix or release |
-| 11-10 | Make sure no skill has misleading instructions and each has one clear job | partial | 18 of 22 fixed + drift-guard test; structural items open (split `investigate`, overlaps, layer-skill ownership) |
+| 11-10 | Make sure no skill has misleading instructions and each has one clear job | partial | 19 of 22 fixed + drift-guard test; `investigate` split into small references; still open: overlap of `understand`/`repo-mapper`/`surface-map`, `figma-verify` vs `design-verifier` double recording, who loads the layer skills |
 | 11-09 | Ponytail: add its ideas in the respective layers | done | implement, plan, implementer, independent-reviewer, third-party notice |
-| 11-09 | Pre-session and post-session knowledge | partial | pre-session done; post-session at proposal and PR done; outcomes open |
+| 11-09 | Pre-session and post-session knowledge | done | pre-session (hot.md at session start, investigate step 0); post-session (stop gate at proposal and PR checkpoints); outcome record (`swdriver outcome`) |
 | 11-09 | Knowledge notes from the Second Brain article; `learn` skill; seed the Maestro area | done | `plugins/shipwright/knowledge/`, `skills/learn`; accepting the 7 proposed notes: decision |
 | 11-09 | Revisit each script (confusing), claude does the reading; keep decision layer, verification, questions, evidence, build, test | partial | retrospective gives keep/fix/cut; cuts (scout, routemap, capabilities, bench) wait for the measured run |
 | 11-09 | Add trace field comparison (what is sent vs what Python declares) | done | `scripts/contract.py`, `trace find --terms` |
