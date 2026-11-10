@@ -33,7 +33,7 @@ import uuid
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent  # the plugin folder this driver ships inside
-ALLOWED_TOOLS = "Agent,Read,Grep,Glob,Write,Bash(shipwright:*),Bash(git:*),Bash(ls:*),Bash(mkdir:*),Bash(cat:*),Bash(python3:*)"
+ALLOWED_TOOLS = "Agent,Skill,Read,Grep,Glob,Write,Bash(shipwright:*),Bash(git:*),Bash(ls:*),Bash(mkdir:*),Bash(cat:*),Bash(python3:*)"
 DEFAULT_LIMITS = {"max_budget_usd": 10.0, "max_turns": 80, "timeout_min": 45}
 HEADLESS = (
     "This is a non-interactive run. When you reach a checkpoint (your questions, the plan, a PR request, or you are blocked) "
@@ -190,6 +190,8 @@ def _launch(run: dict, prompt: str) -> dict:
         return run
     left = rb - run["cost_usd"]
     cap = min(lim["max_budget_usd"], round(left * (0.9 if run["cost_usd"] else 1.0), 2) or 0.01)   # a later leg gets 90% of what the whole run has left: claude checks the cap between turns and overshoots by about a turn
+    prompt += (" The plugin's skills are the files %s/skills/<name>/SKILL.md: load a skill with the Skill tool or read that exact file; never search ~/.claude/plugins, "
+               "it holds old versions of the plugin." % PLUGIN)
     cmd = [claude, "-p", prompt, "--agent", "shipwright:chief", "--plugin-dir", str(PLUGIN), "--output-format", "stream-json", "--verbose",
            "--max-turns", str(lim["max_turns"]), "--max-budget-usd", str(cap), "--allowedTools", os.environ.get("SHIPWRIGHT_ALLOWED_TOOLS", ALLOWED_TOOLS)]
     if run["session_id"]:

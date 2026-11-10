@@ -16,7 +16,8 @@ from pathlib import Path
 from common import home
 
 KINDS = ("bug", "feature")                     # a ticket of type task or story is a feature here; epics are never covered
-ACTIONS = ("approve-plan", "draft-pr")
+ACTIONS = ("approve-plan", "draft-pr", "approve-review")
+DEFAULT_ACTIONS = ("approve-plan", "draft-pr")   # approving a review is only ever given by naming it: --actions approve-review
 NEVER = "merge, deploy and push to a protected branch are never covered"
 
 
@@ -32,7 +33,7 @@ def load() -> dict:
 
 
 def set_auth(by: str, text: str, classes: list = None, repos: list = None, actions: list = None) -> dict:
-    classes, actions = classes or ["bug"], actions or list(ACTIONS)
+    classes, actions = classes or ["bug"], actions or list(DEFAULT_ACTIONS)
     repos = repos or ["all"]
     if not by.strip() or not text.strip():
         raise ValueError("a standing authorization needs --by NAME (the person) and --text (their own words)")
@@ -76,6 +77,12 @@ def allows(action: str, kind: str, repo: str, route_class: str = "", blocking: i
     if confidence == "low":
         return False, "the cause is only low confidence: a person decides how to go on"
     return True, "%s, under the standing authorization of %s" % (action, a["by"])
+
+
+def allows_review_approval(repo: str) -> bool:
+    """True when the person named `approve-review` in their standing authorization and the repo is in its scope."""
+    a = load()
+    return "approve-review" in a.get("actions", []) and ("all" in a.get("repos", []) or repo in a.get("repos", []))
 
 
 def who(action: str = "") -> str:
