@@ -64,6 +64,7 @@ def decide(event: dict):
     _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
     if not t:
         return None
+    taskstate.refresh_repo_review(t, _root)
     reasons = taskstate.unmet(t)
     if not reasons:
         return None

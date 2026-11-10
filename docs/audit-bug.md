@@ -29,7 +29,7 @@ Status key
 | 13 | Fix, inside the approved scope | Proven | `agents/implementer.md`, briefs, the scope hook | none known |
 | 14 | Check the fix: gates, diff, conformance rules | Proven | `task gates`, `conformance_violations`, 16 cited rules | Rules cover only what was written; a red baseline is handled by change-scoped gates |
 | 15 | Verify end to end in a running environment | **Partial** | `agents/api-verifier.md`, `agents/acceptance-verifier.md`, `skills/local-verify`, `stack_up` | The local stack starts and answers; a verifier has not run on it. A UI pass today rests on a screenshot |
-| 16 | Search for the same fault elsewhere | **Missing** | none | Borrowed from PStack's `fix-root-causes`; nothing does it |
+| 16 | Search for the same fault elsewhere | Built | instructions in `implement`, `plan` and the reviewer (list every place the change must reach; check callers; only change code shown to be alive) | An instruction only: nothing checks that the search was done. The proposal checker now requires a liveness entry for the origin and each named location |
 | 17 | Blast radius and regression | Built | `skills/blast-radius`, `skills/drift-check`, `task blast-radius` | Static reachability only; cross-repo contract drift is not detected |
 | 18 | Independent review | Proven | `agents/independent-reviewer.md`; `agents/interrogator.md` on high-risk | Reviews the diff, not the trace |
 | 19 | Hand off and open a draft PR on request | **Partial** | `open_draft_pr`, `pr_update`, `evidence_block` | A draft PR needs a named human (probed). The evidence block has no "how to test locally" section (probed); never merged or deployed by design |

@@ -8,6 +8,7 @@ from __future__ import annotations
 import fnmatch
 import re
 import json
+import sys
 from pathlib import Path
 
 FILE = Path(".shipwright") / "task.json"
@@ -38,6 +39,26 @@ def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, re
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
         "gates": {}, "review": {}, "repro_test": "", "verify": verify or ("ui" if ui else ""), "access": {}, "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "plan_review": {}, "figma": "", "design_check": {}, "tier": "standard", "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed, "route": {},
     }
+
+
+def refresh_repo_review(t: dict, root) -> list:
+    """Find the repo's own review skills now, in this task's worktree, so a skill committed (or removed) after the task started is picked up. The list kept in the task
+    is only the latest answer; call this where a decision depends on it."""
+    if not t.get("playbook"):
+        return t.get("repo_review_skills") or []
+    try:
+        pb = json.loads((Path(__file__).resolve().parent.parent / "playbooks" / (t["playbook"] + ".json")).read_text())
+    except (OSError, ValueError):
+        pb = {"repo": t["playbook"]}
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import capabilities
+    t["repo_review_skills"] = capabilities.repo_review_skills(pb, root)
+    return t["repo_review_skills"]
+
+
+def repo_review_missing(t: dict) -> bool:
+    """The repo has its own review skill for a branch before a PR, and a review was recorded without running or waiving it."""
+    return bool(t.get("repo_review_skills")) and t.get("tier") != "small" and not ((t.get("review") or {}).get("repo_review") or {}).get("skill")
 
 
 def unmet(t: dict) -> list:
@@ -72,6 +93,9 @@ def unmet(t: dict) -> list:
             out.append("no blast-radius analysis recorded (shipwright:blast-radius skill, then shipwright task blast-radius)")
     if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         out.append("no independent review recorded (shipwright task review)")
+    elif repo_review_missing(t):
+        out.append("the repo's own review skill was not run or waived (%s, print-only; then shipwright task review --verdict ... --repo-review NAME, or --repo-review none --repo-review-why TEXT)"
+                   % ", ".join(t["repo_review_skills"]))
     return out
 
 
@@ -163,9 +187,9 @@ def phase(t: dict) -> tuple:
         return "ux-review", "Spawn the shipwright:ux-critic agent on the running UI; fix blocking findings; `shipwright task ux-review --verdict pass|findings_addressed --file NOTES`."
     if verify_mode(t) and not (t.get("blast_radius") or {}).get("file"):
         return "blast-radius", "Use the shipwright:blast-radius skill (what else could this break; the one safety fact proven by running code; a regression run) and the shipwright:drift-check skill (does the code match the approved plan?), then `shipwright task blast-radius --file .shipwright/blast-radius.md --level N [--unproven]`."
-    if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+    if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed") or repo_review_missing(t):
         light = ((t.get("route") or {}).get("steps") or {}).get("review") == "light"
-        return "review", "Spawn the shipwright:independent-reviewer agent%s with the criteria and the diff; fix findings; `shipwright task review --verdict pass|findings_addressed`." % (" with model: sonnet (route: light review; no interrogator)" if light else "")
+        return "review", "Spawn the shipwright:independent-reviewer agent%s with the criteria and the diff, and run the repo's own review skill (see repo_review_skills in `shipwright task show`; print-only); fix findings; `shipwright task review --verdict pass|findings_addressed --repo-review NAME`." % (" with model: sonnet (route: light review; no interrogator)" if light else "")
     return "finish", "Run `shipwright task done`."
 
 
@@ -216,6 +240,10 @@ def ui_unmet(t: dict) -> list:
     out = []
     if not (t.get("access") or {}).get("confirmed_by"):
         out.append("verification access has not been arranged with the human (shipwright task access --by NAME --env URL ...)")
+    env = ((t.get("access") or {}).get("env") or "").lower()
+    if mode in ("api", "full-stack") and (t.get("access") or {}).get("confirmed_by") and not re.match(r"(https?://)?(localhost|127\.0\.0\.1|local)\b", env):
+        out.append("a backend change is tested on the local stack before the PR; the verification environment is %r (shipwright:local-setup, then shipwright stack up, then record it with "
+                   "shipwright task access --env local; only the person can waive this: shipwright task skip-verify --by NAME --reason TEXT)" % env[:40])
     how = "in the browser" if mode in ("ui", "full-stack") else "with a real API request"
     items = criteria_items((t.get("criteria") or {}).get("text", ""))
     checks = t.get("criteria_checks") or {}
@@ -225,6 +253,8 @@ def ui_unmet(t: dict) -> list:
             out.append("criterion %d has not been verified %s: %s (shipwright task criteria-check --ac %d ...)" % (n, how, item[:70], n))
         elif c.get("result") != "pass":
             out.append("criterion %d is %s %s: %s" % (n, c.get("result"), how, item[:70]))
+        elif mode in ("api", "full-stack") and not re.match(r"(https?://)?(localhost|127\.0\.0\.1|local)\b", (c.get("env") or "").lower()):
+            out.append("criterion %d passed on %r, not on the local stack: a local label alone is not evidence, record the check with the request made against the local stack" % (n, (c.get("env") or "")[:40]))
     if mode in ("ui", "full-stack") and t.get("figma") and not (t.get("design_check") or {}).get("file"):
         out.append("the ticket has a Figma design, and the match has not been verified (figma-verify, then shipwright task design-check)")
     if mode in ("ui", "full-stack") and (t.get("ux_review") or {}).get("verdict") not in ("pass", "findings_addressed"):

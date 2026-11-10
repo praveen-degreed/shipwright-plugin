@@ -130,6 +130,7 @@ def good(tmp_path):
         "dates": [{"what": "change", "date": "2026-08-31", "kind": "commit"}, {"what": "first release tag", "date": "2026-10-09", "kind": "release"}],
         "bug": {"what": "usage rows no longer span the call", "cause": "one row at shutdown", "confidence": "medium", "where": [dict(ref, role="writer")],
                 "origin": dict(ref, why="the writer produces one row at shutdown, nothing earlier is wrong"),
+                "liveness": [{"path": "usage.py", "status": "alive", "static": "called by the voice shutdown hook (usage.py:2)", "runtime": "VOICE_USAGE logs seen in production last 7 days"}],
                 "competing_explanations": ["the report sums durations"], "regression": {"is_regression": True, "commit": "abc", "previous_behaviour": "one row per response", "intent": "post the usage once so the startup race cannot lose turns"}},
         "failure_modes": [{"text": "a failed shutdown post loses the session", "status": "possible", "evidence": [ref]}],
         "solution": {"options": [{"name": "restore per-turn rows", "summary": "s", "trade_offs": "t", "risks": "r", "first_test": "a 394 s session spans 394 s", "layer": "origin", "restores_previous": True,
@@ -392,7 +393,7 @@ def test_observability_is_off_by_default_and_explicit_when_granted():
     assert "observability: none." in off and "Datadog tool already in this session" not in off
     st = drv.investigate_prompt("PD-9", observability="staging")
     assert "staging only" in st and "read-only" in st and "production" not in st.split("observability: staging.")[1].replace("no writes", "")
-    assert "staging and production" in drv.investigate_prompt("PD-9", observability="production")
+    assert "staging, release and production" in drv.investigate_prompt("PD-9", observability="production")
     with pytest.raises(ValueError):
         drv.investigate_prompt("PD-9", observability="everything")
 
@@ -642,3 +643,21 @@ def test_a_ticket_file_stands_in_for_jira(tmp_path, monkeypatch):
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
     t = drv.investigate_prompt("FEAT-1", ticket_path="/x/ticket.md")
     assert "already saved at /x/ticket.md" in t and "do not run shipwright triage start" in t and "already saved" not in drv.investigate_prompt("FEAT-1")
+
+
+def test_a_bug_proposal_must_say_the_code_is_really_in_use(tmp_path):
+    p = good(tmp_path)
+    roots = {"svc": str(tmp_path / "svc")}
+    ck = lambda: inv.lint_proposal(p, roots, sw._check_ref)   # noqa: E731
+    assert not any("liveness" in x for x in ck())
+    del p["bug"]["liveness"]
+    assert any("bug.liveness is missing" in x for x in ck())
+    p["bug"]["liveness"] = [{"path": "other.py", "status": "alive", "static": "x", "runtime": "y"}]
+    assert any("no entry for usage.py" in x for x in ck())                                           # the origin must be covered
+    p["bug"]["liveness"] = [{"path": "usage.py", "status": "maybe", "static": "", "runtime": " "}]
+    msgs = " ".join(ck())
+    assert "status must be alive|legacy|unreachable|unknown" in msgs and "in static" in msgs and "in runtime" in msgs
+    p["bug"]["liveness"] = [{"path": "usage.py", "status": "legacy", "static": "the old page redirects away", "runtime": "python-requests only, no browser, none in production"}]
+    assert any("needs a note on why the bug or the fix still matters" in x for x in ck())
+    p["bug"]["liveness"][0]["note"] = "an API client still calls it"
+    assert not any("liveness" in x for x in ck())

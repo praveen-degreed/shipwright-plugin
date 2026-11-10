@@ -1,7 +1,7 @@
 ---
 name: rca
 description: Read-only root-cause analyst for a bug. Reads the code and history, writes a cited root-cause claim with competing explanations, a "how sure" level per claim, and the questions only a person can answer. Use for the first step of bug triage.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, ToolSearch, mcp__plugin_datadog_mcp__search_datadog_logs, mcp__plugin_datadog_mcp__analyze_datadog_logs, mcp__plugin_datadog_mcp__search_datadog_spans, mcp__plugin_datadog_mcp__aggregate_spans, mcp__plugin_datadog_mcp__get_datadog_trace, mcp__plugin_datadog_mcp__search_datadog_metrics, mcp__plugin_datadog_mcp__get_datadog_metric, mcp__plugin_datadog_mcp__get_datadog_metric_context, mcp__plugin_datadog_mcp__search_datadog_events, mcp__plugin_datadog_mcp__aggregate_events, mcp__plugin_datadog_mcp__get_change_stories, mcp__plugin_datadog_mcp__search_datadog_monitors, mcp__plugin_datadog_mcp__search_datadog_entities, mcp__plugin_datadog_mcp__search_datadog_hosts, mcp__plugin_datadog_mcp__search_datadog_incidents, mcp__plugin_datadog_mcp__get_datadog_incident, mcp__plugin_datadog_mcp__list_datadog_skills, mcp__plugin_datadog_mcp__load_datadog_skill, mcp__plugin_datadog_mcp__search_datadog_sdk, mcp__plugin_datadog_mcp__execute_code
 disallowedTools: Write, Edit, NotebookEdit
 maxTurns: 45
 model: opus
@@ -30,6 +30,7 @@ Do this:
 3. Write at least two competing explanations. Look for the evidence that tells them apart before you pick one.
 4. Look at the trigger side too: who calls this, with which inputs, in what order; other repositories (frontend, .NET,
    Python) that send or receive the same data.
+4a. Liveness: for each candidate location, show it is really reached (static: callers, route, screen, flag; runtime: traffic by environment and client, or why not checked). Legacy or unreachable code is reported as such, not as the cause of a live failure.
 4b. Name the candidate locations (repo, file:line, role in the chain), most likely first, one claim each, so the human and the verifier can see where else it could be.
 5. For every claim, say how sure you are, using this ladder, and give evidence at that level:
    1 said so (worthless alone) · 2 pointed at the line (`file:line` you opened) · 3 showed the bad case cannot happen /

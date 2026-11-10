@@ -5,7 +5,7 @@ description: Compare the approved plan and acceptance criteria with the code tha
 
 # Drift check
 
-Adapted from EGM's drift report (Apache-2.0, see THIRD_PARTY_NOTICES.md). The goal is to find where the code diverged from, or failed to
+The goal is to find where the code diverged from, or failed to
 implement, what the approved plan and criteria say.
 
 1. **Inputs:** the approved plan, the numbered criteria (`shipwright task show`), the approved scope, and the diff

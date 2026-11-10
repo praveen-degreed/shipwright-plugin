@@ -19,6 +19,7 @@ import taskstate  # noqa: E402
 
 KEY = re.compile(r"\b[A-Z][A-Z0-9]{1,9}-\d{1,7}\b")
 MENTION = re.compile(r"(?<![\w/.-])shipwright(?![\w/.-])", re.IGNORECASE)  # the word, not a path or a `shipwright task ...` command
+SYSTEM_EVENT = re.compile(r"\[SYSTEM NOTIFICATION|<task-notification>|<system-reminder>")
 COMMAND = re.compile(r"`?shipwright\s+(task|triage|epic|delivery|playbook|pack|surface|design-compare|conform|lesson|checkpoint|repos|profile|research)\b", re.IGNORECASE)
 
 
@@ -36,6 +37,8 @@ def decide(event: dict):
         return None  # a driver run is already a delivery: do not start another one
     if prompt.lstrip().lower().startswith("/shipwright"):
         return None  # the skill is already being started by the slash command
+    if SYSTEM_EVENT.search(prompt):
+        return None  # a background-task notification is not the person asking for anything; its text may quote commands and ticket keys
     keys = list(dict.fromkeys(KEY.findall(prompt)))
     if MENTION.search(COMMAND.sub("", prompt)):
         what = ", ".join(keys) if keys else "the request in the prompt"

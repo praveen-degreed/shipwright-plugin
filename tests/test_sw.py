@@ -286,7 +286,8 @@ def test_task_cli_flow(tmp_path):
     (tmp_path / "r.json").write_text(json.dumps({"ticket": "PD-9", "verdict": "reproduced"}))
     assert run("triage", "r.json").returncode == 0
     assert run("approve", "--by", "Pat").returncode == 1  # needs the human's words
-    assert run("approve", "--by", "Pat", "--criteria", "quiz saves").returncode == 0
+    assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "quiz saves").returncode == 1   # criteria must be numbered: the person's words go in --words
+    assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: quiz saves").returncode == 0
     (tmp_path / "t.py").write_text("")
     assert run("repro-test", "t.py").returncode == 0
     assert run("done").returncode == 1  # gates and review missing
@@ -326,7 +327,7 @@ def test_criteria_check_cli_rules(tmp_path):
     _cli(tmp_path, "task", "init", "PD-9", "--kind", "feature", "--ui")
     (tmp_path / "plan.md").write_text("plan")
     _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass")
-    _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: a\nAC2: b")
+    _cli(tmp_path, "task", "approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: a\nAC2: b")
     _cli(tmp_path, "task", "access", "--by", "Pat", "--env", "http://localhost:4200", "--profile", "staging-test")
     shot = tmp_path / "s.png"
     shot.write_text("x")
@@ -661,9 +662,13 @@ def test_backend_task_is_verified_with_api_requests_and_needs_no_ux_review():
     t["criteria"]["text"] = "AC1: a 101-char topic returns 400"
     assert taskstate.phase(t)[0] == "access"
     t["access"] = {"confirmed_by": "Pat", "env": "https://staging"}
+    assert any("tested on the local stack before the PR" in x for x in taskstate.unmet(t))      # a backend change is tested locally; staging alone is not enough
+    t["access"] = {"confirmed_by": "Pat", "env": "local"}
     assert taskstate.phase(t)[0] == "verify-api" and "api-verifier" in taskstate.phase(t)[1]
-    assert not any("UX" in x for x in taskstate.unmet(t))
-    t["criteria_checks"] = {"1": {"result": "pass"}}
+    assert not any("UX" in x or "local stack" in x for x in taskstate.unmet(t))
+    t["criteria_checks"] = {"1": {"result": "pass", "env": "https://staging"}}
+    assert any("not on the local stack" in x for x in taskstate.unmet(t))   # the access label says local, the check was made elsewhere
+    t["criteria_checks"] = {"1": {"result": "pass", "env": "http://localhost:5000"}}
     t["blast_radius"] = {"file": "b.md", "level": 3}
     assert taskstate.unmet(t) == []
 
@@ -682,7 +687,7 @@ def test_edits_are_refused_until_access_is_arranged_and_skip_is_the_humans(tmp_p
     _cli(tmp_path, "task", "init", "PD-4", "--kind", "feature", "--verify", "api")
     (tmp_path / "plan.md").write_text("plan")
     _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass")
-    _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: x")
+    _cli(tmp_path, "task", "approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: x")
     root, tt = taskstate.find_task(tmp_path)
     tt["surfaces"] = "s.json"
     taskstate.save(root, tt)
@@ -771,8 +776,9 @@ def test_adapted_skills_carry_attribution_and_notices_exist():
     base = ROOT / "plugins" / "shipwright"
     notices = (base / "THIRD_PARTY_NOTICES.md").read_text()
     assert "Apache License 2.0" in notices and "MIT" in notices and "0dfb5bf" in notices and "bb68f23" in notices
-    for f in ("skills/blast-radius/SKILL.md", "skills/drift-check/SKILL.md", "skills/plan/standards.md"):
-        assert "THIRD_PARTY_NOTICES" in (base / f).read_text(), f
+    assert "THIRD_PARTY_NOTICES" in (base / "skills/plan/standards.md").read_text()   # the one file that keeps an inline pointer; the others are credited in the notices file only
+    for f in ("skills/blast-radius", "skills/drift-check", "skills/understand"):
+        assert f in notices, f
     std = (base / "skills/plan/standards.md").read_text()
     assert "Alternatives Rule" in std and "Zero-Decision Rule" in std and "Zoom-out" in std
 
@@ -968,31 +974,22 @@ def test_task_init_adds_the_conformance_gate_and_conform_command_exits_nonzero(t
 
 def test_plan_review_gates_approval_for_playbook_repos(tmp_path):
     _cli(tmp_path, "task", "init", "PD-6", "--kind", "feature", "--verify", "api")
-    r = _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: x")
+    r = _cli(tmp_path, "task", "approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: x")
     assert r.returncode == 1 and "plan-reviewer" in r.stderr
     (tmp_path / "plan.md").write_text("plan")
     assert _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "findings").returncode == 1
     assert _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass").returncode == 0
-    assert _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: x").returncode == 0
+    assert _cli(tmp_path, "task", "approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: x").returncode == 0
     assert "VERDICT: findings" in (ROOT / "plugins" / "shipwright" / "agents" / "plan-reviewer.md").read_text()
 
 
-def test_layer_skills_and_test_author_exist_and_cite_the_repo_rules():
+def test_test_author_exists_and_the_chief_uses_the_repos_own_skills():
     base = ROOT / "plugins" / "shipwright"
-    must = {
-        "angular-build": ["angular-expert", "apollo-expert", "ngClass", "translateWithDefaults", "never run `nx format:check`".replace("never run ", "")],
-        "dotnet-build": ["CancellationToken", "Directory.Packages.props", "Degreed.Mac.slnf", "dg-servicebus-consumer"],
-        "python-build": ["@tracer.wrap", "PYTHONPATH=backend", "print()", "/dgcb"],
-        "sql-build": ["db-add-migration", "TBL_", "source of truth"],
-    }
-    for skill, words in must.items():
-        text = (base / "skills" / skill / "SKILL.md").read_text()
-        assert text.startswith("---\nname: %s\n" % skill), skill
-        for w in words:
-            assert w in text, (skill, w)
-    assert "failing" in (base / "agents" / "test-author.md").read_text() and "repro-test" in (base / "agents" / "test-author.md").read_text()
+    ta = (base / "agents" / "test-author.md").read_text()
+    assert "failing" in ta and "repro-test" in ta
     chief = (base / "agents" / "chief.md").read_text()
-    assert all(x in chief for x in ("shipwright:angular-build", "shipwright:dotnet-build", "shipwright:python-build", "shipwright:sql-build", "test-author"))
+    assert "shipwright capabilities" in chief and "dg-backend-change" in chief and "test-author" in chief
+    assert not (base / "skills" / "dotnet-build").exists()   # the repos' own skills and the playbooks cover the layers
 
 
 # ---- design verification
@@ -1145,9 +1142,9 @@ def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
     assert run("triage", "tri.json").returncode == 0 and phase() == "surface-map"
     (repo / "sf.json").write_text(json.dumps({"ticket": "AIDATASCI-9", "summary": "s", "surfaces": [{"layer": "api", "repo": "degreed-assistant", "path": "backend/x.py", "change": "modify", "why": "w", "cite": {"path": "backend/x.py", "line": 1}}]}))
     assert run("surfaces", "--file", "sf.json").returncode == 0 and phase() == "plan"
-    assert run("approve", "--by", "Pat", "--criteria", "AC1: the limit is enforced").returncode == 1  # refused: no plan review yet
+    assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: the limit is enforced").returncode == 1  # refused: no plan review yet
     assert run("plan-review", "--file", "plan.md", "--verdict", "pass").returncode == 0
-    assert run("approve", "--by", "Pat", "--criteria", "AC1: the limit is enforced", "--scope", "backend/*", "--scope", "t.py").returncode == 0
+    assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: the limit is enforced", "--scope", "backend/*", "--scope", "t.py").returncode == 0
     assert phase() == "access"
     assert run("access", "--by", "Pat", "--env", "http://localhost:8000", "--profile", "local").returncode == 0
     assert phase() == "test-first"
@@ -1212,7 +1209,7 @@ def test_small_tier_is_the_humans_call_and_drops_only_the_plan_review(tmp_path):
     assert taskstate.find_task(tmp_path)[1]["tier"] == "standard"
     assert run("tier", "--tier", "small").returncode == 1  # a name and a reason are required
     assert run("tier", "--by", "Pat", "--tier", "small").returncode == 1
-    assert run("approve", "--by", "Pat", "--criteria", "AC1: x").returncode == 1  # standard still needs the plan review
+    assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: x").returncode == 1  # standard still needs the plan review
     assert run("tier", "--by", "Pat", "--tier", "small", "--reason", "two lines, one file, easy to undo").returncode == 0
     t = taskstate.find_task(tmp_path)[1]
     assert t["tier"] == "small" and t["tier_set_by"] == "Pat"
@@ -1534,3 +1531,147 @@ def test_a_ref_with_a_quote_is_checked_against_the_cited_line(tmp_path):
     none = sw._check_ref({"repo": "R", "path": "a.py", "line": 2}, roots, "finding")                            # a quote is optional
     assert ok == [] and near == [] and none == []
     assert far and "the quote is not at the cited line" in far[0] and wrong and "two = 3" in wrong[0]
+
+
+def test_the_repos_own_review_skill_is_required_before_a_task_is_done_and_can_be_waived_with_a_reason(tmp_path):
+    pb = {"experts": [{"name": "dg-wip-review"}, {"name": "dg-pr-review"}, {"name": "fe-review"}, {"name": "dg-tsql-formatting"}]}
+    assert sw.repo_review_skills(pb) == ["dg-wip-review", "fe-review"]                      # a PR-number review comes after the PR and is not listed
+    t = taskstate.new_task("PD-1", "bug", ["src/*"], {})
+    t["repo_review_skills"] = ["dg-wip-review"]
+    t["review"] = {"verdict": "pass", "file": ""}
+    assert any("repo's own review skill" in x for x in taskstate.unmet(t)) and taskstate.repo_review_missing(t)
+    t["tier"] = "small"                                                                      # the light route does not need it
+    assert not any("repo's own review skill" in x for x in taskstate.unmet(t))
+    t["tier"] = "standard"
+    taskstate.save(tmp_path, t)
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
+    assert run("review", "--verdict", "pass", "--repo-review", "other-skill").returncode == 1           # not one of the repo's skills
+    assert run("review", "--verdict", "pass", "--repo-review", "none").returncode == 1                  # waiving needs a reason
+    assert run("review", "--verdict", "pass", "--repo-review", "none", "--repo-review-why", "only docs changed").returncode == 0
+    assert not any("repo's own review skill" in x for x in taskstate.unmet(taskstate.find_task(tmp_path)[1]))
+    assert run("review", "--verdict", "pass", "--repo-review", "dg-wip-review").returncode == 0
+
+
+def test_review_skills_come_from_the_playbook_and_from_what_the_person_chose_including_their_own(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
+    pb = {"repo": "R", "experts": [{"name": "cb-wip-review"}]}
+    assert sw.repo_review_skills(pb) == ["cb-wip-review"]
+    with pytest.raises(ValueError):
+        sw.review_skills_set("R", ["review-prs-be"], [], "")                                 # a person must be named
+    sw.review_skills_set("R", ["review-prs-be", "cb-wip-review"], ["review-prs"], "alice")
+    assert sw.repo_review_skills(pb) == ["cb-wip-review", "review-prs-be"]                    # no duplicates; the person's own skill is added
+    out = subprocess.run([sys.executable, str(SCRIPT), "review-skills"], capture_output=True, text=True, env=dict(__import__("os").environ, SHIPWRIGHT_HOME=str(tmp_path / "h"))).stdout
+    assert "before PR: review-prs-be, cb-wip-review" in out and "after PR: review-prs" in out and "alice" in out
+
+
+def test_capabilities_finds_the_persons_own_review_skills_and_agents(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("capabilities", SCRIPT.parent / "capabilities.py")
+    cap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cap)
+    (tmp_path / "skills" / "review-prs").mkdir(parents=True)
+    (tmp_path / "skills" / "review-prs" / "SKILL.md").write_text("---\nname: review-prs\ndescription: Frontend PR review for Angular code, posts one organised review.\n---\nbody\n")
+    (tmp_path / "skills" / "i18n-push").mkdir()
+    (tmp_path / "skills" / "i18n-push" / "SKILL.md").write_text("---\nname: i18n-push\ndescription: Upload translation resources to the admin API.\n---\n")
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "py-code-reviewer.md").write_text("---\nname: py-code-reviewer\ndescription: Implementation quality for Python. Read-only PR reviewer.\n---\n")
+    found = cap.scan_user(tmp_path)
+    assert {c["name"] for c in found} == {"review-prs", "i18n-push", "py-code-reviewer"} and all(c["repo"] == "(your own)" for c in found)
+    assert {c["name"] for c in cap.reviews(found)} == {"review-prs", "py-code-reviewer"}      # the translation skill is not a review skill
+
+
+def test_the_repos_own_review_skills_are_found_in_its_code_and_classified(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("capabilities", SCRIPT.parent / "capabilities.py")
+    cap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cap)
+    mk = lambda name, desc: (tmp_path / ".claude" / "skills" / name).mkdir(parents=True) or (tmp_path / ".claude" / "skills" / name / "SKILL.md").write_text("---\nname: %s\ndescription: %s\n---\n" % (name, desc))  # noqa: E731
+    mk("zz-wip-review", "Review the full branch delta against base before opening a PR.")
+    mk("zz-pr-review", "Review a GitHub PR by number for code quality.")
+    mk("zz-format", "Format the code to house style.")
+    mk("install-review-prs", "Install the review-prs skill for frontend PR reviews")
+    kinds = {c["name"]: cap.review_kind(c) for c in cap.scan({"R": str(tmp_path)})}
+    assert kinds == {"zz-wip-review": "before_pr", "zz-pr-review": "after_pr", "zz-format": "", "install-review-prs": ""}
+    assert sw.repo_review_skills({"repo": "R", "experts": []}, tmp_path) == ["zz-wip-review"]      # found at run time, only the before-PR one
+    assert sw.repo_review_skills({"repo": "R", "experts": [{"name": "dg-wip-review"}]}, tmp_path) == ["zz-wip-review"]   # a playbook name this worktree does not have is not required
+    assert sw.repo_review_skills({"repo": "R", "experts": []}, tmp_path / "empty") == []          # none: the plugin's own reviewers are the review
+
+
+def test_a_review_skill_added_or_removed_after_the_task_started_is_picked_up_at_the_decision(tmp_path):
+    t = taskstate.new_task("PD-1", "feature", ["src/*"], {})
+    t["playbook"] = "degreed-coach-builder"                         # a playbook that ships with the plugin
+    t["review"] = {"verdict": "pass", "file": ""}
+    taskstate.refresh_repo_review(t, tmp_path)                       # the worktree has no review skill: the plugin's reviewers are the review
+    assert t["repo_review_skills"] == [] and not taskstate.repo_review_missing(t)
+    d = tmp_path / ".claude" / "skills" / "cb-wip-review"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text("---\nname: cb-wip-review\ndescription: Self-review the current branch delta before opening a PR.\n---\n")
+    taskstate.refresh_repo_review(t, tmp_path)                       # committed later: now it is required
+    assert t["repo_review_skills"] == ["cb-wip-review"] and taskstate.repo_review_missing(t)
+    (d / "SKILL.md").unlink()
+    taskstate.refresh_repo_review(t, tmp_path)                       # removed again: no longer required
+    assert t["repo_review_skills"] == [] and not taskstate.repo_review_missing(t)
+
+
+def test_the_prompt_hint_ignores_background_notifications_that_quote_commands_and_ticket_keys(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("prompt_hint", SCRIPT.parent / "prompt_hint.py")
+    ph = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ph)
+    note = "[SYSTEM NOTIFICATION - NOT USER INPUT]\n<task-notification><event>[10:29] running | Bash cat /x/ticket.md; echo ----; shipwright le</event></task-notification> PD-137738"
+    assert ph.decide({"prompt": note, "cwd": str(tmp_path)}) is None
+    assert ph.decide({"prompt": "use shipwright on PD-137738", "cwd": str(tmp_path)})         # a person asking still starts a delivery
+
+
+def test_a_standing_authorization_lets_a_clear_bug_move_on_and_stops_at_every_stop_condition(tmp_path, monkeypatch):
+    import importlib.util
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
+    spec = importlib.util.spec_from_file_location("standing", SCRIPT.parent / "standing.py")
+    st = importlib.util.module_from_spec(spec)
+    import sys as _sys
+    _sys.path.insert(0, str(SCRIPT.parent))
+    spec.loader.exec_module(st)
+    assert not st.allows("approve-plan", "bug", "Repo")[0]                                          # nothing given: a person approves
+    with pytest.raises(ValueError):
+        st.set_auth("", "ok", ["bug"])                                                              # a name and their words are required
+    with pytest.raises(ValueError):
+        st.set_auth("alice", "merge it too", ["bug"], actions=["merge"])                           # merging is never an action
+    st.set_auth("alice", "bugs in these repos may go to a draft PR without asking", ["bug"], ["Repo"], ["approve-plan", "draft-pr"])
+    assert st.allows("approve-plan", "bug", "Repo", "standard", 0, "high")[0]
+    assert not st.allows("approve-plan", "feature", "Repo")[0]                                      # not a covered kind
+    assert not st.allows("approve-plan", "bug", "Other")[0]                                         # not a covered repo
+    assert "blocking" in st.allows("approve-plan", "bug", "Repo", "standard", 2)[1]                 # a question only a person can answer
+    assert "high-risk" in st.allows("approve-plan", "bug", "Repo", "high-risk", 0)[1]               # privacy or security signal
+    assert "low confidence" in st.allows("approve-plan", "bug", "Repo", "standard", 0, "low")[1]
+    assert st.who().startswith("alice (standing authorization")
+    assert st.revoke("alice") and not st.allows("approve-plan", "bug", "Repo")[0]
+
+
+def test_task_approve_standing_records_who_and_refuses_when_a_stop_condition_holds(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
+    env = dict(__import__("os").environ, SHIPWRIGHT_HOME=str(tmp_path / "h"))
+    top = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=tmp_path, capture_output=True, text=True, env=env)  # noqa: E731
+    top("task", "init", "PD-8", "--kind", "bug", "--scope", "src/*", "--gate", "ok=true")
+    t = taskstate.find_task(tmp_path)[1]
+    t["playbook"] = "R"
+    taskstate.save(tmp_path, t)
+    assert top("task", "approve", "--standing", "--blocking", "0", "--criteria", "AC1: x").returncode == 1        # no authorization yet
+    assert "authorization" in top("task", "approve", "--standing", "--blocking", "0", "--criteria", "AC1: x").stderr
+    assert top("authorize", "set", "--by", "alice", "--text", "bugs may be approved without asking", "--classes", "bug", "--repos", "R").returncode == 0
+    assert "--blocking" in top("task", "approve", "--standing", "--criteria", "AC1: x").stderr                    # the plan must say how many questions only a person can answer
+    assert top("task", "approve", "--standing", "--blocking", "1", "--criteria", "AC1: x").returncode == 1        # one blocking question: a person decides
+    r = top("task", "approve", "--standing", "--blocking", "0", "--criteria", "AC1: x")
+    assert r.returncode == 0, r.stderr
+    c = taskstate.find_task(tmp_path)[1]
+    assert c["criteria"]["approved_by"].startswith("alice (standing authorization") and c["approved_via"] == "standing"
+
+
+def test_approve_keeps_the_persons_words_apart_from_the_numbered_criteria(tmp_path):
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
+    run("init", "PD-4", "--kind", "feature", "--scope", "src/*", "--gate", "ok=true")
+    bad = run("approve", "--by", "Pat", "--words", "fix only those required", "--criteria", "fix only those required")
+    assert bad.returncode == 1 and "numbered acceptance criteria" in bad.stderr                    # a sentence of theirs is not criteria
+    assert run("approve", "--by", "Pat", "--criteria", "AC1: x").returncode == 1                    # their words are required too
+    assert run("approve", "--by", "Pat", "--words", "fix only those required", "--criteria", "AC1: the coach fill posts the resolved id\nAC2: the build passes").returncode == 0
+    c = taskstate.find_task(tmp_path)[1]["criteria"]
+    assert c["words"] == "fix only those required" and c["text"].startswith("AC1:") and c["approved_by"] == "Pat"

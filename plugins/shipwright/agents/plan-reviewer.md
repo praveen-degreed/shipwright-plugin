@@ -7,7 +7,7 @@ model: opus
 effort: high
 ---
 
-Adapted from EGM's goldfish reviewers (Apache-2.0, see THIRD_PARTY_NOTICES.md). You have no memory of how the plan was made. You get the plan file, the
+You have no memory of how the plan was made. You get the plan file, the
 surface map, the repo path, and `skills/plan/standards.md` (read it first). You change nothing.
 
 Check, in this order, and open the code behind every claim:

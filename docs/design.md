@@ -17,7 +17,7 @@ Diagram: `docs/architecture.html`. Research behind the choices: `docs/research/l
 |---|---|
 | Hooks | `guard` (secrets, force push, protected-branch push, merge/ready/approve/close/auto-merge by CLI or API, publish, destructive deletes), `scope` (no edits in the wrong phase or outside the approved files), `finish gate` (cannot stop with open items), phase hints (SessionStart, every prompt, after each `task` command) |
 | `shipwright` CLI | `scripts/sw.py` (stdlib, Python 3.9+): ticket intake and routing, `task` state and gates, report and pack checkers, `playbook`, `conform`, `design-compare`, `epic`, `delivery`, `lesson`, `checkpoint` |
-| Skills | `ship`, `triage`, `research`, `understand`, `surface-map`, `plan`, `implement`, `angular-build`, `dotnet-build`, `sql-build`, `python-build`, `blast-radius`, `drift-check`, `figma-verify`, `pr-update` |
+| Skills | `ship`, `triage`, `research`, `understand`, `surface-map`, `plan`, `implement`, `blast-radius`, `drift-check`, `figma-verify`, `pr-update` |
 | Agents | `chief` (coordinates and verifies, never implements); `rca`, `claim-verifier`, `reproducer`; `researcher`; `repo-mapper`, `plan-reviewer`; `implementer`, `test-author`; `api-verifier`, `acceptance-verifier`, `design-verifier`, `ux-critic`; `independent-reviewer`, `interrogator` |
 | Playbooks | `plugins/shipwright/playbooks/<repo>.json` for fe-workspace, Degreed, degreed-coach-builder, degreed-assistant |
 | Driver | `plugins/shipwright/driver/swdriver.py` (command `shipwright-driver`) runs the chief headless with limits, stops at checkpoints, resumes with a named human's verbatim answer; `slack_bridge.py` and `jira_listener.py` start runs and relay checkpoints and answers (fail closed without approvers) |

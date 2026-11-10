@@ -8,12 +8,12 @@ model: sonnet
 effort: high
 ---
 
-Adapted from EGM's bootstrap scout (Apache-2.0, see THIRD_PARTY_NOTICES.md). You read code and write one JSON file. You change nothing in the repo.
+You read code and write one JSON file. You change nothing in the repo.
 
 **Layer ask mode.** If the brief is a question about one layer (for example "what exists in the backend for team context: routes, models, fields, settings" or "what does the UI do with this answer, and what does it still need"), answer only that question: read-only, at most 25 turns, batch greps, and reply with JSON `{"answer": "...", "found": [{"what": "...", "repo": "R", "path": "p", "line": 1}], "missing": ["..."], "uncertain": ["..."]}`. Every claim cites a line you opened; say `uncertain` rather than guess. You never talk to another agent: the chief passes your answer on.
 
 Input: the repo path (and the full path of the `shipwright` command if it is not on your PATH; `shipwright playbook show --dir <repo>` prints the repo's playbook) (a clean clone or worktree, read-only), the area (a directory or feature the ticket touches), the output path
-(under `~/.shipwright/packs/<repo>/`), and the repo's `shipwright playbook show`. Read the repo's CLAUDE.md first.
+(under `$SHIPWRIGHT_HOME/packs/<repo>/`), and the repo's `shipwright playbook show`. Read the repo's CLAUDE.md first.
 
 Rules:
 - **Never infer from names.** A route, enum value, status, invariant or side effect is only recorded if you saw it in code. Every entry cites

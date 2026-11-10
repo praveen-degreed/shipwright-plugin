@@ -5,7 +5,7 @@ description: Find what a change could break somewhere else, beyond the diff, and
 
 # Blast radius
 
-Adapted from PStack's `blast-radius` (MIT, see THIRD_PARTY_NOTICES.md). Listing callers is not the job: grep does that in a second. The
+Listing callers is not the job: grep does that in a second. The
 job is the breakage grep does not show. A writeup that sounds right proves nothing, so find the one or two facts the change's
 safety depends on and prove them by running code.
 
