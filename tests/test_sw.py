@@ -661,8 +661,10 @@ def test_backend_task_is_verified_with_api_requests_and_needs_no_ux_review():
     t["criteria"]["text"] = "AC1: a 101-char topic returns 400"
     assert taskstate.phase(t)[0] == "access"
     t["access"] = {"confirmed_by": "Pat", "env": "https://staging"}
+    assert any("tested on the local stack before the PR" in x for x in taskstate.unmet(t))      # a backend change is tested locally; staging alone is not enough
+    t["access"] = {"confirmed_by": "Pat", "env": "local"}
     assert taskstate.phase(t)[0] == "verify-api" and "api-verifier" in taskstate.phase(t)[1]
-    assert not any("UX" in x for x in taskstate.unmet(t))
+    assert not any("UX" in x or "local stack" in x for x in taskstate.unmet(t))
     t["criteria_checks"] = {"1": {"result": "pass"}}
     t["blast_radius"] = {"file": "b.md", "level": 3}
     assert taskstate.unmet(t) == []
@@ -1624,3 +1626,46 @@ def test_the_prompt_hint_ignores_background_notifications_that_quote_commands_an
     note = "[SYSTEM NOTIFICATION - NOT USER INPUT]\n<task-notification><event>[10:29] running | Bash cat /x/ticket.md; echo ----; shipwright le</event></task-notification> PD-137738"
     assert ph.decide({"prompt": note, "cwd": str(tmp_path)}) is None
     assert ph.decide({"prompt": "use shipwright on PD-137738", "cwd": str(tmp_path)})         # a person asking still starts a delivery
+
+
+def test_a_standing_authorization_lets_a_clear_bug_move_on_and_stops_at_every_stop_condition(tmp_path, monkeypatch):
+    import importlib.util
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
+    spec = importlib.util.spec_from_file_location("standing", SCRIPT.parent / "standing.py")
+    st = importlib.util.module_from_spec(spec)
+    import sys as _sys
+    _sys.path.insert(0, str(SCRIPT.parent))
+    spec.loader.exec_module(st)
+    assert not st.allows("approve-plan", "bug", "Repo")[0]                                          # nothing given: a person approves
+    with pytest.raises(ValueError):
+        st.set_auth("", "ok", ["bug"])                                                              # a name and their words are required
+    with pytest.raises(ValueError):
+        st.set_auth("alice", "merge it too", ["bug"], actions=["merge"])                           # merging is never an action
+    st.set_auth("alice", "bugs in these repos may go to a draft PR without asking", ["bug"], ["Repo"], ["approve-plan", "draft-pr"])
+    assert st.allows("approve-plan", "bug", "Repo", "standard", 0, "high")[0]
+    assert not st.allows("approve-plan", "feature", "Repo")[0]                                      # not a covered kind
+    assert not st.allows("approve-plan", "bug", "Other")[0]                                         # not a covered repo
+    assert "blocking" in st.allows("approve-plan", "bug", "Repo", "standard", 2)[1]                 # a question only a person can answer
+    assert "high-risk" in st.allows("approve-plan", "bug", "Repo", "high-risk", 0)[1]               # privacy or security signal
+    assert "low confidence" in st.allows("approve-plan", "bug", "Repo", "standard", 0, "low")[1]
+    assert st.who().startswith("alice (standing authorization")
+    assert st.revoke("alice") and not st.allows("approve-plan", "bug", "Repo")[0]
+
+
+def test_task_approve_standing_records_who_and_refuses_when_a_stop_condition_holds(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
+    env = dict(__import__("os").environ, SHIPWRIGHT_HOME=str(tmp_path / "h"))
+    top = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=tmp_path, capture_output=True, text=True, env=env)  # noqa: E731
+    top("task", "init", "PD-8", "--kind", "bug", "--scope", "src/*", "--gate", "ok=true")
+    t = taskstate.find_task(tmp_path)[1]
+    t["playbook"] = "R"
+    taskstate.save(tmp_path, t)
+    assert top("task", "approve", "--standing", "--blocking", "0", "--criteria", "AC1: x").returncode == 1        # no authorization yet
+    assert "authorization" in top("task", "approve", "--standing", "--blocking", "0", "--criteria", "AC1: x").stderr
+    assert top("authorize", "set", "--by", "alice", "--text", "bugs may be approved without asking", "--classes", "bug", "--repos", "R").returncode == 0
+    assert "--blocking" in top("task", "approve", "--standing", "--criteria", "AC1: x").stderr                    # the plan must say how many questions only a person can answer
+    assert top("task", "approve", "--standing", "--blocking", "1", "--criteria", "AC1: x").returncode == 1        # one blocking question: a person decides
+    r = top("task", "approve", "--standing", "--blocking", "0", "--criteria", "AC1: x")
+    assert r.returncode == 0, r.stderr
+    c = taskstate.find_task(tmp_path)[1]
+    assert c["criteria"]["approved_by"].startswith("alice (standing authorization") and c["approved_via"] == "standing"

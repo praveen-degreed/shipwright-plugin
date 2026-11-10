@@ -240,6 +240,10 @@ def ui_unmet(t: dict) -> list:
     out = []
     if not (t.get("access") or {}).get("confirmed_by"):
         out.append("verification access has not been arranged with the human (shipwright task access --by NAME --env URL ...)")
+    env = ((t.get("access") or {}).get("env") or "").lower()
+    if mode in ("api", "full-stack") and (t.get("access") or {}).get("confirmed_by") and not re.match(r"(https?://)?(localhost|127\.0\.0\.1|local)\b", env):
+        out.append("a backend change is tested on the local stack before the PR; the verification environment is %r (shipwright:local-setup, then shipwright stack up, then record it with "
+                   "shipwright task access --env local; only the person can waive this: shipwright task skip-verify --by NAME --reason TEXT)" % env[:40])
     how = "in the browser" if mode in ("ui", "full-stack") else "with a real API request"
     items = criteria_items((t.get("criteria") or {}).get("text", ""))
     checks = t.get("criteria_checks") or {}

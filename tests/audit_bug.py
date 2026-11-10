@@ -313,7 +313,7 @@ PROBES = [
     (7, "Ask the human, in their words", "Built", p07_questions), (8, "Reproduce", "Partial", p08_reproduction), (9, "Probe the API path layer by layer", "Missing", p09_boundary_probe),
     (10, "Triage report is checked", "Proven", p10_report_checked), (11, "Failing test first", "Proven", p11_failing_test_first), (12, "Plan approved by a named human", "Proven", p12_approval),
     (13, "Fix inside the approved scope", "Proven", p13_scope), (14, "Gates from real exit codes", "Proven", p14_gates), (15, "Verify end to end", "Partial", p15_end_to_end),
-    (16, "Search for the same fault elsewhere", "Missing", p16_same_pattern), (17, "Blast radius", "Built", p17_blast_radius), (18, "Independent review", "Proven", p18_review),
+    (16, "Search for the same fault elsewhere", "Built", p16_same_pattern), (17, "Blast radius", "Built", p17_blast_radius), (18, "Independent review", "Proven", p18_review),
     (19, "Hand-off and draft PR", "Built", p19_handoff), (20, "Know triage found the right place", "Missing", p20_measure_triage), (21, "Stop and ask when stuck", "Built", p21_stuck),
     (22, "Remember lessons", "Built", p22_lessons),
 ]

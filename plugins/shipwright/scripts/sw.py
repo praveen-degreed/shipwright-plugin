@@ -44,6 +44,7 @@ from common import (KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATU
 from ticket import (MAX_COMMENTS, USEFUL_FIELD, SECTION_HEADS, MAX_FIELD_CHARS, adf_to_text, _text, jira_field_names, parse_ticket, _section, steps_to_reproduce, render_ticket_md, route_for, _jira_login, _NoRedirect, download_attachments, fetch_ticket, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES)  # noqa: E402,F401
 from checks import (_safe_rel, _check_ref, lint_report, KINDS, lint_research, PLAYBOOK_LISTS, lint_playbook, playbook_warnings, _symbol_near, lint_pack, pack_status, SURFACE_LAYERS, lint_surfaces)  # noqa: E402,F401
 import capabilities  # noqa: E402
+import standing  # noqa: E402
 from capabilities import repo_review_skills, review_skills_config, review_skills_set  # noqa: E402,F401
 from profiles import (ProfileError, _profiles_path, _read_profiles, _write_profiles, add_profile, list_profiles, use_profile, remove_profile)  # noqa: E402,F401
 
@@ -492,6 +493,15 @@ def _task_cmd(a: list) -> int:
     ts.refresh_repo_review(t, root)          # the repo's own review skills as they are in this worktree now, not as they were when the task started
     if sub == "approve":
         by, text = _arg(a, "--by"), _arg(a, "--criteria")
+        via = ""
+        if "--standing" in a:                       # the person said once, in their own words, that this class of change may be approved without asking
+            ok, why = standing.allows("approve-plan", t.get("kind", ""), t.get("playbook", ""), ((t.get("route") or {}).get("class") or ""),
+                                      int(_arg(a, "--blocking", "-1")), ((t.get("triage") or {}).get("confidence") or ""))
+            if int(_arg(a, "--blocking", "-1")) < 0:
+                raise ValueError("--standing needs --blocking N: how many questions in the plan only a person can answer (0 when every open choice has a recorded default)")
+            if not ok:
+                raise ValueError("a person must approve this plan: %s" % why)
+            by, via = standing.who(), "standing"
         if not by or not text:
             raise ValueError("approve needs --by NAME (the human) and --criteria TEXT (their words)")
         if ts.verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
@@ -501,6 +511,8 @@ def _task_cmd(a: list) -> int:
             raise ValueError("the router chose the light route because only test or docs files are involved: --scope must list only those paths. "
                              "If a production file must change, escalate: shipwright task route --escalate standard --reason TEXT")
         t["criteria"] = {"text": text, "approved_by": by}
+        if via:
+            t["approved_via"] = via
         if scope:
             t["scope"] = scope
     elif sub == "research" and len(a) >= 3:
@@ -707,7 +719,13 @@ def _task_cmd(a: list) -> int:
         print(pr_update(t, root, _arg(a, "--by", ""), "--push" in a))
         return 0
     elif sub == "pr":
-        print(open_draft_pr(t, root, _arg(a, "--by", ""), _arg(a, "--title", ""), _arg(a, "--base", "main")))
+        by = _arg(a, "--by", "")
+        if "--standing" in a:
+            ok, why = standing.allows("draft-pr", t.get("kind", ""), t.get("playbook", ""))
+            if not ok:
+                raise ValueError("a person must ask for this PR: %s" % why)
+            by = standing.who()
+        print(open_draft_pr(t, root, by, _arg(a, "--title", ""), _arg(a, "--base", "main")))
         return 0
     elif sub == "done":
         ui_files = [] if ts.verify_mode(t) in ("ui", "full-stack") else changed_ui_files(t, root)
@@ -1290,6 +1308,17 @@ def main(argv: list) -> int:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import bench
             return bench.main(a, find_repos)
+        if a[:1] == ["authorize"]:
+            csv = lambda f: [x for x in (_arg(a, f, "") or "").split(",") if x]   # noqa: E731
+            if a[1:2] == ["set"]:
+                print(json.dumps(standing.set_auth(_arg(a, "--by", ""), _arg(a, "--text", ""), csv("--classes"), csv("--repos"), csv("--actions")), indent=1))
+                return 0
+            if a[1:2] == ["revoke"]:
+                print("revoked" if standing.revoke(_arg(a, "--by", "")) else "there was no standing authorization")
+                return 0
+            auth = standing.load()
+            print(json.dumps(auth, indent=1) if auth else "no standing authorization: the person states one with shipwright authorize set --by NAME --text \"their words\" [--classes bug,feature] [--repos A,B|all]")
+            return 0
         if a[:1] == ["review-skills"]:
             if a[1:2] == ["set"] and len(a) >= 3:
                 csv = lambda f: [x for x in (_arg(a, f, "") or "").split(",") if x]   # noqa: E731

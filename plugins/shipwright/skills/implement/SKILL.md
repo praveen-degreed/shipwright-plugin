@@ -23,7 +23,7 @@ Precondition: `shipwright task show` reports approved criteria (until then the h
 9. **Record what building taught** before the PR checkpoint: at most three candidate notes in `$SHIPWRIGHT_HOME/knowledge-proposed/` (format and rules in step 4c of the `investigate` skill and `knowledge/README.md`): a build, test or access fact that blocked you, a habit of this repo, or what the reviewers or the interrogator caught; or one line `no notes: <why>` in `$SHIPWRIGHT_RUN_DIR/notes.txt`. The stop gate asks once if you skip this.
 10. `shipwright task done`. The Stop hook will not let the session end while an active task has unmet items.
 
-A draft PR is opened only when the human says so; never merge, never push to a protected branch.
+A draft PR is opened only when the human says so, or under their standing authorization for it (`shipwright task pr --standing`; it refuses when the task is not done, so every gate, the local test of a backend change, the repo's review skills and the reviews come first); never merge, never push to a protected branch.
 
 Test-first guardrails (adapted from PStack's `tdd`, MIT): the test encodes intended behaviour, not the current implementation; never change
 a test to fit a wrong implementation or weaken an assertion without a stated reason; keep the regression test focused (no fixture churn);

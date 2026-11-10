@@ -16,6 +16,9 @@ UI behaviour, API response, data or report, background job, or a recent change. 
 ## 3. Trace the code across the layers (no model cost first)
 `shipwright checkout NAME` (fresh `origin/main`), `shipwright scout KEY`, `shipwright trace find FRAGMENT --terms word,word`: browser call, .NET action, route constant, Python route, and which fields cross each hop. Then read both sides of every hop the failure crosses. Write down the first place the wrong value is produced (the origin), not where it shows.
 
+## 3b. Is the code alive? (before it goes into the cause or the fix)
+Code found is not code in use. Static: who calls it (controller route, the screen or service that reaches it, a job, a flag, a registration); a redirect or a removed route makes a page legacy. Runtime: traffic for the route in each environment over the last two weeks, grouped by client (a real browser versus a Python script): this showed on PD-137738 that the quiz builder's old page now redirects to a new flow and the quiz fill endpoint is hit only by an automated client, none in production. Record alive, legacy, unreachable or unknown for the origin and every named location (`bug.liveness`); the proposal checker requires it. Legacy code stays out of a hotfix unless a person says otherwise.
+
 ## 4. Recent changes (git, then deploys)
 `shipwright lookup suspects|history|before|release`. Then Datadog: change stories for the service and the environment, and change-tracking events. Pod names carry the deployment revision: grouping a web app's logs by `host` shows when a new revision started serving (this dated the rollout on PD-137738). A missing `version` tag or an empty change list is not proof that nothing was deployed.
 

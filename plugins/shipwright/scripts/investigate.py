@@ -207,6 +207,35 @@ def _refs(items, where, roots, check_ref) -> list:
     return p
 
 
+LIVE_STATUS = ("alive", "legacy", "unreachable", "unknown")
+
+
+def lint_liveness(bug: dict) -> list:
+    """Code found is not code in use. For the origin and every place the bug is named, say whether it is really reached: statically (who calls it, which route, which
+    screen, which flag) and at run time (traffic in an environment, or why it could not be checked). Legacy or unreachable code needs a note on why the bug still matters."""
+    p, entries = [], bug.get("liveness")
+    if not isinstance(entries, list) or not entries:
+        return ["bug.liveness is missing: for the origin and each place in bug.where, say whether the code is really in use (static: callers, route, screen or flag; runtime: traffic in an "
+                "environment or why it could not be checked): status alive|legacy|unreachable|unknown"]
+    seen = {e.get("path") for e in entries if isinstance(e, dict)}
+    for where in [(bug.get("origin") or {}).get("path")] + [w.get("path") for w in (bug.get("where") or []) if isinstance(w, dict)]:
+        if where and where not in seen:
+            p.append("bug.liveness has no entry for %s: is it really in use?" % where)
+    for i, e in enumerate(entries):
+        if not isinstance(e, dict):
+            p.append("bug.liveness %d must be an object" % i)
+            continue
+        w = "bug.liveness %d (%s)" % (i, e.get("path", "?"))
+        if e.get("status") not in LIVE_STATUS:
+            p.append("%s: status must be %s" % (w, "|".join(LIVE_STATUS)))
+        for k in ("static", "runtime"):
+            if not (e.get(k) or "").strip():
+                p.append("%s: say what you checked in %s (or why it could not be checked)" % (w, k))
+        if e.get("status") in ("legacy", "unreachable") and not (e.get("note") or "").strip():
+            p.append("%s: legacy or unreachable code needs a note on why the bug or the fix still matters" % w)
+    return p
+
+
 def lint_proposal(r: dict, roots: dict, check_ref) -> list:
     """Everything that stops a proposal from being handed to the human. Empty means it may go."""
     p = []
@@ -267,6 +296,7 @@ def lint_proposal(r: dict, roots: dict, check_ref) -> list:
         p.append("bug.origin must name the first place the wrong value or state is produced (repo, path, line, and why it is the first place): the code that calculates it, not where it shows up")
     else:
         p += _refs([org], "bug.origin", roots, check_ref)
+    p += lint_liveness(bug)
     reg = bug.get("regression") or {}
     if not isinstance(reg.get("is_regression"), bool):
         p.append("bug.regression.is_regression must be true or false: most bugs are caused by a recent change, so say whether one did (shipwright lookup suspects FILES shows the "
