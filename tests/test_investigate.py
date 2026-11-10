@@ -392,7 +392,7 @@ def test_observability_is_off_by_default_and_explicit_when_granted():
     assert "observability: none." in off and "Datadog tool already in this session" not in off
     st = drv.investigate_prompt("PD-9", observability="staging")
     assert "staging only" in st and "read-only" in st and "production" not in st.split("observability: staging.")[1].replace("no writes", "")
-    assert "staging and production" in drv.investigate_prompt("PD-9", observability="production")
+    assert "staging, release and production" in drv.investigate_prompt("PD-9", observability="production")
     with pytest.raises(ValueError):
         drv.investigate_prompt("PD-9", observability="everything")
 

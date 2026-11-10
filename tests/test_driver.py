@@ -375,3 +375,14 @@ def test_outcome_needs_a_named_verdict_with_words_or_a_pr(env):
         drv.outcome(run["id"])                                    # nothing to record
     with pytest.raises(ValueError):
         drv.outcome(run["id"], pr="https://example.com/x")       # not a PR url
+
+
+def test_release_is_an_allowed_observability_mode_and_the_datadog_tools_are_read_only():
+    t = drv.investigate_prompt("PD-1", observability="release")
+    assert "staging and release" in t and "never customer-facing" in t and "observability: release" in t
+    with pytest.raises(ValueError):
+        drv.investigate_prompt("PD-1", observability="prod")
+    tools = drv.DATADOG_READ_TOOLS.split(",")
+    assert tools and all(x.startswith("mcp__plugin_datadog_mcp__") for x in tools)
+    for bad in ("create", "delete", "edit", "upsert", "recover", "submit", "write"):
+        assert not any(bad in x for x in tools), bad                                  # nothing that changes Datadog is ever allowlisted
