@@ -40,6 +40,11 @@ def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, re
     }
 
 
+def repo_review_missing(t: dict) -> bool:
+    """The repo has its own review skill for a branch before a PR, and a review was recorded without running or waiving it."""
+    return bool(t.get("repo_review_skills")) and t.get("tier") != "small" and not ((t.get("review") or {}).get("repo_review") or {}).get("skill")
+
+
 def unmet(t: dict) -> list:
     """Reasons an active task may not be finished yet. Empty means done-able."""
     if t.get("status") != "active":
@@ -72,6 +77,9 @@ def unmet(t: dict) -> list:
             out.append("no blast-radius analysis recorded (shipwright:blast-radius skill, then shipwright task blast-radius)")
     if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         out.append("no independent review recorded (shipwright task review)")
+    elif repo_review_missing(t):
+        out.append("the repo's own review skill was not run or waived (%s, print-only; then shipwright task review --verdict ... --repo-review NAME, or --repo-review none --repo-review-why TEXT)"
+                   % ", ".join(t["repo_review_skills"]))
     return out
 
 
@@ -163,9 +171,9 @@ def phase(t: dict) -> tuple:
         return "ux-review", "Spawn the shipwright:ux-critic agent on the running UI; fix blocking findings; `shipwright task ux-review --verdict pass|findings_addressed --file NOTES`."
     if verify_mode(t) and not (t.get("blast_radius") or {}).get("file"):
         return "blast-radius", "Use the shipwright:blast-radius skill (what else could this break; the one safety fact proven by running code; a regression run) and the shipwright:drift-check skill (does the code match the approved plan?), then `shipwright task blast-radius --file .shipwright/blast-radius.md --level N [--unproven]`."
-    if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+    if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed") or repo_review_missing(t):
         light = ((t.get("route") or {}).get("steps") or {}).get("review") == "light"
-        return "review", "Spawn the shipwright:independent-reviewer agent%s with the criteria and the diff; fix findings; `shipwright task review --verdict pass|findings_addressed`." % (" with model: sonnet (route: light review; no interrogator)" if light else "")
+        return "review", "Spawn the shipwright:independent-reviewer agent%s with the criteria and the diff, and run the repo's own review skill (see repo_review_skills in `shipwright task show`; print-only); fix findings; `shipwright task review --verdict pass|findings_addressed --repo-review NAME`." % (" with model: sonnet (route: light review; no interrogator)" if light else "")
     return "finish", "Run `shipwright task done`."
 
 

@@ -479,6 +479,7 @@ def _task_cmd(a: list) -> int:
         if pb:
             t["playbook"] = pb["repo"]
             t["pr_title_pattern"] = pb.get("pr_title_pattern", "")
+            t["repo_review_skills"] = repo_review_skills(pb)
         ts.save(Path.cwd(), t)
         print("task %s (%s) started in %s; scope %s; gates %s%s; end-to-end verification: %s" % (a[2], kind, Path.cwd(), scope or "any", sorted(gates) or "none", "; playbook %s" % pb["repo"] if pb else "; no playbook for this repo", ts.verify_mode(t) or "not required"))
         return 0
@@ -690,6 +691,15 @@ def _task_cmd(a: list) -> int:
         if v not in ("pass", "findings_addressed"):
             raise ValueError("--verdict pass|findings_addressed (a review with open findings is not done)")
         t["review"] = {"verdict": v, "file": _arg(a, "--file", "")}
+        rr, why = _arg(a, "--repo-review"), _arg(a, "--repo-review-why", "")
+        if rr:
+            known = t.get("repo_review_skills") or []
+            if rr == "none":
+                if not why.strip():
+                    raise ValueError("--repo-review none needs --repo-review-why TEXT (why the repo's own review was not run)")
+            elif known and rr not in known:
+                raise ValueError("--repo-review must be one of %s (or none with --repo-review-why)" % ", ".join(known))
+            t["review"]["repo_review"] = {"skill": rr, "why": why}
     elif sub == "pr-update":
         print(pr_update(t, root, _arg(a, "--by", ""), "--push" in a))
         return 0
@@ -1077,6 +1087,36 @@ def split_globs(values: list) -> list:
     return [x for x in out if x]
 
 
+def _review_cfg_file() -> Path:
+    return home() / "review-skills.json"
+
+
+def review_skills_config() -> dict:
+    try:
+        return json.loads(_review_cfg_file().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def review_skills_set(repo: str, before_pr: list, after_pr: list, by: str) -> dict:
+    """Which review skills a person says apply to a repo. They may live in the repo, or be the person's own (~/.claude/skills): only they know. Recorded with who and when."""
+    if not by.strip() or not re.fullmatch(r"[A-Za-z0-9._-]+", repo):
+        raise ValueError("review-skills set REPO --before-pr A,B --after-pr C --by NAME (the person choosing; REPO is a repo name)")
+    cfg = review_skills_config()
+    cfg.setdefault("repos", {})[repo] = {"before_pr": before_pr, "after_pr": after_pr, "set_by": by, "at": int(__import__("time").time())}
+    _review_cfg_file().parent.mkdir(parents=True, exist_ok=True)
+    _review_cfg_file().write_text(json.dumps(cfg, indent=2))
+    return cfg["repos"][repo]
+
+
+def repo_review_skills(pb: dict) -> list:
+    """The repo's own skills for reviewing a branch before a PR, found in its playbook's experts (their names say what they are): a self-review of the branch
+    delta (wip-review), a local diff review (fe-review), or a surface-specific review (maestro-review). PR-number reviews run after the PR and are not listed."""
+    found = [e["name"] for e in pb.get("experts", []) if isinstance(e, dict) and re.search(r"wip-review|fe-review|maestro-review", e.get("name", ""))]
+    chosen = (review_skills_config().get("repos") or {}).get(pb.get("repo", ""), {}).get("before_pr", [])      # the person's own choice, including skills outside the repo
+    return found + [x for x in chosen if x not in found]
+
+
 def _arg(args: list, flag: str, default=None):
     return args[args.index(flag) + 1] if flag in args and args.index(flag) + 1 < len(args) else default
 
@@ -1277,6 +1317,15 @@ def main(argv: list) -> int:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import bench
             return bench.main(a, find_repos)
+        if a[:1] == ["review-skills"]:
+            if a[1:2] == ["set"] and len(a) >= 3:
+                csv = lambda f: [x for x in (_arg(a, f, "") or "").split(",") if x]   # noqa: E731
+                print(json.dumps(review_skills_set(a[2], csv("--before-pr"), csv("--after-pr"), _arg(a, "--by", "")), indent=1))
+                return 0
+            cfg = (review_skills_config().get("repos") or {})
+            print("\n".join("%-24s before PR: %-34s after PR: %-26s set by %s" % (r, ", ".join(v["before_pr"]) or "-", ", ".join(v["after_pr"]) or "-", v["set_by"]) for r, v in cfg.items())
+                  or "no review skills chosen yet: shipwright capabilities --user --reviews lists candidates; then shipwright review-skills set REPO --before-pr A --after-pr B --by NAME")
+            return 0
         if a[:2] == ["knowledge", "check"]:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import knowledge

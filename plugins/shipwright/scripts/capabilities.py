@@ -1,7 +1,8 @@
 """Repo capability index: the agents, skills and commands each repo carries in its own `.claude` folder, discovered at run time from the
 checkouts (never from a hand-written list, so it cannot go stale), plus a deterministic match against a ticket. No model calls. Stdlib only.
 
-    shipwright capabilities [--repos NAME,...] [--local] [--match TICKET.md|KEY] [--limit N] [--json]
+    shipwright capabilities [--repos NAME,...] [--local] [--user] [--reviews] [--match TICKET.md|KEY] [--limit N] [--json]
+        --user adds the person's own skills and agents (~/.claude); --reviews keeps only those that review code
 
 It reads origin/main checkouts under $SHIPWRIGHT_HOME/checkouts (what `shipwright checkout` makes); `--local` scans the clones in ~/Degreed instead (their
 working branch, which may differ). The text of a skill is instructions: read it before following it, and what it may do is bounded by the tools the run allows."""
@@ -64,6 +65,32 @@ def scan(repos: dict) -> list:
     return found
 
 
+def scan_user(base: Path = None) -> list:
+    """The person's own skills and agents (`~/.claude/skills`, `~/.claude/agents`): not part of any repo, so no checkout holds them."""
+    root = base or Path.home() / ".claude"
+    found = []
+    for sub, kind, pat in (("agents", "agent", "*.md"), ("skills", "skill", "*/SKILL.md")):
+        d = root / sub
+        if not d.is_dir():
+            continue
+        for f in sorted(d.glob(pat)):
+            try:
+                fm = parse_frontmatter(f.read_text(errors="replace"))
+            except OSError:
+                continue
+            nm = fm.get("name") or (f.parent.name if f.name == "SKILL.md" else f.stem)
+            found.append({"repo": "(your own)", "kind": kind, "name": nm, "description": (fm.get("description") or "")[:220], "path": str(f), "checkout": str(root)})
+    return found
+
+
+REVIEW_WORDS = re.compile(r"review|findings", re.I)
+
+
+def reviews(caps: list) -> list:
+    """Capabilities whose name or description says they review code, from the repos and from the person's own skills."""
+    return [c for c in caps if REVIEW_WORDS.search(c["name"]) or REVIEW_WORDS.search(c["description"][:120])]
+
+
 # words that appear in nearly every ticket and every skill description: they say nothing about which skill fits
 GENERIC = set("""ticket tickets jira issue issues user users description expected actual behavior behaviour steps reproduce environment severity priority attachments links root cause
 problem report reports specific always level changes rather everything read text runs back fresh agent question image high page degreed maestro check checks create creates generate
@@ -118,6 +145,7 @@ def main(a: list, home: Path, find_repos) -> int:
     def arg(flag, default=None):
         return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
 
+    only_user = "--user" in a and "--local" not in a and not (home / "checkouts").is_dir()
     if "--local" in a:
         repos = find_repos()
     else:
@@ -126,10 +154,14 @@ def main(a: list, home: Path, find_repos) -> int:
     if arg("--repos"):
         want = set(arg("--repos").split(","))
         repos = {n: p for n, p in repos.items() if n.split("@")[0] in want}
-    if not repos:
+    if not repos and not only_user:
         print("no checkouts under %s: run shipwright checkout NAME first (or use --local)" % (home / "checkouts"), file=sys.stderr)
         return 1
-    caps = scan(repos)
+    caps = scan(repos) if repos else []
+    if "--user" in a:
+        caps += scan_user()
+    if "--reviews" in a:
+        caps = reviews(caps)
     m = arg("--match")
     if m:
         f = Path(m)

@@ -1534,3 +1534,50 @@ def test_a_ref_with_a_quote_is_checked_against_the_cited_line(tmp_path):
     none = sw._check_ref({"repo": "R", "path": "a.py", "line": 2}, roots, "finding")                            # a quote is optional
     assert ok == [] and near == [] and none == []
     assert far and "the quote is not at the cited line" in far[0] and wrong and "two = 3" in wrong[0]
+
+
+def test_the_repos_own_review_skill_is_required_before_a_task_is_done_and_can_be_waived_with_a_reason(tmp_path):
+    pb = {"experts": [{"name": "dg-wip-review"}, {"name": "dg-pr-review"}, {"name": "fe-review"}, {"name": "dg-tsql-formatting"}]}
+    assert sw.repo_review_skills(pb) == ["dg-wip-review", "fe-review"]                      # a PR-number review comes after the PR and is not listed
+    t = taskstate.new_task("PD-1", "bug", ["src/*"], {})
+    t["repo_review_skills"] = ["dg-wip-review"]
+    t["review"] = {"verdict": "pass", "file": ""}
+    assert any("repo's own review skill" in x for x in taskstate.unmet(t)) and taskstate.repo_review_missing(t)
+    t["tier"] = "small"                                                                      # the light route does not need it
+    assert not any("repo's own review skill" in x for x in taskstate.unmet(t))
+    t["tier"] = "standard"
+    taskstate.save(tmp_path, t)
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
+    assert run("review", "--verdict", "pass", "--repo-review", "other-skill").returncode == 1           # not one of the repo's skills
+    assert run("review", "--verdict", "pass", "--repo-review", "none").returncode == 1                  # waiving needs a reason
+    assert run("review", "--verdict", "pass", "--repo-review", "none", "--repo-review-why", "only docs changed").returncode == 0
+    assert not any("repo's own review skill" in x for x in taskstate.unmet(taskstate.find_task(tmp_path)[1]))
+    assert run("review", "--verdict", "pass", "--repo-review", "dg-wip-review").returncode == 0
+
+
+def test_review_skills_come_from_the_playbook_and_from_what_the_person_chose_including_their_own(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
+    pb = {"repo": "R", "experts": [{"name": "cb-wip-review"}]}
+    assert sw.repo_review_skills(pb) == ["cb-wip-review"]
+    with pytest.raises(ValueError):
+        sw.review_skills_set("R", ["review-prs-be"], [], "")                                 # a person must be named
+    sw.review_skills_set("R", ["review-prs-be", "cb-wip-review"], ["review-prs"], "alice")
+    assert sw.repo_review_skills(pb) == ["cb-wip-review", "review-prs-be"]                    # no duplicates; the person's own skill is added
+    out = subprocess.run([sys.executable, str(SCRIPT), "review-skills"], capture_output=True, text=True, env=dict(__import__("os").environ, SHIPWRIGHT_HOME=str(tmp_path / "h"))).stdout
+    assert "before PR: review-prs-be, cb-wip-review" in out and "after PR: review-prs" in out and "alice" in out
+
+
+def test_capabilities_finds_the_persons_own_review_skills_and_agents(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("capabilities", SCRIPT.parent / "capabilities.py")
+    cap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cap)
+    (tmp_path / "skills" / "review-prs").mkdir(parents=True)
+    (tmp_path / "skills" / "review-prs" / "SKILL.md").write_text("---\nname: review-prs\ndescription: Frontend PR review for Angular code, posts one organised review.\n---\nbody\n")
+    (tmp_path / "skills" / "i18n-push").mkdir()
+    (tmp_path / "skills" / "i18n-push" / "SKILL.md").write_text("---\nname: i18n-push\ndescription: Upload translation resources to the admin API.\n---\n")
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "py-code-reviewer.md").write_text("---\nname: py-code-reviewer\ndescription: Implementation quality for Python. Read-only PR reviewer.\n---\n")
+    found = cap.scan_user(tmp_path)
+    assert {c["name"] for c in found} == {"review-prs", "i18n-push", "py-code-reviewer"} and all(c["repo"] == "(your own)" for c in found)
+    assert {c["name"] for c in cap.reviews(found)} == {"review-prs", "py-code-reviewer"}      # the translation skill is not a review skill
