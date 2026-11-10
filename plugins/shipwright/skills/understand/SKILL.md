@@ -5,6 +5,8 @@ description: Build or refresh a cited knowledge pack for the repo areas a ticket
 
 # Understand (repo knowledge)
 
+One chain, three parts with one job each: this skill decides which areas and when a pack is fresh, the `repo-mapper` agent writes each pack, and `shipwright:surface-map` uses the packs to map a ticket to surfaces. None of them does another's job.
+
 Adapted from EGM's bootstrap (Apache-2.0, see THIRD_PARTY_NOTICES.md): per-area contracts of interface, invariants and side effects, every entry cited,
 nothing inferred from names. Unlike EGM we do not write README files into the repo and we do not sweep the tree: packs are scoped to
 the areas a ticket touches and live in `$SHIPWRIGHT_HOME/packs/<repo>/<area>.json`.
