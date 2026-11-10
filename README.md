@@ -96,6 +96,6 @@ claude plugin validate plugins/shipwright
 Two guards run in the suite: **the drift guard** (`tests/test_instructions.py`: a skill or agent may only name commands, skills, agents and files that exist) and **the hygiene scan** (`tests/test_repo_hygiene.py`: no secret-shaped strings, real emails, customer names or org ids in tracked files). To release: bump `version` in `.claude-plugin/marketplace.json` and `plugins/shipwright/.claude-plugin/plugin.json`, run the checks, push, then `claude plugin marketplace update degreed-harness` and `claude plugin update shipwright@degreed-harness`.
 
 ## Docs
-`docs/design.md` (design) · `docs/architecture-layered.html` (diagram) · `docs/audit-bug.md` and `docs/audit-skills-agents.md` (audits) · `docs/plugin-retrospective.md` and `docs/planning/` (retrospectives, the fix plan, decisions) · `docs/usage-report.md` · `docs/runs/` (one record per full run) · `docs/research/layers.md` (tools considered per layer).
+`docs/design.md` (design) · `docs/architecture-layered.html` (diagram) · `docs/audit-bug.md` and `docs/audit-skills-agents.md` (audits) · `docs/plugin-retrospective.md` and `docs/planning/` (retrospectives, the fix plan, decisions) · `docs/sop-trace-a-bug.md` (how we trace a bug) · `docs/usage-report.md` · `docs/runs/` (one record per full run) · `docs/research/layers.md` (tools considered per layer).
 
 This repository is internal to Degreed's engineering work and is kept private.
