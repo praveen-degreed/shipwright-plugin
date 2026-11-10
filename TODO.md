@@ -7,6 +7,7 @@ Status: `done` (built and checked), `partial`, `open` (nothing yet), `decision` 
 
 | Date | Request | Status | Where |
 |---|---|---|---|
+| 11-10 | (found) Skills still hardcode `~/.shipwright/...` (triage, plan, implement): a run writes into the real home, not SHIPWRIGHT_HOME | open | replace with `$SHIPWRIGHT_HOME` and add a drift-guard test; do after the PD-137738 build run ends |
 | 11-10 | Create the fix for PD-137738 and post it to Sudharsan (the PR author of the change that caused it) | partial | build started through `swdriver build` from the investigation run (approval recorded in the user's words); posting (PR with them as reviewer and/or Slack) waits for the fix and the user's choice of medium |
 | 11-10 | Draft the RCA of PD-137738 as a Jira comment (file only) | done | `jira-rca-comment.md` in the run folder (`~/.shipwright-replays/pd137738/`), now with the timeline of how it happened (merged 10-29, staging failing since 10-29 11:31Z, release since 11-07 03:54Z, beta and production not yet); nothing posted to Jira |
 | 11-10 | Verify PD-137738 live in staging, and write the SOP for how we trace a bug | done | SOP written (`docs/sop-trace-a-bug.md`); live staging reproduction done 11-10 in the user's signed-in session (org 100290): the fill call returned 500 and Datadog (env:staging) shows chat turns under server id e659c3c0 while fill sent browser id bc5d3445, tied by one trace id; evidence in the run folder. Next: build the fix, then repeat the reproduction on the fixed build |
