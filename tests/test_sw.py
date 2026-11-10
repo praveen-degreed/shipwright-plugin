@@ -286,7 +286,8 @@ def test_task_cli_flow(tmp_path):
     (tmp_path / "r.json").write_text(json.dumps({"ticket": "PD-9", "verdict": "reproduced"}))
     assert run("triage", "r.json").returncode == 0
     assert run("approve", "--by", "Pat").returncode == 1  # needs the human's words
-    assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "quiz saves").returncode == 0
+    assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "quiz saves").returncode == 1   # criteria must be numbered: the person's words go in --words
+    assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: quiz saves").returncode == 0
     (tmp_path / "t.py").write_text("")
     assert run("repro-test", "t.py").returncode == 0
     assert run("done").returncode == 1  # gates and review missing

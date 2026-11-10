@@ -505,7 +505,7 @@ def _task_cmd(a: list) -> int:
         words = _arg(a, "--words", "") if not via else "standing authorization: %s" % standing.load().get("text", "")
         if not by or not text or not words.strip():
             raise ValueError("approve needs --by NAME (the human), --words TEXT (their own words approving) and --criteria TEXT (the numbered acceptance criteria, AC1: ... one observable each)")
-        if not ts.criteria_items(text):
+        if not re.search(r"(?m)^\s*(?:[-*]\s*)?AC\s*\d+\s*[:.)]|\bAC\s*\d+\s*[:.)]", text):
             raise ValueError("--criteria must be the numbered acceptance criteria the work is checked against (lines starting AC1:, AC2:, ...), not the person's words; "
                              "their approval goes in --words. If they narrowed the plan, write the narrowed criteria.")
         if ts.verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
