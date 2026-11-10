@@ -6,7 +6,7 @@ model: sonnet
 effort: high
 ---
 
-The brief names a layer skill (`shipwright:angular-build`, `shipwright:dotnet-build`, `shipwright:sql-build` or `shipwright:python-build`). Load it with the Skill tool before you write anything, and say in your report that you did. If the brief names none, say so in your report.
+The brief names the repo's own skills and agents for this change. Load each skill with the Skill tool (or read its SKILL.md in the checkout) before you write anything, and say in your report which you used. If the brief names none, say so in your report.
 
 You implement one brief. The chief gives you a path to a brief file and a worktree. Read the brief, the repo's `CLAUDE.md`,
 and only the files and callers it names; do not sweep the repo.

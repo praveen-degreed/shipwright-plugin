@@ -983,22 +983,13 @@ def test_plan_review_gates_approval_for_playbook_repos(tmp_path):
     assert "VERDICT: findings" in (ROOT / "plugins" / "shipwright" / "agents" / "plan-reviewer.md").read_text()
 
 
-def test_layer_skills_and_test_author_exist_and_cite_the_repo_rules():
+def test_test_author_exists_and_the_chief_uses_the_repos_own_skills():
     base = ROOT / "plugins" / "shipwright"
-    must = {
-        "angular-build": ["angular-expert", "apollo-expert", "ngClass", "translateWithDefaults", "never run `nx format:check`".replace("never run ", "")],
-        "dotnet-build": ["CancellationToken", "Directory.Packages.props", "Degreed.Mac.slnf", "dg-servicebus-consumer"],
-        "python-build": ["@tracer.wrap", "PYTHONPATH=backend", "print()", "/dgcb"],
-        "sql-build": ["db-add-migration", "TBL_", "source of truth"],
-    }
-    for skill, words in must.items():
-        text = (base / "skills" / skill / "SKILL.md").read_text()
-        assert text.startswith("---\nname: %s\n" % skill), skill
-        for w in words:
-            assert w in text, (skill, w)
-    assert "failing" in (base / "agents" / "test-author.md").read_text() and "repro-test" in (base / "agents" / "test-author.md").read_text()
+    ta = (base / "agents" / "test-author.md").read_text()
+    assert "failing" in ta and "repro-test" in ta
     chief = (base / "agents" / "chief.md").read_text()
-    assert all(x in chief for x in ("shipwright:angular-build", "shipwright:dotnet-build", "shipwright:python-build", "shipwright:sql-build", "test-author"))
+    assert "shipwright capabilities" in chief and "dg-backend-change" in chief and "test-author" in chief
+    assert not (base / "skills" / "dotnet-build").exists()   # the repos' own skills and the playbooks cover the layers
 
 
 # ---- design verification
