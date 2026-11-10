@@ -1614,3 +1614,13 @@ def test_a_review_skill_added_or_removed_after_the_task_started_is_picked_up_at_
     (d / "SKILL.md").unlink()
     taskstate.refresh_repo_review(t, tmp_path)                       # removed again: no longer required
     assert t["repo_review_skills"] == [] and not taskstate.repo_review_missing(t)
+
+
+def test_the_prompt_hint_ignores_background_notifications_that_quote_commands_and_ticket_keys(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("prompt_hint", SCRIPT.parent / "prompt_hint.py")
+    ph = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ph)
+    note = "[SYSTEM NOTIFICATION - NOT USER INPUT]\n<task-notification><event>[10:29] running | Bash cat /x/ticket.md; echo ----; shipwright le</event></task-notification> PD-137738"
+    assert ph.decide({"prompt": note, "cwd": str(tmp_path)}) is None
+    assert ph.decide({"prompt": "use shipwright on PD-137738", "cwd": str(tmp_path)})         # a person asking still starts a delivery
