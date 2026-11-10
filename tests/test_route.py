@@ -91,9 +91,9 @@ def test_init_applies_the_route(task):
 
 
 def test_router_small_refuses_a_production_scope(task):
-    r = run(["task", "approve", "--by", "someone", "--criteria", "AC1: the test passes", "--scope", "backend/app/llm.py"], task)
+    r = run(["task", "approve", "--by", "someone", "--words", "ok", "--criteria", "AC1: the test passes", "--scope", "backend/app/llm.py"], task)
     assert r.returncode != 0 and "test or docs" in r.stderr
-    ok = run(["task", "approve", "--by", "someone", "--criteria", "AC1: the test passes", "--scope", "backend/tests/test_a.py"], task)
+    ok = run(["task", "approve", "--by", "someone", "--words", "ok", "--criteria", "AC1: the test passes", "--scope", "backend/tests/test_a.py"], task)
     assert ok.returncode == 0, ok.stderr
 
 

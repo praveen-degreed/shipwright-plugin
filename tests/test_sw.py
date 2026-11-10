@@ -286,7 +286,7 @@ def test_task_cli_flow(tmp_path):
     (tmp_path / "r.json").write_text(json.dumps({"ticket": "PD-9", "verdict": "reproduced"}))
     assert run("triage", "r.json").returncode == 0
     assert run("approve", "--by", "Pat").returncode == 1  # needs the human's words
-    assert run("approve", "--by", "Pat", "--criteria", "quiz saves").returncode == 0
+    assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "quiz saves").returncode == 0
     (tmp_path / "t.py").write_text("")
     assert run("repro-test", "t.py").returncode == 0
     assert run("done").returncode == 1  # gates and review missing
@@ -326,7 +326,7 @@ def test_criteria_check_cli_rules(tmp_path):
     _cli(tmp_path, "task", "init", "PD-9", "--kind", "feature", "--ui")
     (tmp_path / "plan.md").write_text("plan")
     _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass")
-    _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: a\nAC2: b")
+    _cli(tmp_path, "task", "approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: a\nAC2: b")
     _cli(tmp_path, "task", "access", "--by", "Pat", "--env", "http://localhost:4200", "--profile", "staging-test")
     shot = tmp_path / "s.png"
     shot.write_text("x")
@@ -684,7 +684,7 @@ def test_edits_are_refused_until_access_is_arranged_and_skip_is_the_humans(tmp_p
     _cli(tmp_path, "task", "init", "PD-4", "--kind", "feature", "--verify", "api")
     (tmp_path / "plan.md").write_text("plan")
     _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass")
-    _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: x")
+    _cli(tmp_path, "task", "approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: x")
     root, tt = taskstate.find_task(tmp_path)
     tt["surfaces"] = "s.json"
     taskstate.save(root, tt)
@@ -970,12 +970,12 @@ def test_task_init_adds_the_conformance_gate_and_conform_command_exits_nonzero(t
 
 def test_plan_review_gates_approval_for_playbook_repos(tmp_path):
     _cli(tmp_path, "task", "init", "PD-6", "--kind", "feature", "--verify", "api")
-    r = _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: x")
+    r = _cli(tmp_path, "task", "approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: x")
     assert r.returncode == 1 and "plan-reviewer" in r.stderr
     (tmp_path / "plan.md").write_text("plan")
     assert _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "findings").returncode == 1
     assert _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass").returncode == 0
-    assert _cli(tmp_path, "task", "approve", "--by", "Pat", "--criteria", "AC1: x").returncode == 0
+    assert _cli(tmp_path, "task", "approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: x").returncode == 0
     assert "VERDICT: findings" in (ROOT / "plugins" / "shipwright" / "agents" / "plan-reviewer.md").read_text()
 
 
@@ -1147,9 +1147,9 @@ def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
     assert run("triage", "tri.json").returncode == 0 and phase() == "surface-map"
     (repo / "sf.json").write_text(json.dumps({"ticket": "AIDATASCI-9", "summary": "s", "surfaces": [{"layer": "api", "repo": "degreed-assistant", "path": "backend/x.py", "change": "modify", "why": "w", "cite": {"path": "backend/x.py", "line": 1}}]}))
     assert run("surfaces", "--file", "sf.json").returncode == 0 and phase() == "plan"
-    assert run("approve", "--by", "Pat", "--criteria", "AC1: the limit is enforced").returncode == 1  # refused: no plan review yet
+    assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: the limit is enforced").returncode == 1  # refused: no plan review yet
     assert run("plan-review", "--file", "plan.md", "--verdict", "pass").returncode == 0
-    assert run("approve", "--by", "Pat", "--criteria", "AC1: the limit is enforced", "--scope", "backend/*", "--scope", "t.py").returncode == 0
+    assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: the limit is enforced", "--scope", "backend/*", "--scope", "t.py").returncode == 0
     assert phase() == "access"
     assert run("access", "--by", "Pat", "--env", "http://localhost:8000", "--profile", "local").returncode == 0
     assert phase() == "test-first"
@@ -1214,7 +1214,7 @@ def test_small_tier_is_the_humans_call_and_drops_only_the_plan_review(tmp_path):
     assert taskstate.find_task(tmp_path)[1]["tier"] == "standard"
     assert run("tier", "--tier", "small").returncode == 1  # a name and a reason are required
     assert run("tier", "--by", "Pat", "--tier", "small").returncode == 1
-    assert run("approve", "--by", "Pat", "--criteria", "AC1: x").returncode == 1  # standard still needs the plan review
+    assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: x").returncode == 1  # standard still needs the plan review
     assert run("tier", "--by", "Pat", "--tier", "small", "--reason", "two lines, one file, easy to undo").returncode == 0
     t = taskstate.find_task(tmp_path)[1]
     assert t["tier"] == "small" and t["tier_set_by"] == "Pat"
@@ -1669,3 +1669,14 @@ def test_task_approve_standing_records_who_and_refuses_when_a_stop_condition_hol
     assert r.returncode == 0, r.stderr
     c = taskstate.find_task(tmp_path)[1]
     assert c["criteria"]["approved_by"].startswith("alice (standing authorization") and c["approved_via"] == "standing"
+
+
+def test_approve_keeps_the_persons_words_apart_from_the_numbered_criteria(tmp_path):
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
+    run("init", "PD-4", "--kind", "feature", "--scope", "src/*", "--gate", "ok=true")
+    bad = run("approve", "--by", "Pat", "--words", "fix only those required", "--criteria", "fix only those required")
+    assert bad.returncode == 1 and "numbered acceptance criteria" in bad.stderr                    # a sentence of theirs is not criteria
+    assert run("approve", "--by", "Pat", "--criteria", "AC1: x").returncode == 1                    # their words are required too
+    assert run("approve", "--by", "Pat", "--words", "fix only those required", "--criteria", "AC1: the coach fill posts the resolved id\nAC2: the build passes").returncode == 0
+    c = taskstate.find_task(tmp_path)[1]["criteria"]
+    assert c["words"] == "fix only those required" and c["text"].startswith("AC1:") and c["approved_by"] == "Pat"
