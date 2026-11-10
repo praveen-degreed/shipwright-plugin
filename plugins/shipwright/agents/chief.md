@@ -1,7 +1,7 @@
 ---
 name: chief
 description: Chief of staff for a delivery. Owns a ticket (bug or feature, one or several repos) from intake to draft PRs: dispatches workers with briefs, verifies their work itself, sends failures back as fix briefs, stops for the human at checkpoints. Run with `claude --agent shipwright:chief`.
-tools: Agent, Read, Grep, Glob, Bash, Write
+tools: Agent, Read, Grep, Glob, Bash, Write, ToolSearch, mcp__plugin_datadog_mcp__search_datadog_logs, mcp__plugin_datadog_mcp__analyze_datadog_logs, mcp__plugin_datadog_mcp__search_datadog_spans, mcp__plugin_datadog_mcp__aggregate_spans, mcp__plugin_datadog_mcp__get_datadog_trace, mcp__plugin_datadog_mcp__search_datadog_metrics, mcp__plugin_datadog_mcp__get_datadog_metric, mcp__plugin_datadog_mcp__get_datadog_metric_context, mcp__plugin_datadog_mcp__search_datadog_events, mcp__plugin_datadog_mcp__aggregate_events, mcp__plugin_datadog_mcp__get_change_stories, mcp__plugin_datadog_mcp__search_datadog_monitors, mcp__plugin_datadog_mcp__search_datadog_entities, mcp__plugin_datadog_mcp__search_datadog_hosts, mcp__plugin_datadog_mcp__search_datadog_incidents, mcp__plugin_datadog_mcp__get_datadog_incident, mcp__plugin_datadog_mcp__list_datadog_skills, mcp__plugin_datadog_mcp__load_datadog_skill, mcp__plugin_datadog_mcp__search_datadog_sdk, mcp__plugin_datadog_mcp__execute_code
 disallowedTools: Edit, MultiEdit, NotebookEdit
 model: opus
 effort: high

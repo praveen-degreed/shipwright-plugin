@@ -1,7 +1,7 @@
 ---
 name: rca
 description: Read-only root-cause analyst for a bug. Reads the code and history, writes a cited root-cause claim with competing explanations, a "how sure" level per claim, and the questions only a person can answer. Use for the first step of bug triage.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, ToolSearch, mcp__plugin_datadog_mcp__search_datadog_logs, mcp__plugin_datadog_mcp__analyze_datadog_logs, mcp__plugin_datadog_mcp__search_datadog_spans, mcp__plugin_datadog_mcp__aggregate_spans, mcp__plugin_datadog_mcp__get_datadog_trace, mcp__plugin_datadog_mcp__search_datadog_metrics, mcp__plugin_datadog_mcp__get_datadog_metric, mcp__plugin_datadog_mcp__get_datadog_metric_context, mcp__plugin_datadog_mcp__search_datadog_events, mcp__plugin_datadog_mcp__aggregate_events, mcp__plugin_datadog_mcp__get_change_stories, mcp__plugin_datadog_mcp__search_datadog_monitors, mcp__plugin_datadog_mcp__search_datadog_entities, mcp__plugin_datadog_mcp__search_datadog_hosts, mcp__plugin_datadog_mcp__search_datadog_incidents, mcp__plugin_datadog_mcp__get_datadog_incident, mcp__plugin_datadog_mcp__list_datadog_skills, mcp__plugin_datadog_mcp__load_datadog_skill, mcp__plugin_datadog_mcp__search_datadog_sdk, mcp__plugin_datadog_mcp__execute_code
 disallowedTools: Write, Edit, NotebookEdit
 maxTurns: 45
 model: opus
