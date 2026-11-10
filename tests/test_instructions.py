@@ -120,3 +120,12 @@ def test_no_hardcoded_home_paths_in_skills_and_agents():
             if "~/.shipwright" in line and "SHIPWRIGHT_HOME" not in line:
                 bad.append("%s:%d" % (f.name, n))
     assert not bad, bad
+
+
+def test_agents_told_to_load_a_layer_skill_can_load_it():
+    """An agent without the Skill tool cannot load a skill: the layer skills were never reached until implementer and test-author had it."""
+    import pathlib
+    base = pathlib.Path(__file__).resolve().parent.parent / "plugins" / "shipwright" / "agents"
+    for n in ("implementer", "test-author"):
+        tools = [l for l in (base / (n + ".md")).read_text().splitlines() if l.startswith("tools:")][0]
+        assert "Skill" in tools, n
