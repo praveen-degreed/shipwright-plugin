@@ -5,7 +5,7 @@ description: Turn a ticket (or an approved triage report) into a plan the human 
 
 # Plan
 
-Before showing the plan, check it against `standards.md` in this folder (Alternatives Rule, Zero-Decision Rule, zoom-out check; adapted from EGM, see THIRD_PARTY_NOTICES.md).
+Before showing the plan, check it against `standards.md` in this folder (Alternatives Rule, Zero-Decision Rule, zoom-out check).
 
 Inputs: the ticket; the surface map (`shipwright:surface-map`, the plan's scope comes from its surfaces); for a bug the accepted triage report (`$SHIPWRIGHT_HOME/triage/<key>/triage.md`); for a new idea the research report (`shipwright:research`); a routine feature needs no research.
 

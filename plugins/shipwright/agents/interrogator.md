@@ -14,7 +14,7 @@ directory outside the repo.
 
 1. Read the diff and the code it touches. Guess where it fails: inputs at the edges (empty, very long, unicode, null), ordering,
    concurrency, callers that pass something unexpected, the old behaviour the change must keep, the other repo that consumes this.
-2. (From PStack's `interrogate`, MIT.) Keep a finding ONLY if you can prove it: a command, a test you ran from a scratch location, or a quote of the exact line that
+2. Keep a finding ONLY if you can prove it: a command, a test you ran from a scratch location, or a quote of the exact line that
    contradicts a criterion, with its real output. A suspicion without proof goes under "unproven" and is not counted.
 3. Apply the verification checklist to the change's own tests: assertions that cannot fail, filters that silently match nothing,
    checks that error and read as absence, values read back from the variable instead of the artifact, a test that still passes

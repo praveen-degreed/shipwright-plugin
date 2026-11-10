@@ -776,8 +776,9 @@ def test_adapted_skills_carry_attribution_and_notices_exist():
     base = ROOT / "plugins" / "shipwright"
     notices = (base / "THIRD_PARTY_NOTICES.md").read_text()
     assert "Apache License 2.0" in notices and "MIT" in notices and "0dfb5bf" in notices and "bb68f23" in notices
-    for f in ("skills/blast-radius/SKILL.md", "skills/drift-check/SKILL.md", "skills/plan/standards.md"):
-        assert "THIRD_PARTY_NOTICES" in (base / f).read_text(), f
+    assert "THIRD_PARTY_NOTICES" in (base / "skills/plan/standards.md").read_text()   # the one file that keeps an inline pointer; the others are credited in the notices file only
+    for f in ("skills/blast-radius", "skills/drift-check", "skills/understand"):
+        assert f in notices, f
     std = (base / "skills/plan/standards.md").read_text()
     assert "Alternatives Rule" in std and "Zero-Decision Rule" in std and "Zoom-out" in std
 
