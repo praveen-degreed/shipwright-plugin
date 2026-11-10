@@ -55,6 +55,7 @@ def test_run_stops_at_checkpoint_and_notifies_once(env):
     drv.notify(run, "again")  # same status twice stays quiet
     assert (drv.home() / "notifications.log").read_text().count(run["id"]) == 1
     assert "--max-budget-usd 10.0" in (d / "args.txt").read_text() and "--resume" not in (d / "args.txt").read_text()
+    assert "%s/skills/<name>/SKILL.md" % drv.PLUGIN in (d / "args.txt").read_text()   # a run reads this plugin's skills, not an old copy found under ~/.claude/plugins
 
 
 def test_answer_resumes_with_verbatim_text_and_name(env):
