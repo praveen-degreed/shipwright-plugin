@@ -28,7 +28,7 @@ flowchart TB
   end
 
   subgraph Skills["Skills (17)"]
-    SK["ship (entry), triage, research, understand, surface-map, plan, implement, angular-build, dotnet-build, sql-build, python-build, blast-radius, drift-check, figma-verify, pr-update, epic, local-verify"]
+    SK["ship (entry), triage, research, understand, surface-map, plan, implement, blast-radius, drift-check, figma-verify, pr-update, epic, local-verify"]
   end
 
   subgraph Agents["Agents (15)"]
@@ -99,7 +99,7 @@ The router sets class and tier before any step is paid for. `small` is set by th
 | Entry | ship |
 | Understand | triage, research, understand, surface-map |
 | Plan | plan (+ standards.md) |
-| Build | implement, angular-build, dotnet-build, sql-build, python-build |
+| Build | implement |
 | Verify | figma-verify, blast-radius, drift-check |
 | Deliver | pr-update |
 | On demand | epic (program mode), local-verify (local stack, acceptance tools) |
