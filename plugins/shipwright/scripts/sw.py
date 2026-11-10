@@ -43,6 +43,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATUS, CONFIDENCE, SECRET_WORDS, NAME_RE, home)  # noqa: E402,F401
 from ticket import (MAX_COMMENTS, USEFUL_FIELD, SECTION_HEADS, MAX_FIELD_CHARS, adf_to_text, _text, jira_field_names, parse_ticket, _section, steps_to_reproduce, render_ticket_md, route_for, _jira_login, _NoRedirect, download_attachments, fetch_ticket, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES)  # noqa: E402,F401
 from checks import (_safe_rel, _check_ref, lint_report, KINDS, lint_research, PLAYBOOK_LISTS, lint_playbook, playbook_warnings, _symbol_near, lint_pack, pack_status, SURFACE_LAYERS, lint_surfaces)  # noqa: E402,F401
+import capabilities  # noqa: E402
+from capabilities import repo_review_skills, review_skills_config, review_skills_set  # noqa: E402,F401
 from profiles import (ProfileError, _profiles_path, _read_profiles, _write_profiles, add_profile, list_profiles, use_profile, remove_profile)  # noqa: E402,F401
 
 
@@ -487,6 +489,7 @@ def _task_cmd(a: list) -> int:
     if not t:
         print("no task here: shipwright task init KEY --kind bug|feature", file=sys.stderr)
         return 1
+    ts.refresh_repo_review(t, root)          # the repo's own review skills as they are in this worktree now, not as they were when the task started
     if sub == "approve":
         by, text = _arg(a, "--by"), _arg(a, "--criteria")
         if not by or not text:
@@ -1085,43 +1088,6 @@ def split_globs(values: list) -> list:
                 cur += ch
         out.append(cur.strip())
     return [x for x in out if x]
-
-
-def _review_cfg_file() -> Path:
-    return home() / "review-skills.json"
-
-
-def review_skills_config() -> dict:
-    try:
-        return json.loads(_review_cfg_file().read_text())
-    except (OSError, ValueError):
-        return {}
-
-
-def review_skills_set(repo: str, before_pr: list, after_pr: list, by: str) -> dict:
-    """Which review skills a person says apply to a repo. They may live in the repo, or be the person's own (~/.claude/skills): only they know. Recorded with who and when."""
-    if not by.strip() or not re.fullmatch(r"[A-Za-z0-9._-]+", repo):
-        raise ValueError("review-skills set REPO --before-pr A,B --after-pr C --by NAME (the person choosing; REPO is a repo name)")
-    cfg = review_skills_config()
-    cfg.setdefault("repos", {})[repo] = {"before_pr": before_pr, "after_pr": after_pr, "set_by": by, "at": int(__import__("time").time())}
-    _review_cfg_file().parent.mkdir(parents=True, exist_ok=True)
-    _review_cfg_file().write_text(json.dumps(cfg, indent=2))
-    return cfg["repos"][repo]
-
-
-def repo_review_skills(pb: dict, root=None) -> list:
-    """The repo's own skills for reviewing a branch before a PR: those its playbook names and those found in the repo's own `.claude` now (a self-review of the branch
-    delta, a local diff review, a surface-specific review), plus any the person added with `review-skills set`. A PR-number review runs after the PR and is not listed.
-    Nothing found means the plugin's own reviewers (independent-reviewer, interrogator) are the review; that is the fallback, not a gap."""
-    found = [e["name"] for e in pb.get("experts", []) if isinstance(e, dict) and re.search(r"wip-review|fe-review|maestro-review", e.get("name", ""))]
-    if root:                                                      # what the repo's own code carries now, found at run time, not from a list
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import capabilities
-        for c in capabilities.scan({pb.get("repo", "repo"): str(root)}):
-            if capabilities.review_kind(c) == "before_pr" and c["name"] not in found:
-                found.append(c["name"])
-    chosen = (review_skills_config().get("repos") or {}).get(pb.get("repo", ""), {}).get("before_pr", [])      # the person's own choice, including skills outside the repo
-    return found + [x for x in chosen if x not in found]
 
 
 def _arg(args: list, flag: str, default=None):

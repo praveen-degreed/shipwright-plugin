@@ -8,6 +8,7 @@ from __future__ import annotations
 import fnmatch
 import re
 import json
+import sys
 from pathlib import Path
 
 FILE = Path(".shipwright") / "task.json"
@@ -38,6 +39,21 @@ def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, re
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
         "gates": {}, "review": {}, "repro_test": "", "verify": verify or ("ui" if ui else ""), "access": {}, "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "plan_review": {}, "figma": "", "design_check": {}, "tier": "standard", "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed, "route": {},
     }
+
+
+def refresh_repo_review(t: dict, root) -> list:
+    """Find the repo's own review skills now, in this task's worktree, so a skill committed (or removed) after the task started is picked up. The list kept in the task
+    is only the latest answer; call this where a decision depends on it."""
+    if not t.get("playbook"):
+        return t.get("repo_review_skills") or []
+    try:
+        pb = json.loads((Path(__file__).resolve().parent.parent / "playbooks" / (t["playbook"] + ".json")).read_text())
+    except (OSError, ValueError):
+        pb = {"repo": t["playbook"]}
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import capabilities
+    t["repo_review_skills"] = capabilities.repo_review_skills(pb, root)
+    return t["repo_review_skills"]
 
 
 def repo_review_missing(t: dict) -> bool:

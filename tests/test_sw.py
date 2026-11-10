@@ -1596,4 +1596,21 @@ def test_the_repos_own_review_skills_are_found_in_its_code_and_classified(tmp_pa
     kinds = {c["name"]: cap.review_kind(c) for c in cap.scan({"R": str(tmp_path)})}
     assert kinds == {"zz-wip-review": "before_pr", "zz-pr-review": "after_pr", "zz-format": "", "install-review-prs": ""}
     assert sw.repo_review_skills({"repo": "R", "experts": []}, tmp_path) == ["zz-wip-review"]      # found at run time, only the before-PR one
+    assert sw.repo_review_skills({"repo": "R", "experts": [{"name": "dg-wip-review"}]}, tmp_path) == ["zz-wip-review"]   # a playbook name this worktree does not have is not required
     assert sw.repo_review_skills({"repo": "R", "experts": []}, tmp_path / "empty") == []          # none: the plugin's own reviewers are the review
+
+
+def test_a_review_skill_added_or_removed_after_the_task_started_is_picked_up_at_the_decision(tmp_path):
+    t = taskstate.new_task("PD-1", "feature", ["src/*"], {})
+    t["playbook"] = "degreed-coach-builder"                         # a playbook that ships with the plugin
+    t["review"] = {"verdict": "pass", "file": ""}
+    taskstate.refresh_repo_review(t, tmp_path)                       # the worktree has no review skill: the plugin's reviewers are the review
+    assert t["repo_review_skills"] == [] and not taskstate.repo_review_missing(t)
+    d = tmp_path / ".claude" / "skills" / "cb-wip-review"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text("---\nname: cb-wip-review\ndescription: Self-review the current branch delta before opening a PR.\n---\n")
+    taskstate.refresh_repo_review(t, tmp_path)                       # committed later: now it is required
+    assert t["repo_review_skills"] == ["cb-wip-review"] and taskstate.repo_review_missing(t)
+    (d / "SKILL.md").unlink()
+    taskstate.refresh_repo_review(t, tmp_path)                       # removed again: no longer required
+    assert t["repo_review_skills"] == [] and not taskstate.repo_review_missing(t)
