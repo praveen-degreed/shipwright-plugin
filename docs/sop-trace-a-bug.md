@@ -26,6 +26,7 @@ Use Datadog's own guide first (`load_datadog_skill datadog/logs`, `datadog/ddsql
 3. Change stories and events for the service in that gap.
 4. The ids in the failing log line (session, call, conversation): search every service for them in the 40 minutes before. If a layer never saw the id that another layer used a moment earlier, an id is being translated or dropped between them.
 5. The same user and org in the layer that should have handled the earlier steps: which ids did it use?
+6. **Tie two ids together with a shared trace id.** A log line from each layer for the same request carries the same `trace_id` (for example the .NET line for `/api/maestro/chat/<browser id>` and the coach-builder line "Received SSE request for call_id: <server id>"): that proves the two ids are the same conversation (this closed the loop on PD-137738).
 
 ## 6. One request end to end (APM trace)
 Take `trace_id` from a failing log line: `get_datadog_trace` (service entry spans first). It shows each hop, its duration and where the error is raised, with the stack trace lines. Cross-check the lines with the code trace.
