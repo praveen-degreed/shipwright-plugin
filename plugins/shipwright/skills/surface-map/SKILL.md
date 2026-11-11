@@ -5,7 +5,7 @@ description: Map a ticket to the surfaces it changes (frontend, API, database, t
 
 # Surface map
 
-Input: the ticket, the triage or research report if any, and the knowledge packs from `shipwright:understand`.
+Input: the ticket and the triage or research report if any, read against main of the local repos.
 
 1. **Surfaces.** Every place the ticket changes, one entry each: `layer` (fe, api, db, test, config, docs, infra), `repo`, `path`, `change`
    (modify, create, delete), `why`, and a `cite` for anything that already exists. `modify` and `delete` must be existing files; `create` must be a new

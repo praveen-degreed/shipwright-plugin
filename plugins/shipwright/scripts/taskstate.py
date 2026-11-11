@@ -163,7 +163,7 @@ def phase(t: dict) -> tuple:
     if t.get("research_needed") and not t.get("research"):
         return "research", "Use the shipwright:research skill (researcher agent): what the code already offers, then open-source and paid options, validated; `shipwright research check`, then `shipwright task research REPORT.json`."
     if verify_mode(t) and not t.get("surfaces"):
-        return "surface-map", "Use the shipwright:understand skill (repo knowledge pack) and the shipwright:surface-map skill: which FE, API, DB and test surfaces the ticket changes, existing versus new, work items with dependencies, and open questions answered from code or handed to the human in one batch; `shipwright surface check FILE`, then `shipwright task surfaces --file FILE`."
+        return "surface-map", "Use the shipwright:surface-map skill: which FE, API, DB and test surfaces the ticket changes, existing versus new, work items with dependencies, and open questions answered from code or handed to the human in one batch; `shipwright surface check FILE`, then `shipwright task surfaces --file FILE`."
     if verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed") and not (c.get("text") and c.get("approved_by")):
         return "plan", "Use the shipwright:plan skill and write the plan to a file; spawn the shipwright:plan-reviewer agent (fresh context, sees only the plan and the code it cites); fix its blocking findings; `shipwright task plan-review --file PLAN.md --verdict pass|findings_addressed`. Only then present the plan to the human."
     if not (c.get("text") and c.get("approved_by")):

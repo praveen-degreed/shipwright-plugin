@@ -1109,7 +1109,7 @@ def test_playbooks_list_impact_commands_and_flag_inferred_ones():
     for r in ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant"):
         pb = json.loads((ROOT / "plugins" / "shipwright" / "playbooks" / ("%s.json" % r)).read_text())
         assert pb["impact"] and all("cmd" in i and "inferred" in i for i in pb["impact"]), r
-    assert "pr-update" in (ROOT / "plugins" / "shipwright" / "skills" / "pr-update" / "SKILL.md").read_text()
+    assert "pr-update" in (ROOT / "plugins" / "shipwright" / "skills" / "pr-review" / "SKILL.md").read_text()      # the PR evidence is refreshed as part of the shared PR step
 
 
 def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
