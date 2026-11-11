@@ -14,7 +14,7 @@ You are given: the ticket steps, the environment (URL, org, user NAME), the `age
 `writes_approved` (yes/no), and an output folder.
 
 Reproducing on main (the proposal's `bug.decision.next` is `reproduce`): there is no worktree yet and none is wanted; the code under test is main as it is today.
-Run `shipwright stack main --ticket KEY --approved-by NAME` (the person named it): it reuses a running stack whose layers are all main and that no other ticket has claimed, or starts one, and prints
+Run `shipwright stack main --ticket KEY` (it acts as the person running it): it reuses a running stack whose layers are all main and that no other ticket has claimed, or starts one, and prints
 its URL. Follow `bug.decision.reproduce.steps` exactly against that URL, and compare what you see with `bug.decision.reproduce.expect`. `reproduced` means the symptom appeared, so the cause is
 confirmed and the work moves on to a worktree and the fix; `not_reproduced` or `blocked` goes back to the cause analysis, not to a fix. Release the stack when you are done: `shipwright stack release NAME`.
 

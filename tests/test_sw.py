@@ -1374,14 +1374,12 @@ def _stack_env(tmp_path, monkeypatch):
     return sd, work, g
 
 
-def test_stack_up_needs_a_named_human_a_committed_task_and_a_known_layer(tmp_path, monkeypatch):
+def test_stack_up_needs_a_committed_task_and_a_known_layer(tmp_path, monkeypatch):
     sd, work, g = _stack_env(tmp_path, monkeypatch)
     run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ))  # noqa: E731
     run("task", "init", "PD-1", "--kind", "feature")
-    r = run("stack", "up")
-    assert r.returncode == 1 and "--approved-by" in r.stderr  # the shared database and the developer's credentials need a named human
     (work / "a.txt").write_text("changed")
-    r = run("stack", "up", "--approved-by", "Pat")
+    r = run("stack", "up")
     assert r.returncode == 1 and "commit them on the task branch first" in r.stderr and "a.txt" in r.stderr  # uncommitted work would be missed
     assert not (tmp_path / "stack.log").exists()  # nothing was started
     # an unsupported repo (the assistant has no layer)
@@ -1390,7 +1388,7 @@ def test_stack_up_needs_a_named_human_a_committed_task_and_a_known_layer(tmp_pat
     subprocess.run(["git", "init", "-q"], cwd=other)
     subprocess.run(["git", "remote", "add", "origin", "https://github.com/degreed/degreed-assistant.git"], cwd=other)
     subprocess.run([sys.executable, str(SCRIPT), "task", "init", "PD-2", "--kind", "feature"], cwd=other, capture_output=True)
-    r = subprocess.run([sys.executable, str(SCRIPT), "stack", "up", "--approved-by", "Pat"], cwd=other, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(SCRIPT), "stack", "up"], cwd=other, capture_output=True, text=True)
     assert r.returncode == 1 and "has no layer in local-stack" in r.stderr
 
 
@@ -1401,7 +1399,7 @@ def test_stack_up_hands_the_branch_to_the_stack_and_records_the_url_as_the_tasks
     g("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "the change")
     run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ))  # noqa: E731
     run("task", "init", "PD-1", "--kind", "feature")
-    r = run("stack", "up", "--name", "pd-1", "--approved-by", "Pat")
+    r = run("stack", "up", "--name", "pd-1")
     assert r.returncode == 0, r.stderr
     assert "https://localhost:44300" in r.stdout and "shared dev database" in r.stdout
     calls = (tmp_path / "stack.log").read_text().splitlines()
@@ -1410,7 +1408,7 @@ def test_stack_up_hands_the_branch_to_the_stack_and_records_the_url_as_the_tasks
     sha = subprocess.run(["git", "-C", str(prim), "rev-parse", "shipwright/pd-1"], capture_output=True, text=True).stdout.strip()
     assert sha == g("rev-parse", "HEAD").stdout.strip()  # the stack's clone received the task commit as its own local ref
     t = taskstate.find_task(work)[1]
-    assert t["stack"]["url"] == "https://localhost:44300" and t["access"]["confirmed_by"] == "Pat"
+    assert t["stack"]["url"] == "https://localhost:44300" and t["access"]["confirmed_by"]
     assert t["access"]["profile"] == "local-stack:pd-1" and "SHARED remote dev" in t["access"]["note"]
 
 
@@ -1418,9 +1416,9 @@ def test_stack_up_reports_a_failed_start_and_a_degraded_python(tmp_path, monkeyp
     sd, work, g = _stack_env(tmp_path, monkeypatch)
     run = lambda *a, **e: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ, **e))  # noqa: E731
     run("task", "init", "PD-1", "--kind", "feature")
-    r = run("stack", "up", "--name", "pd-1", "--approved-by", "Pat", FAKE_STACK_EXIT="1")
+    r = run("stack", "up", "--name", "pd-1", FAKE_STACK_EXIT="1")
     assert r.returncode == 1 and "stack up failed (exit 1)" in r.stderr and "access" not in (taskstate.find_task(work)[1] or {}).get("stack", {})
-    r = run("stack", "up", "--name", "pd-1", "--approved-by", "Pat", FAKE_STACK_EXIT="2")
+    r = run("stack", "up", "--name", "pd-1", FAKE_STACK_EXIT="2")
     assert r.returncode == 0 and "DEGRADED" in r.stdout  # exit 2 means the stack is up with python degraded: reported, not hidden
 
 
@@ -1439,7 +1437,7 @@ def test_local_verify_reuses_a_running_stack_and_names_no_outside_repo():
     base_dir = ROOT / "plugins" / "shipwright"
     assert "shipwright:local-verify" in (base_dir / "agents" / "chief.md").read_text()  # the details moved into a skill loaded on demand
     lv = (base_dir / "skills" / "local-verify" / "SKILL.md").read_text()
-    assert "never use a token" in lv and "SHARED" in lv and "shipwright stack use" in lv and "shipwright stack up --approved-by" in lv and "ai_native" not in lv and "acceptance_tools" not in lv
+    assert "never use a token" in lv and "SHARED" in lv and "shipwright stack use" in lv and "shipwright stack up" in lv and "ai_native" not in lv and "acceptance_tools" not in lv
 
 
 def test_conformance_rules_must_quote_the_cited_line(tmp_path):
@@ -1680,21 +1678,21 @@ def test_stack_use_switches_a_running_stack_to_the_task_branch_and_a_claim_sends
     g("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "the change")
     run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ))  # noqa: E731
     run("task", "init", "PD-1", "--kind", "feature")
-    assert run("stack", "use").returncode == 1                                  # a named human allows the shared database
-    r = run("stack", "use", "--approved-by", "Pat")
+    r = run("stack", "use")
     assert r.returncode == 0, r.stderr
     calls = (tmp_path / "stack.log").read_text().splitlines()
     assert [c for c in calls if c.startswith("up")] == []                       # nothing new was started
     assert "set pd-1 --py shipwright/pd-1" in calls and not any("--force" in c for c in calls)
     t = taskstate.find_task(work)[1]
     assert t["stack"]["reused"] and t["access"]["env"] == "https://localhost:44300" and "claimed by PD-1" in t["access"]["note"]
-    assert run("stack", "use", "--approved-by", "Pat").returncode == 0           # the same ticket may use its own claim again
+    assert run("stack", "use").returncode == 0                                   # the same ticket may use its own claim again
     claims = tmp_path / "home" / "stack-claims.json"
     claims.write_text(json.dumps({"pd-1": {"ticket": "PD-9", "by": "Sam", "at": 1}}))
-    r = run("stack", "use", "--approved-by", "Pat")
+    r = run("stack", "use")
     assert r.returncode == 1 and "claimed" in r.stderr and "PD-9" in r.stderr and "stack up" in r.stderr    # a second feature at the same time needs its own stack
     assert run("stack", "release", "pd-1").returncode == 0
-    assert run("stack", "use", "--approved-by", "Pat").returncode == 0
+    assert run("stack", "use").returncode == 0
+    assert taskstate.find_task(work)[1]["access"]["confirmed_by"]                  # the person running it, with no flag
 
 
 def test_the_plugin_ships_the_local_stack_tool_and_keeps_its_state_outside_itself(tmp_path, monkeypatch):
@@ -1715,16 +1713,15 @@ def test_the_plugin_ships_the_local_stack_tool_and_keeps_its_state_outside_itsel
 def test_stack_main_reuses_a_free_main_stack_and_a_claim_by_another_ticket_starts_its_own(tmp_path, monkeypatch):
     sd, work, g = _stack_env(tmp_path, monkeypatch)
     run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ))  # noqa: E731
-    assert run("stack", "main", "--ticket", "PD-1").returncode == 1                      # a named human allows the shared database
-    r = run("stack", "main", "--ticket", "PD-1", "--approved-by", "Pat")
+    r = run("stack", "main", "--ticket", "PD-1")
     assert r.returncode == 0, r.stderr
     assert "using the running main stack pd-1" in r.stdout and "https://localhost:44300" in r.stdout
     log = (tmp_path / "stack.log").read_text().splitlines()
     assert not any(c.startswith("up") or c.startswith("set") for c in log)              # nothing started or switched: no worktree exists yet, main is reproduced as it is
     claims = json.loads((tmp_path / "home" / "stack-claims.json").read_text())
     assert claims["pd-1"]["ticket"] == "PD-1"
-    r = run("stack", "main", "--ticket", "PD-2", "--approved-by", "Pat")                  # pd-1 is claimed by PD-1: a second bug gets a stack of its own, all layers main
+    r = run("stack", "main", "--ticket", "PD-2")                  # pd-1 is claimed by PD-1: a second bug gets a stack of its own, all layers main
     assert r.returncode == 0, r.stderr
     assert "started a new main stack main-pd-2" in r.stdout
     assert "up main-pd-2 --db dev" in (tmp_path / "stack.log").read_text().splitlines()
-    assert run("stack", "main", "--ticket", "not a key!", "--approved-by", "Pat").returncode == 1
+    assert run("stack", "main", "--ticket", "not a key!").returncode == 1

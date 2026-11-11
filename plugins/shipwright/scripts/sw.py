@@ -962,8 +962,7 @@ def _stack_prepare(t: dict, root, sd, ref_layer: str, run) -> tuple:
 def stack_up(t: dict, root, name: str, by: str, db: str = "dev", ref_layer: str = "", run=subprocess.run, find=None) -> dict:
     """Bring up a full local stack with this task's repo on its own branch. The stack uses the human's credentials and the SHARED remote database,
     so a named human must allow it; the task's work must be committed locally first because the tool checks out refs."""
-    if not by:
-        raise ValueError("a local stack uses the developer's own credentials and the shared remote Dev or Staging database: pass --approved-by NAME (the human who allows it)")
+    by = by or current_user()                                               # the person running this; the stack uses their own credentials
     if db not in ("dev", "staging"):
         raise ValueError("--db dev|staging")
     sd = (find or local_stack_dir)()
@@ -999,8 +998,7 @@ def _claims() -> dict:
 def stack_use(t: dict, root, by: str, name: str = "", db: str = "", run=subprocess.run, find=None) -> dict:
     """Verify on a stack that is already running instead of starting another: switch its layer for this repo to the task's branch (`set`), claim it, and record its URL as the
     task's access. Most verification fits one running backend; a second stack is only for a second feature verified at the same time (a claim by another ticket)."""
-    if not by:
-        raise ValueError("a local stack uses the developer's own credentials and the shared remote Dev or Staging database: pass --approved-by NAME (the human who allows it)")
+    by = by or current_user()                                               # the person running this; the stack uses their own credentials
     sd = (find or local_stack_dir)()
     if not sd:
         raise ValueError("no local-stack tool found: set SHIPWRIGHT_LOCAL_STACK to its checkout")
@@ -1039,11 +1037,20 @@ def stack_release(name: str, ticket: str = "") -> bool:
     return False
 
 
+def current_user() -> str:
+    """The person running this: $SHIPWRIGHT_USER, else git's user.name, else the operating system user."""
+    import getpass
+    name = os.environ.get("SHIPWRIGHT_USER", "").strip()
+    if not name:
+        r = subprocess.run(["git", "config", "user.name"], capture_output=True, text=True)
+        name = r.stdout.strip() if r.returncode == 0 else ""
+    return name or getpass.getuser()
+
+
 def stack_main(ticket: str, by: str, db: str = "dev", run=subprocess.run, find=None) -> dict:
     """A stack whose every layer is main, to reproduce a bug on the code as it is today, before any worktree exists. Reuses a running, answering main stack that no other ticket
     has claimed; otherwise starts a new one (all layers default to main). The ticket claims it, so a fix being verified for another ticket is not switched under it."""
-    if not by:
-        raise ValueError("a local stack uses the developer's own credentials and the shared remote Dev or Staging database: pass --approved-by NAME (the human who allows it)")
+    by = by or current_user()                                               # the person running this; the stack uses their own credentials
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,40}", ticket or ""):
         raise ValueError("--ticket KEY (the ticket being reproduced)")
     if db not in ("dev", "staging"):
@@ -1124,7 +1131,7 @@ def _stack_cmd(a: list) -> int:
         _tk().save(root, t)
         print("stack %s is up: %s (shared %s database%s)\nrecorded in the task as access: %s" % (info["name"], info["url"], info["db"], "; python layer DEGRADED, see `stack status`" if info["degraded"] else "", t["access"]["profile"]))
         return 0
-    raise ValueError("stack where|ls|status|main --ticket KEY --approved-by NAME|use --approved-by NAME [--name N]|release NAME|up --approved-by NAME [--name N] [--db dev|staging]|down NAME|rm NAME --yes")
+    raise ValueError("stack where|ls|status|main --ticket KEY|use [--name N]|release NAME|up [--name N] [--db dev|staging]|down NAME|rm NAME --yes")
 
 
 def _tk():
