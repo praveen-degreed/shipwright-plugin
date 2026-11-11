@@ -7,7 +7,7 @@ files, enforces limits, tells people when something changed, and records their a
     swdriver.py cost RUN_ID                       where a run's money went: by agent, biggest tool results, repeated reads, waste signals
     swdriver.py investigate KEY [--background] [--max-budget-usd N] [--asof DATE] [--sub-model sonnet|opus] [--ticket-file FILE] [--observability none|staging|release|production]   autonomous read-only run that ends with findings, a bug proposal and a solution proposal
     swdriver.py outcome RUN_ID [--pr URL] [--by NAME --verdict right|partly|wrong --text "their words"]   record how a run turned out (the person's verdict, and the PR's state and review feedback read with gh, read-only); swdriver.py outcomes lists them
-    swdriver.py deliver KEY [--max-budget-usd N] [--background]   a bug end to end: at most one set of triage questions, then autonomous to the draft PR, its repo review and the fixes; stops at the PR
+    swdriver.py deliver KEY [--max-budget-usd N] [--background]   a bug or feature end to end: at most one set of questions (at triage, or at the start of a feature), then autonomous to the draft PR, its repo review and the fixes; stops at the PR
     swdriver.py build FROM_RUN --repo NAME --by NAME --text "approval in their words" [--max-budget-usd N] [--test-cmd "..."] [--background]   carry an approved investigation proposal into the delivery (plan, build, test, review) in a git worktree of your own clone cut from the latest origin/main; stops at the plan and PR checkpoints, never pushes
     swdriver.py start "TASK TEXT" [--cwd DIR] [--foreground] [--max-budget-usd N] [--max-turns N] [--timeout-min N]
     swdriver.py resume RUN_ID [--background]      continue a run that failed, timed out or was stopped (crash recovery)
@@ -57,18 +57,17 @@ INVESTIGATE = (
 
 
 DELIVER = (
-    "Deliver bug ticket {key} end to end, on your own, following the shipwright:ship skill (triage first: the shipwright:triage skill). If the ticket is not a bug, stop with `shipwright checkpoint --kind blocked` and say so. "
-    "The only time you stop to ask is at triage, once: collect EVERY question only a person can answer (above all a past change that was a deliberate decision whose intent you cannot tell, because changing it may bring back what it fixed; "
+    "Deliver ticket {key} end to end, on your own, following the shipwright:ship skill: a bug runs the shipwright:bug workflow, a story, task or feature the shipwright:feature workflow; an epic stops with `shipwright checkpoint --kind blocked`. "
+    "The only time you stop to ask is once, at triage (a bug) or at the start (a feature): collect EVERY question only a person can answer (above all a past change that was a deliberate decision whose intent you cannot tell, because changing it may bring back what it fixed; "
     "also a product, privacy or scope choice the code cannot answer) and ask them all in one `shipwright checkpoint --kind questions`. If there are none, do not stop. After triage there are no questions and no approvals: "
-    "reproduce first if the triage says so, make a worktree from the latest origin/main, write the failing test first, fix, run the tests and the local check, open the draft PR (`shipwright task pr`), "
-    "review the PR with the repo's own review skills as they are on main (a Maestro change also the Maestro-specific one) in analysis-only mode, fix the findings, push, refresh the evidence (`shipwright task pr-update --push`), "
+    "follow the workflow to the draft PR and the repo's review (shipwright:pr-review: analysis-only, fix the findings, push, refresh the evidence), "
     "and then stop with `shipwright checkpoint --kind pr --title \"{key}: PR\" --body-file FILE` giving the PR link, what was verified and what was not. Where you must assume something, record the assumption in the PR body. "
     "Never merge, mark ready, deploy or push to a protected branch. The only other stop is a real blocker you cannot get past (for example a browser session that is not signed in): `--kind blocked`."
 )
 
 
 def deliver(key: str, max_budget_usd: float = 8.0, foreground: bool = True) -> dict:
-    """A bug delivered end to end in one run: one set of triage questions at most, then autonomous to the draft PR and its review."""
+    """A bug or feature delivered end to end in one run: one set of triage questions at most, then autonomous to the draft PR and its review."""
     if not re.fullmatch(r"[A-Z][A-Z0-9]{1,9}-\d{1,7}", key):
         raise ValueError("deliver needs a ticket key like PD-12345")
     os.environ.setdefault("SHIPWRIGHT_ALLOWED_TOOLS", BUILD_TOOLS + ",Bash(agent-browser:*),Bash(gh:*)")

@@ -41,7 +41,7 @@ Needs: Python 3.9+ (standard library only, no install step); the Jira CLI (`jira
 ```
 shipwright-driver investigate PD-12345 [--ticket-file FILE] [--asof YYYY-MM-DD] [--observability none|staging|production] [--max-budget-usd N] [--background]
 ```
-**Deliver a bug end to end** (at most one set of triage questions, then autonomous to the draft PR and its repo review, stopping at the PR):
+**Deliver a bug or feature end to end** (at most one set of questions, then autonomous to the draft PR and its repo review, stopping at the PR):
 ```
 shipwright-driver deliver KEY [--max-budget-usd N] [--background]
 ```
@@ -61,7 +61,7 @@ While a leg runs, `status` and `list` show an estimated cost (`~$`), tool calls 
 In a normal Claude Code session: `/shipwright:ship KEY` (delivery) or ask to investigate a ticket (read-only). Details for unattended runs, the Slack bridge and the Jira listener: `plugins/shipwright/driver/README.md`.
 
 ## What is inside
-- **17 skills**, each with one job: `claim-verify` (recheck every claim of a triage), `investigate` (plus `bug-proposal.md` and `change-proposal.md` references), `triage`, `plan`, `implement`, `ship`, `epic`, `research`, `understand`, `surface-map`, `blast-radius`, `drift-check`, `local-verify`, `figma-verify`, `pr-update`, `learn`, `local-setup` (checks the machine before building and asks only for what is missing).
+- **20 skills**, each with one job: the workflows `bug` and `feature` (separate, sharing skills and agents), the shared `pr-review`, `claim-verify` (recheck every claim of a triage), `investigate` (plus `bug-proposal.md` and `change-proposal.md` references), `triage`, `plan`, `implement`, `ship`, `epic`, `research`, `understand`, `surface-map`, `blast-radius`, `drift-check`, `local-verify`, `figma-verify`, `pr-update`, `learn`, `local-setup` (checks the machine before building and asks only for what is missing).
 - **14 agents**: `chief` (coordinator; layers talk through it, not to each other), `rca`, `reproducer`, `researcher`, `repo-mapper`, `plan-reviewer`, `implementer`, `test-author`, `independent-reviewer`, `interrogator`, and the verifiers `api-verifier`, `acceptance-verifier`, `design-verifier`, `ux-critic`.
 - **Hooks** (`plugins/shipwright/hooks/hooks.json`): `guard` and `scope` (allow or block a tool call, keep edits inside the approved scope), `finish_gate` (a task is not finished with unmet gates; a run must propose notes before it hands over), `session_start`, `prompt_hint`, `post_task`, and a check after any edit of a knowledge note.
 - **Tools with no model cost** the agents call instead of spending turns: `shipwright checkout`, `lookup release|commit|history|suspects`, `scout`, `trace routes|find` (the UI to .NET to Python chain, plus which fields a .NET send carries that the Python model does not declare), `capabilities`, `proposal check`, `knowledge check`, `task ...` (the state machine), `route` (the cost and risk decision), `bench`.
