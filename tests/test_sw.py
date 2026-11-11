@@ -1328,7 +1328,7 @@ def test_playbooks_describe_the_optional_local_stack_provider_without_credential
     base = ROOT / "plugins" / "shipwright" / "playbooks"
     for r in ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant"):
         le = json.loads((base / ("%s.json" % r)).read_text())["local_env"]
-        assert le["provider"] == "local-stack" and le["source"].startswith("https://") and le["needs"] and le["cautions"], r
+        assert le["provider"] == "local-stack" and "source" not in le and le["needs"] and le["cautions"], r   # no reference to a repo outside Degreed
         assert any("shared remote" in c for c in le["cautions"]) and any("cookies are per host" in c for c in le["cautions"])
     pb = {"repo": "r", "base_branch": "main", "gates": [{"name": "g", "cmd": "true", "source": {"path": "README.md", "line": 1}}], "local_env": {"provider": "x"}}
     (ROOT / "README.md").exists()
@@ -1429,21 +1429,14 @@ def test_stack_rm_needs_yes_and_a_missing_checkout_is_explained(tmp_path, monkey
     assert run("stack", "ls").returncode == 0 and "pd-1" in run("stack", "ls").stdout
     assert run("stack", "where").stdout.strip() == str(sd)
     r = run("stack", "ls", SHIPWRIGHT_LOCAL_STACK=str(tmp_path / "nowhere"), HOME=str(tmp_path / "nohome"))
-    assert r.returncode == 1 and "no local-stack checkout found" in r.stderr
+    assert r.returncode == 1 and "no local-stack tool found" in r.stderr
 
 
-def test_coach_builder_playbook_points_at_the_maestro_experience_test_skills_without_running_them():
-    base = ROOT / "plugins" / "shipwright" / "playbooks"
-    cb = json.loads((base / "degreed-coach-builder.json").read_text())["acceptance_tools"]
-    assert {"test-coach-chat", "test-roleplay-e2e", "test-skill-check-in", "test-guided-conversation", "test-forms"} <= {a["name"] for a in cb}
-    assert all(a["source"].startswith("https://") and "not run" in a["source"] and a["needs"] for a in cb)
-    assert json.loads((base / "degreed-assistant.json").read_text())["acceptance_tools"][0]["name"] == "test-degreed-assistant"
-    bad = {"repo": "r", "base_branch": "main", "gates": [{"name": "g", "cmd": "true", "source": {"path": "README.md", "line": 1}}], "acceptance_tools": [{"name": "x"}]}
-    assert any("acceptance_tools 0 needs" in p for p in sw.lint_playbook(bad, ROOT))
+def test_local_verify_reuses_a_running_stack_and_names_no_outside_repo():
     base_dir = ROOT / "plugins" / "shipwright"
     assert "shipwright:local-verify" in (base_dir / "agents" / "chief.md").read_text()  # the details moved into a skill loaded on demand
     lv = (base_dir / "skills" / "local-verify" / "SKILL.md").read_text()
-    assert "acceptance_tools" in lv and "never use a token" in lv and "SHARED" in lv and "shipwright stack up --approved-by" in lv
+    assert "never use a token" in lv and "SHARED" in lv and "shipwright stack use" in lv and "shipwright stack up --approved-by" in lv and "ai_native" not in lv and "acceptance_tools" not in lv
 
 
 def test_conformance_rules_must_quote_the_cited_line(tmp_path):
@@ -1675,3 +1668,27 @@ def test_approve_keeps_the_persons_words_apart_from_the_numbered_criteria(tmp_pa
     assert run("approve", "--by", "Pat", "--words", "fix only those required", "--criteria", "AC1: the coach fill posts the resolved id\nAC2: the build passes").returncode == 0
     c = taskstate.find_task(tmp_path)[1]["criteria"]
     assert c["words"] == "fix only those required" and c["text"].startswith("AC1:") and c["approved_by"] == "Pat"
+
+
+def test_stack_use_switches_a_running_stack_to_the_task_branch_and_a_claim_sends_a_second_feature_to_a_new_stack(tmp_path, monkeypatch):
+    sd, work, g = _stack_env(tmp_path, monkeypatch)
+    (work / "b.txt").write_text("feature work")
+    g("add", "-A")
+    g("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "the change")
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ))  # noqa: E731
+    run("task", "init", "PD-1", "--kind", "feature")
+    assert run("stack", "use").returncode == 1                                  # a named human allows the shared database
+    r = run("stack", "use", "--approved-by", "Pat")
+    assert r.returncode == 0, r.stderr
+    calls = (tmp_path / "stack.log").read_text().splitlines()
+    assert [c for c in calls if c.startswith("up")] == []                       # nothing new was started
+    assert "set pd-1 --py shipwright/pd-1" in calls and not any("--force" in c for c in calls)
+    t = taskstate.find_task(work)[1]
+    assert t["stack"]["reused"] and t["access"]["env"] == "https://localhost:44300" and "claimed by PD-1" in t["access"]["note"]
+    assert run("stack", "use", "--approved-by", "Pat").returncode == 0           # the same ticket may use its own claim again
+    claims = tmp_path / "home" / "stack-claims.json"
+    claims.write_text(json.dumps({"pd-1": {"ticket": "PD-9", "by": "Sam", "at": 1}}))
+    r = run("stack", "use", "--approved-by", "Pat")
+    assert r.returncode == 1 and "claimed" in r.stderr and "PD-9" in r.stderr and "stack up" in r.stderr    # a second feature at the same time needs its own stack
+    assert run("stack", "release", "pd-1").returncode == 0
+    assert run("stack", "use", "--approved-by", "Pat").returncode == 0

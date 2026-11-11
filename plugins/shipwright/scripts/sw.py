@@ -5,7 +5,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
-    shipwright stack where|ls|status|up|down|rm       a full local environment through the ai_native `local-stack` tool (needs a named human; shared remote database)
+    shipwright stack where|ls|status|up|down|rm       a full local environment through the team's local-stack tool (SHIPWRIGHT_LOCAL_STACK) (needs a named human; shared remote database)
     shipwright epic init|status|approve|next|set KEY   an epic's children, order and per-child state (the program view)
     shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|gates|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
@@ -924,17 +924,32 @@ STACK_LAYER = {"Degreed": "--dotnet", "fe-workspace": "--fe", "degreed-coach-bui
 
 
 def local_stack_dir():
-    """The ai_native checkout that holds tools/local-stack/stack.py: $SHIPWRIGHT_LOCAL_STACK, else a few usual places."""
-    cands = [os.environ.get("SHIPWRIGHT_LOCAL_STACK")] if os.environ.get("SHIPWRIGHT_LOCAL_STACK") else [
-        Path.home() / "Degreed" / "ai-native-stack", Path.home() / "ai-native-stack", Path.home() / "ai_native", Path.home() / "Degreed" / "ai_native"]
-    for c in cands:
-        if c and (Path(c) / "tools" / "local-stack" / "stack.py").is_file():
-            return Path(c)
-    return None
+    """The folder that holds tools/local-stack/stack.py, as set by the person in $SHIPWRIGHT_LOCAL_STACK. No guessing: nothing is run from a place nobody named."""
+    c = os.environ.get("SHIPWRIGHT_LOCAL_STACK")
+    return Path(c) if c and (Path(c) / "tools" / "local-stack" / "stack.py").is_file() else None
 
 
 def _stack(stack_dir, args: list, run=subprocess.run, timeout=3600):
     return run([sys.executable, "-I", str(Path(stack_dir) / "tools" / "local-stack" / "stack.py")] + args, cwd=str(stack_dir), capture_output=True, text=True, timeout=timeout)
+
+
+def _stack_prepare(t: dict, root, sd, ref_layer: str, run) -> tuple:
+    """(repo, layer, ref) once the task's commit is in the stack's own clone under a local ref; refuses uncommitted work and a repo with no layer."""
+    repo = (playbook_for(root) or {}).get("repo")
+    layer = ref_layer or STACK_LAYER.get(repo or "")
+    if not layer:
+        raise ValueError("%s has no layer in local-stack (degreed-assistant is only an external URL there); start it yourself and pass its URL" % (repo or "this repo"))
+    dirty = [l for l in run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True).stdout.splitlines() if ".shipwright/" not in l]
+    if dirty:
+        raise ValueError("the task has uncommitted changes, and a stack checks out refs: commit them on the task branch first (nothing is pushed). Not committed: %s" % ", ".join(l[3:] for l in dirty[:4]))
+    primary = Path(sd) / repo
+    if not (primary / ".git").exists():
+        raise ValueError("%s is not a clone inside the local-stack folder (link your clone there)" % primary)
+    ref = "shipwright/%s" % t["ticket"].lower()
+    f = run(["git", "-C", str(primary.resolve()), "fetch", "-q", str(Path(root).resolve()), "+HEAD:refs/heads/%s" % ref], capture_output=True, text=True)
+    if f.returncode != 0:
+        raise ValueError("could not hand the task commit to the stack's clone: %s" % (f.stderr or f.stdout).strip()[-200:])
+    return repo, layer, ref
 
 
 def stack_up(t: dict, root, name: str, by: str, db: str = "dev", ref_layer: str = "", run=subprocess.run, find=None) -> dict:
@@ -946,21 +961,8 @@ def stack_up(t: dict, root, name: str, by: str, db: str = "dev", ref_layer: str 
         raise ValueError("--db dev|staging")
     sd = (find or local_stack_dir)()
     if not sd:
-        raise ValueError("no local-stack checkout found: set SHIPWRIGHT_LOCAL_STACK to the ai_native checkout (see docs/local-stack-setup.md)")
-    repo = (playbook_for(root) or {}).get("repo")
-    layer = ref_layer or STACK_LAYER.get(repo or "")
-    if not layer:
-        raise ValueError("%s has no layer in local-stack (degreed-assistant is only an external URL there); start it yourself and pass its URL" % (repo or "this repo"))
-    dirty = [l for l in run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True).stdout.splitlines() if ".shipwright/" not in l]
-    if dirty:
-        raise ValueError("the task has uncommitted changes, and a stack checks out refs: commit them on the task branch first (nothing is pushed). Not committed: %s" % ", ".join(l[3:] for l in dirty[:4]))
-    primary = Path(sd) / repo
-    if not (primary / ".git").exists():
-        raise ValueError("%s is not a clone inside the local-stack checkout (link your clone there)" % primary)
-    ref = "shipwright/%s" % t["ticket"].lower()
-    f = run(["git", "-C", str(primary.resolve()), "fetch", "-q", str(Path(root).resolve()), "+HEAD:refs/heads/%s" % ref], capture_output=True, text=True)
-    if f.returncode != 0:
-        raise ValueError("could not hand the task commit to the stack's clone: %s" % (f.stderr or f.stdout).strip()[-200:])
+        raise ValueError("no local-stack tool found: set SHIPWRIGHT_LOCAL_STACK to the folder that holds tools/local-stack/stack.py (see docs/local-stack-setup.md)")
+    repo, layer, ref = _stack_prepare(t, root, sd, ref_layer, run)
     r = _stack(sd, ["up", name, layer, ref, "--db", db], run)
     tail = (r.stdout + r.stderr).strip()[-600:]
     if r.returncode not in (0, 2):  # 2 = the stack is up but python is degraded: reported, not hidden
@@ -976,14 +978,68 @@ def stack_up(t: dict, root, name: str, by: str, db: str = "dev", ref_layer: str 
     return t["stack"]
 
 
+def _claims_file() -> Path:
+    return home() / "stack-claims.json"
+
+
+def _claims() -> dict:
+    try:
+        return json.loads(_claims_file().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def stack_use(t: dict, root, by: str, name: str = "", db: str = "", run=subprocess.run, find=None) -> dict:
+    """Verify on a stack that is already running instead of starting another: switch its layer for this repo to the task's branch (`set`), claim it, and record its URL as the
+    task's access. Most verification fits one running backend; a second stack is only for a second feature verified at the same time (a claim by another ticket)."""
+    if not by:
+        raise ValueError("a local stack uses the developer's own credentials and the shared remote Dev or Staging database: pass --approved-by NAME (the human who allows it)")
+    sd = (find or local_stack_dir)()
+    if not sd:
+        raise ValueError("no local-stack tool found: set SHIPWRIGHT_LOCAL_STACK to its checkout")
+    repo, layer, ref = _stack_prepare(t, root, sd, "", run)
+    ls = _stack(sd, ["ls", "--json"], run, timeout=120)
+    try:
+        rows = json.loads(ls.stdout)
+    except ValueError:
+        raise ValueError("`stack ls --json` did not return a list: %s" % (ls.stderr or ls.stdout).strip()[-200:])
+    claims = _claims()
+    mine = t["ticket"]
+    free = [r for r in rows if r.get("running") and r.get("http") == 200 and (not name or r["name"] == name) and (not db or r.get("db") == db)
+            and claims.get(r["name"], {}).get("ticket", mine) == mine]
+    if not free:
+        taken = ", ".join("%s (%s)" % (n, c.get("ticket")) for n, c in claims.items() if c.get("ticket") != mine) or "none"
+        raise ValueError("no running stack is free to use (answering and not claimed by another ticket; claimed: %s): start another with `shipwright stack up`, which is the case for a second feature verified at the same time" % taken)
+    row = free[0]
+    r = _stack(sd, ["set", row["name"], layer, ref], run)   # never --force: it would discard someone's uncommitted work
+    if r.returncode not in (0, 2):
+        raise ValueError("stack set failed (exit %s): %s" % (r.returncode, (r.stdout + r.stderr).strip()[-400:]))
+    claims[row["name"]] = {"ticket": mine, "by": by, "at": int(__import__("time").time())}
+    _claims_file().parent.mkdir(parents=True, exist_ok=True)
+    _claims_file().write_text(json.dumps(claims, indent=2))
+    t["stack"] = {"name": row["name"], "url": row["url"], "db": row.get("db"), "layer": layer, "ref": ref, "dir": str(sd), "degraded": r.returncode == 2, "reused": True}
+    t["access"] = {"env": row["url"], "profile": "local-stack:%s" % row["name"], "session": "", "confirmed_by": by,
+                   "note": "an already running local stack on the SHARED remote %s database; read-only unless the human allows writes; claimed by %s until `shipwright stack release`" % (row.get("db") or "dev", mine)}
+    return t["stack"]
+
+
+def stack_release(name: str, ticket: str = "") -> bool:
+    c = _claims()
+    if name in c and (not ticket or c[name].get("ticket") == ticket):
+        del c[name]
+        _claims_file().write_text(json.dumps(c, indent=2))
+        return True
+    return False
+
+
 def _stack_cmd(a: list) -> int:
     sub = a[1] if len(a) > 1 else ""
     sd = local_stack_dir()
     if sub == "where":
-        print(sd or "no local-stack checkout found (set SHIPWRIGHT_LOCAL_STACK)")
+        print(sd or "no local-stack checkout found (set SHIPWRIGHT_LOCAL_STACK to the folder that holds tools/local-stack/stack.py)")
         return 0 if sd else 1
     if not sd:
-        raise ValueError("no local-stack checkout found: set SHIPWRIGHT_LOCAL_STACK to the ai_native checkout (see docs/local-stack-setup.md)")
+        raise ValueError("no local-stack tool found: set SHIPWRIGHT_LOCAL_STACK to the folder that holds tools/local-stack/stack.py (see docs/local-stack-setup.md)")
     if sub in ("ls", "status"):
         r = _stack(sd, ["ls", "--json"] if sub == "ls" else ["status"] + a[2:], timeout=120)
         print(r.stdout.strip() or r.stderr.strip())
@@ -994,6 +1050,17 @@ def _stack_cmd(a: list) -> int:
         r = _stack(sd, [sub, a[2]] + (["--force"] if "--force" in a else []), timeout=600)
         print((r.stdout + r.stderr).strip()[-800:])
         return r.returncode
+    if sub == "use":
+        root, t = _tk().find_task(Path.cwd())
+        if not t:
+            raise ValueError("no task here: run `shipwright stack use` inside the task's worktree")
+        info = stack_use(t, root, _arg(a, "--approved-by", ""), _arg(a, "--name", ""), _arg(a, "--db", ""))
+        _tk().save(root, t)
+        print("using the running stack %s: %s (shared %s database; its %s layer is now %s)\nrecorded in the task as access: %s" % (info["name"], info["url"], info["db"], info["layer"].lstrip("-"), info["ref"], t["access"]["profile"]))
+        return 0
+    if sub == "release" and len(a) >= 3:
+        print("released %s" % a[2] if stack_release(a[2]) else "%s was not claimed" % a[2])
+        return 0
     if sub == "up":
         from_dir = Path.cwd()
         root, t = _tk().find_task(from_dir)
@@ -1003,7 +1070,7 @@ def _stack_cmd(a: list) -> int:
         _tk().save(root, t)
         print("stack %s is up: %s (shared %s database%s)\nrecorded in the task as access: %s" % (info["name"], info["url"], info["db"], "; python layer DEGRADED, see `stack status`" if info["degraded"] else "", t["access"]["profile"]))
         return 0
-    raise ValueError("stack where|ls|status|up --approved-by NAME [--name N] [--db dev|staging]|down NAME|rm NAME --yes")
+    raise ValueError("stack where|ls|status|use --approved-by NAME [--name N]|release NAME|up --approved-by NAME [--name N] [--db dev|staging]|down NAME|rm NAME --yes")
 
 
 def _tk():
@@ -1295,7 +1362,7 @@ def main(argv: list) -> int:
                 print("no playbook for this repo", file=sys.stderr)
                 return 1
             print("%s (base %s; PR title %s)" % (pb["repo"], pb["base_branch"], pb.get("pr_title_pattern") or "no rule"))
-            for k in PLAYBOOK_LISTS + ("impact", "conformance", "acceptance_tools"):
+            for k in PLAYBOOK_LISTS + ("impact", "conformance"):
                 for it in pb.get(k, []):
                     print("  [%s] %s%s" % (k, it.get("name") or it.get("rule"), ": " + it["cmd"] if it.get("cmd") else (" - " + it["rule"] if it.get("name") and it.get("rule") else "")))
             return 0
