@@ -9,7 +9,7 @@ Read by the `investigate` skill when the ticket is a bug, before you write the p
  "repos_considered":[{"name":"Degreed|fe-workspace|degreed-coach-builder|degreed-assistant","status":"read|not_read","note":"why it is or is not on the request path"}],
  "evidence_sources":[{"name":"code|git history|release or deploy|observability logs|production data|route trace","status":"checked|not_checked","note":"why / what was tried"}],
  "dates":[{"what":"...","date":"YYYY-MM-DD","kind":"commit|release|deploy|ticket","evidence":"required for deploy"}],
- "bug":{"what":"...","cause":"...","confidence":"high|medium|low","where":[{"repo":"R","path":"p","line":1,"role":"..."}],
+ "bug":{"what":"...","cause":"...","confidence":"high|medium|low","decision":{"next":"fix|reproduce","why":"...","reproduce":{"steps":["exact request or screen, user, data"],"expect":"what you see if the cause is right, and what refutes it"}},"where":[{"repo":"R","path":"p","line":1,"role":"..."}],
         "origin":{"repo":"R","path":"p","line":1,"why":"the first place the wrong value/state is produced, and why nothing earlier is wrong"},
         "liveness":[{"path":"p","status":"alive|legacy|unreachable|unknown","static":"callers, route, screen, flag (cited)","runtime":"traffic per environment and window, or why not checked","note":"needed when legacy or unreachable"}],
         "competing_explanations":["..."],"regression":{"is_regression":"true|false","commit":"abc","previous_behaviour":"...","intent":"what that commit was meant to fix (its message)","checked":"if false: the recent history examined and why none of it explains the bug"},"impact":"..."},

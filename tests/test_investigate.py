@@ -145,7 +145,9 @@ def good(tmp_path):
         "bug": {"what": "usage rows no longer span the call", "cause": "one row at shutdown", "confidence": "medium", "where": [dict(ref, role="writer")],
                 "origin": dict(ref, why="the writer produces one row at shutdown, nothing earlier is wrong"),
                 "liveness": [{"path": "usage.py", "status": "alive", "static": "called by the voice shutdown hook (usage.py:2)", "runtime": "VOICE_USAGE logs seen in production last 7 days"}],
-                "competing_explanations": ["the report sums durations"], "regression": {"is_regression": True, "commit": "abc", "previous_behaviour": "one row per response", "intent": "post the usage once so the startup race cannot lose turns"}},
+                "competing_explanations": ["the report sums durations"],
+                "decision": {"next": "reproduce", "why": "the shutdown write is read, but nothing shows the report uses it", "reproduce": {"steps": ["run a 394 s voice session on the main stack", "open the usage report"], "expect": "one row, not per-turn rows; per-turn rows refute the cause"}},
+                "regression": {"is_regression": True, "commit": "abc", "previous_behaviour": "one row per response", "intent": "post the usage once so the startup race cannot lose turns"}},
         "failure_modes": [{"text": "a failed shutdown post loses the session", "status": "possible", "evidence": [ref]}],
         "solution": {"options": [{"name": "restore per-turn rows", "summary": "s", "trade_offs": "t", "risks": "r", "first_test": "a 394 s session spans 394 s", "layer": "origin", "restores_previous": True,
                                   "restores": "re-applies the per-response write from commit 37d513c30", "reintroduces": "register the writer before the session starts so early turns are not missed"},
@@ -157,6 +159,16 @@ def good(tmp_path):
 
 def lint(p, tmp_path):
     return inv.lint_proposal(p, {"svc": str(tmp_path / "svc")}, sw._check_ref)
+
+
+def test_a_high_confidence_cause_may_go_straight_to_a_fix_and_the_proposal_says_so(tmp_path):
+    p = good(tmp_path)
+    p["bug"].update(confidence="high", decision={"next": "fix", "why": "the writer is read, the report reads it, and a test shows it"})
+    assert not any("decision" in x for x in lint(p, tmp_path))
+    md = inv.render(p)
+    assert "**Next step:** fix." in md and "worktree from the latest main" in md
+    q = good(tmp_path)
+    assert "reproduce on main first" in inv.render(q) and "1. run a 394 s voice session on the main stack" in inv.render(q)
 
 
 def test_a_complete_proposal_is_accepted_and_renders(tmp_path):
@@ -179,6 +191,11 @@ def test_a_complete_proposal_is_accepted_and_renders(tmp_path):
     (lambda p: p["dates"].append({"what": "x", "date": "2026-10-21", "kind": "production"}), "needs kind"),
     (lambda p: p["bug"].update(confidence="high") or p["findings"][0].update(how_sure=3), "confidence is high"),
     (lambda p: p["bug"].pop("competing_explanations"), "no competing explanation"),
+    (lambda p: p["bug"].pop("decision"), "bug.decision is missing"),
+    (lambda p: p["bug"]["decision"].update(next="fix"), "only a high confidence cause goes straight"),
+    (lambda p: p["bug"]["decision"].pop("reproduce"), "reproduce.steps"),
+    (lambda p: p["bug"]["decision"]["reproduce"].update(expect=""), "reproduce.expect"),
+    (lambda p: p["bug"]["decision"].update(next="maybe"), "next must be fix or reproduce"),
     (lambda p: p["bug"].pop("where"), "bug.where"),
     (lambda p: p["bug"]["regression"].pop("previous_behaviour"), "what the code did before"),
     (lambda p: p.pop("failure_modes"), "no failure-mode scan"),

@@ -224,6 +224,28 @@ def _refs(items, where, roots, check_ref) -> list:
 LIVE_STATUS = ("alive", "legacy", "unreachable", "unknown")
 
 
+def lint_decision(bug: dict) -> list:
+    """What happens after the cause: a high confidence cause goes straight to a worktree and a fix; anything less is reproduced on main first."""
+    d = bug.get("decision")
+    if not isinstance(d, dict):
+        return ["bug.decision is missing: say what happens next, fix (the code proves the cause, high confidence) or reproduce (it does not: reproduce on main first)"]
+    p = []
+    if d.get("next") not in ("fix", "reproduce"):
+        p.append("bug.decision.next must be fix or reproduce")
+    if not (d.get("why") or "").strip():
+        p.append("bug.decision.why: say why the code does, or does not, prove the cause")
+    if d.get("next") == "fix" and bug.get("confidence") != "high":
+        p.append("bug.decision.next is fix but the confidence is %s: only a high confidence cause goes straight to a worktree and a fix; otherwise reproduce on main first" % bug.get("confidence"))
+    if d.get("next") == "reproduce":
+        rp = d.get("reproduce") if isinstance(d.get("reproduce"), dict) else {}
+        steps = rp.get("steps")
+        if not (isinstance(steps, list) and steps and all(str(x).strip() for x in steps)):
+            p.append("bug.decision.reproduce.steps: list the exact steps (request, screen, user, data) to reproduce it on main")
+        if not (rp.get("expect") or "").strip():
+            p.append("bug.decision.reproduce.expect: say what you expect to see if the cause is right (and what refutes it)")
+    return p
+
+
 def lint_liveness(bug: dict) -> list:
     """Code found is not code in use. For the origin and every place the bug is named, say whether it is really reached: statically (who calls it, which route, which
     screen, which flag) and at run time (traffic in an environment, or why it could not be checked). Legacy or unreachable code needs a note on why the bug still matters."""
@@ -311,6 +333,7 @@ def lint_proposal(r: dict, roots: dict, check_ref) -> list:
     else:
         p += _refs([org], "bug.origin", roots, check_ref)
     p += lint_liveness(bug)
+    p += lint_decision(bug)
     reg = bug.get("regression") or {}
     if not isinstance(reg.get("is_regression"), bool):
         p.append("bug.regression.is_regression must be true or false: most bugs are caused by a recent change, so say whether one did (shipwright lookup suspects FILES shows the "
@@ -550,6 +573,12 @@ def render(r: dict) -> str:
         L += ["", "### Dates"] + ["- %s: %s (%s)%s" % (d.get("what"), d.get("date"), d.get("kind"), ", " + d["evidence"] if d.get("evidence") else "") for d in r["dates"]]
     b = r.get("bug") or {}
     L += ["", "## Bug proposal", "", "**What:** %s" % b.get("what"), "", "**Cause (%s confidence):** %s" % (b.get("confidence"), b.get("cause"))]
+    dec = b.get("decision") or {}
+    if dec.get("next") == "fix":
+        L += ["", "**Next step:** fix. %s Create a worktree from the latest main, fix it, and stop with the local test." % dec.get("why", "")]
+    elif dec.get("next") == "reproduce":
+        rp = dec.get("reproduce") or {}
+        L += ["", "**Next step:** reproduce on main first. %s" % dec.get("why", "")] + ["%d. %s" % (i, x) for i, x in enumerate(rp.get("steps") or [], 1)] + ["Expect: %s" % rp.get("expect", "")]
     L += ["", "**Where:**"] + ["- %s:%s%s %s" % (w.get("repo"), w.get("path"), ":%s" % w["line"] if w.get("line") else "", w.get("role", "")) for w in b.get("where") or []]
     if b.get("competing_explanations"):
         L += ["", "**Competing explanations:**"] + ["- %s" % c for c in b["competing_explanations"]]
