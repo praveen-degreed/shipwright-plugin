@@ -297,7 +297,7 @@ def _color(v):
     return None
 
 
-def design_compare(expected: dict, actual: dict, tol_px: float = 1.0, tol_color: int = 0, tol_pixel_pct: float = None) -> dict:
+def design_compare(expected: dict, actual: dict, tol_px: float = 1.0, tol_color: int = 0) -> dict:
     """Design (Figma values) against what the browser computed, per component and property, within a stated tolerance.
     This is the measurable meaning of 'matches the design': numbers and colours within tolerance, not a promise about every pixel."""
     results, missing = [], []
@@ -324,10 +324,6 @@ def design_compare(expected: dict, actual: dict, tol_px: float = 1.0, tol_color:
                 norm = lambda x: re.sub(r"\s+", " ", str(x).split(",")[0].strip().strip("\"'")).lower()  # noqa: E731
                 row.update(ok=norm(want) == norm(have))
             results.append(row)
-        if comp.get("max_pixel_diff_pct") is not None:
-            have = act.get("pixel_diff_pct")
-            ok = have is not None and have <= comp["max_pixel_diff_pct"]
-            results.append({"component": cid, "property": "pixel_diff_pct", "expected": "<= %s" % comp["max_pixel_diff_pct"], "actual": have, "ok": ok})
     failed = [r for r in results if not r["ok"]]
     return {"tolerance": {"px": tol_px, "color_channel": tol_color}, "environment": actual.get("environment") or {}, "results": results,
             "missing_components": missing, "summary": {"checked": len(results), "failed": len(failed) + len(missing)}}

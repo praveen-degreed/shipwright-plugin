@@ -994,19 +994,17 @@ def test_test_author_exists_and_the_chief_uses_the_repos_own_skills():
 
 # ---- design verification
 def test_design_compare_numbers_colours_tolerance_and_missing():
-    exp = {"components": [{"id": "btn", "props": {"font-size": "14px", "padding-left": "16px", "background-color": "#1a73e8", "font-family": "Inter, sans-serif"}, "max_pixel_diff_pct": 1.0},
+    exp = {"components": [{"id": "btn", "props": {"font-size": "14px", "padding-left": "16px", "background-color": "#1a73e8", "font-family": "Inter, sans-serif"}},
                           {"id": "card", "props": {"border-radius": "8px"}}]}
     act = {"environment": {"url": "http://localhost:4200", "viewport": "1440x900"},
-           "components": [{"id": "btn", "props": {"font-size": "14px", "padding-left": "16.5px", "background-color": "rgb(26, 115, 232)", "font-family": '"Inter", Arial'}, "pixel_diff_pct": 0.4}]}
+           "components": [{"id": "btn", "props": {"font-size": "14px", "padding-left": "16.5px", "background-color": "rgb(26, 115, 232)", "font-family": '"Inter", Arial'}}]}
     rep = sw.design_compare(exp, act, tol_px=1.0)
-    assert rep["summary"] == {"checked": 5, "failed": 1} and rep["missing_components"] == ["card"]  # only the missing component fails
+    assert rep["summary"] == {"checked": 4, "failed": 1} and rep["missing_components"] == ["card"]  # only the missing component fails
     assert sw.design_compare(exp, act, tol_px=0.25)["summary"]["failed"] == 2  # 0.5px off is a mismatch under a tighter tolerance
     act["components"][0]["props"]["background-color"] = "#1a73e9"
     assert any(r["property"] == "background-color" and not r["ok"] for r in sw.design_compare(exp, act)["results"])
     act["components"][0]["props"].pop("font-size")
     assert any(r["property"] == "font-size" and not r["ok"] for r in sw.design_compare(exp, act)["results"])  # no value reported is a failure
-    act["components"][0]["pixel_diff_pct"] = 3.0
-    assert any(r["property"] == "pixel_diff_pct" and not r["ok"] for r in sw.design_compare(exp, act)["results"])
 
 
 def test_color_parsing_forms_agree():

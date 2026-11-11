@@ -1,6 +1,6 @@
 ---
 name: figma-verify
-description: Verify that a running UI matches its Figma design by measuring computed styles against Figma values within a stated tolerance, plus an optional pixel signal. Use for UI changes whose ticket has a Figma link.
+description: Verify that a running UI matches its Figma design by measuring computed styles against Figma values within a stated tolerance. Use for UI changes whose ticket has a Figma link.
 ---
 
 # Figma verify
