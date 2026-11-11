@@ -303,8 +303,7 @@ def test_ui_task_needs_every_criterion_verified_and_a_ux_review():
     t["surfaces"] = "s.json"
     t["plan_review"] = {"verdict": "pass"}
     t["criteria"]["text"] = "AC1: the chip shows\nAC2: the error is clear"
-    assert taskstate.phase(t)[0] == "access"  # arranged before anything is built
-    t["access"] = {"confirmed_by": "Pat", "env": "http://localhost:4200"}
+    assert not any("access" in x for x in taskstate.unmet(t))   # no access question: the person running it, on their own machine
     assert len([x for x in taskstate.unmet(t) if "browser" in x]) == 2 and any("UX review" in x for x in taskstate.unmet(t))
     assert taskstate.phase(t)[0] == "verify-ui"
     t["criteria_checks"] = {"1": {"result": "pass"}, "2": {"result": "fail"}}
@@ -662,14 +661,10 @@ def test_backend_task_is_verified_with_api_requests_and_needs_no_ux_review():
     t["surfaces"] = "s.json"
     t["plan_review"] = {"verdict": "pass"}
     t["criteria"]["text"] = "AC1: a 101-char topic returns 400"
-    assert taskstate.phase(t)[0] == "access"
-    t["access"] = {"confirmed_by": "Pat", "env": "https://staging"}
-    assert any("tested on the local stack before the PR" in x for x in taskstate.unmet(t))      # a backend change is tested locally; staging alone is not enough
-    t["access"] = {"confirmed_by": "Pat", "env": "local"}
     assert taskstate.phase(t)[0] == "verify-api" and "api-verifier" in taskstate.phase(t)[1]
-    assert not any("UX" in x or "local stack" in x for x in taskstate.unmet(t))
+    assert not any("UX" in x for x in taskstate.unmet(t))
     t["criteria_checks"] = {"1": {"result": "pass", "env": "https://staging"}}
-    assert any("not on the local stack" in x for x in taskstate.unmet(t))   # the access label says local, the check was made elsewhere
+    assert any("not on the local stack" in x for x in taskstate.unmet(t))   # the check must be made on the local stack
     t["criteria_checks"] = {"1": {"result": "pass", "env": "http://localhost:5000"}}
     t["blast_radius"] = {"file": "b.md", "level": 3}
     assert taskstate.unmet(t) == []
@@ -685,19 +680,16 @@ def test_access_is_arranged_by_a_named_human_without_credentials_or_production(t
     assert taskstate.find_task(tmp_path)[1]["access"]["confirmed_by"] == "Pat"
 
 
-def test_edits_are_refused_until_access_is_arranged_and_skip_is_the_humans(tmp_path):
+def test_edits_are_not_held_up_by_an_access_question(tmp_path):
     _cli(tmp_path, "task", "init", "PD-4", "--kind", "feature", "--verify", "api")
     (tmp_path / "plan.md").write_text("plan")
     _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass")
-    _cli(tmp_path, "task", "approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: x")
+    _cli(tmp_path, "task", "approve", "--criteria", "AC1: x")
     root, tt = taskstate.find_task(tmp_path)
     tt["surfaces"] = "s.json"
     taskstate.save(root, tt)
     ev = {"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / "src/a.py")}}
-    assert "access phase" in scope_hook.decide(ev)["hookSpecificOutput"]["permissionDecisionReason"]
-    assert _cli(tmp_path, "task", "skip-verify", "--reason", "x").returncode == 1
-    assert _cli(tmp_path, "task", "skip-verify", "--by", "Pat", "--reason", "copy change").returncode == 0
-    assert scope_hook.decide(ev) is None
+    assert scope_hook.decide(ev) is None                                                          # plan recorded, so the build is not held for an access answer
 
 
 def test_playbooks_set_the_verification_mode_per_repo():
@@ -1145,9 +1137,7 @@ def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
     assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: the limit is enforced").returncode == 1  # refused: no plan review yet
     assert run("plan-review", "--file", "plan.md", "--verdict", "pass").returncode == 0
     assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: the limit is enforced", "--scope", "backend/*", "--scope", "t.py").returncode == 0
-    assert phase() == "access"
-    assert run("access", "--by", "Pat", "--env", "http://localhost:8000", "--profile", "local").returncode == 0
-    assert phase() == "test-first"
+    assert phase() == "test-first"                                                              # no access phase in between
     assert run("repro-test", "t.py", "--run", "true").returncode == 1 and phase() == "test-first"  # a passing test proves nothing
     assert run("repro-test", "t.py", "--run", "false").returncode == 0 and phase() == "implement"
     assert run("gates").returncode == 0 and phase() == "verify-api"
@@ -1158,7 +1148,7 @@ def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
     assert run("review", "--verdict", "pass").returncode == 0 and phase() == "finish"
     assert run("done").returncode == 0 and phase() == "handoff"
     t = taskstate.find_task(repo)[1]
-    assert t["status"] == "done" and t["access"]["confirmed_by"] == "Pat" and t["criteria"]["approved_by"] == "Pat"
+    assert t["status"] == "done" and t["criteria"]["approved_by"] == "Pat"
 
 
 def test_task_init_refuses_a_flag_as_the_ticket_key(tmp_path):
@@ -1215,7 +1205,6 @@ def test_small_tier_is_the_humans_call_and_drops_only_the_plan_review(tmp_path):
     assert t["tier"] == "small" and t["tier_set_by"] == "Pat"
     assert not any("plan has not been reviewed" in x for x in taskstate.unmet(t))
     assert any("surface map" in x for x in taskstate.unmet(t)) and any("blast-radius" in x for x in taskstate.unmet(t))  # everything else still applies
-    assert any("access" in x for x in taskstate.unmet(t))
     assert run("tier", "--tier", "standard").returncode == 0  # going back to full verification needs no justification
 
 
@@ -1261,6 +1250,7 @@ def test_other_prompts_do_not_start_a_delivery(tmp_path, monkeypatch):
     assert _hint("run `shipwright task show` and tell me the phase", tmp_path) is None  # a CLI command is not a request
     assert _hint("look at plugins/shipwright/scripts", tmp_path) is None  # a path is not a request
     assert _hint("/shipwright:ship PD-1", tmp_path) is None  # the skill itself is already starting
+    assert _hint("lets fix the shipwright plugin issues", tmp_path) is None  # talking about the plugin is not a request to deliver
 
 
 def test_a_driver_run_never_starts_a_second_delivery(tmp_path, monkeypatch):

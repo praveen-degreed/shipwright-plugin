@@ -144,8 +144,6 @@ def phase_block(rel: str, t: dict):
     c = t.get("criteria") or {}
     if not (c.get("text") and c.get("approved_by")):
         return "plan phase: the criteria are not approved yet, so no files may be edited (shipwright task approve)"
-    if verify_mode(t) and not (t.get("access") or {}).get("confirmed_by"):
-        return "access phase: ask the human which environment and test user the verification will use before building (shipwright task access)"
     if t.get("kind") == "bug" and not t.get("repro_test") and not is_test_path(rel):
         return "bug: write and record the failing test first (shipwright task repro-test); only test files may be edited until then"
     return None
@@ -154,7 +152,7 @@ def phase_block(rel: str, t: dict):
 def phase(t: dict) -> tuple:
     """(phase, what to trigger next). The one place that says which skill, agent or command belongs to each level."""
     if t.get("status") == "done":
-        return "handoff", "Summarise for the human. Open a draft PR only if they ask: `shipwright task pr --by NAME --title \"KEY: ...\"`."
+        return "handoff", "Done: the draft PR is open and the repo's review is fixed and pushed (shipwright:pr-review). Give the PR link, what was verified and what was not."
     if t.get("status") != "active":
         return "closed", ""
     c = t.get("criteria") or {}
@@ -169,9 +167,7 @@ def phase(t: dict) -> tuple:
     if verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed") and not (c.get("text") and c.get("approved_by")):
         return "plan", "Use the shipwright:plan skill and write the plan to a file; spawn the shipwright:plan-reviewer agent (fresh context, sees only the plan and the code it cites); fix its blocking findings; `shipwright task plan-review --file PLAN.md --verdict pass|findings_addressed`. Only then present the plan to the human."
     if not (c.get("text") and c.get("approved_by")):
-        return "plan", "Use the shipwright:plan skill; present the plan and criteria, stop for the human's approval, then `shipwright task approve --by NAME --criteria TEXT --scope GLOB`."
-    if verify_mode(t) and not (t.get("access") or {}).get("confirmed_by"):
-        return "access", "Run the shipwright:local-setup skill first (read-only machine checks, ask only for what is missing). Then ask the human, in one checkpoint (`shipwright checkpoint --kind access`), which environment (local, staging or a PR preview) and which test user the verification will use and whether the browser session is signed in. Never production. Record it with `shipwright task access --by NAME --env URL --profile NAME`."
+        return "plan", "Use the shipwright:plan skill; write the plan and the numbered criteria and record them, then go on (no stop, no approval): `shipwright task approve --criteria TEXT --scope GLOB`."
     if t.get("kind") == "bug" and not t.get("repro_test"):
         return "test-first", "Use the shipwright:implement skill step 2: write the failing test, watch it fail, `shipwright task repro-test PATH`."
     gates = t.get("gates") or {}
@@ -238,12 +234,6 @@ def verify_mode(t: dict) -> str:
 def ui_unmet(t: dict) -> list:
     mode = verify_mode(t)
     out = []
-    if not (t.get("access") or {}).get("confirmed_by"):
-        out.append("verification access has not been arranged with the human (shipwright task access --by NAME --env URL ...)")
-    env = ((t.get("access") or {}).get("env") or "").lower()
-    if mode in ("api", "full-stack") and (t.get("access") or {}).get("confirmed_by") and not re.match(r"(https?://)?(localhost|127\.0\.0\.1|local)\b", env):
-        out.append("a backend change is tested on the local stack before the PR; the verification environment is %r (shipwright:local-setup, then shipwright stack up, then record it with "
-                   "shipwright task access --env local; only the person can waive this: shipwright task skip-verify --by NAME --reason TEXT)" % env[:40])
     how = "in the browser" if mode in ("ui", "full-stack") else "with a real API request"
     items = criteria_items((t.get("criteria") or {}).get("text", ""))
     checks = t.get("criteria_checks") or {}

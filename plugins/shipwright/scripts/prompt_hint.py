@@ -40,10 +40,10 @@ def decide(event: dict):
     if SYSTEM_EVENT.search(prompt):
         return None  # a background-task notification is not the person asking for anything; its text may quote commands and ticket keys
     keys = list(dict.fromkeys(KEY.findall(prompt)))
-    if MENTION.search(COMMAND.sub("", prompt)):
+    if MENTION.search(COMMAND.sub("", prompt)) and (keys or prompt.lstrip().lower().startswith("shipwright")):   # talking about the plugin in passing is not a request
         what = ", ".join(keys) if keys else "the request in the prompt"
         return out("The user asked Shipwright to deliver %s. Do NOT just answer: invoke the `shipwright:ship` skill now (Skill tool, with the request as args) and run it end to end in this session "
-                   "as the chief. You may spawn subagents; ask the human in chat at each checkpoint. A ticket may be an epic, story, task or bug: the skill routes it. If no ticket key was "
+                   "as the chief. You may spawn subagents. Ask only the one batch of questions (at triage for a bug, at the start for a feature), then run to the draft PR. A ticket may be an epic, story, task or bug: the skill routes it. If no ticket key was "
                    "given, treat the request as a new feature with a working name and ask for the Jira key only if one exists." % what)
     if keys:
         return out("The prompt mentions ticket %s and there is no active Shipwright task. If the user wants it worked on (not just a question), use the shipwright:ship skill: "
