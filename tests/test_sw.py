@@ -1437,7 +1437,7 @@ def test_local_verify_reuses_a_running_stack_and_names_no_outside_repo():
     base_dir = ROOT / "plugins" / "shipwright"
     assert "shipwright:local-verify" in (base_dir / "agents" / "chief.md").read_text()  # the details moved into a skill loaded on demand
     lv = (base_dir / "skills" / "local-verify" / "SKILL.md").read_text()
-    assert "never use a token" in lv and "SHARED" in lv and "shipwright stack use" in lv and "shipwright stack up" in lv and "ai_native" not in lv and "acceptance_tools" not in lv
+    assert "never reads, prints or stores them" in lv and "SHARED" in lv and "shipwright stack use" in lv and "shipwright stack up" in lv and "ai_native" not in lv and "acceptance_tools" not in lv
 
 
 def test_conformance_rules_must_quote_the_cited_line(tmp_path):
