@@ -10,3 +10,4 @@ description: Shared last step of the bug and feature workflows: open the draft P
 3. **Fix the valid findings.** Check each finding against the code before acting on it, and drop the ones that do not hold. Commit, push to the same branch, and run the review once more.
 4. **Record it.** `shipwright task review --verdict findings_addressed|pass --file <review notes> --repo-review NAME`, then `shipwright task pr-update --push` to refresh the evidence in the PR.
 5. **Stop** with the PR link, what was verified, and what was not. Marking it ready and merging stay with the person; never merge, deploy, or push to a protected branch.
+6. **Afterwards,** once the PR is merged or closed, `shipwright worktree clean` shows the finished worktrees (merged or closed and pushed, no uncommitted changes) and `--yes` removes them and their local branches.

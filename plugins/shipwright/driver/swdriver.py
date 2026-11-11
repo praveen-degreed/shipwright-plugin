@@ -389,27 +389,10 @@ def repos_root() -> Path:
 
 
 def prepare_worktree(repo: str, key: str, run=subprocess.run) -> Path:
-    """A git worktree of the person's own clone for this ticket, on a new branch cut from the freshly fetched origin/main (never from whatever is checked out there).
-    The fetch only moves remote-tracking refs; the clone's own branch and files are not touched. Pushing stays with the guard: a protected branch is refused and a PR needs the person."""
-    clone = repos_root() / repo
-    if not (clone / ".git").exists():
-        raise ValueError("no clone of %s under %s: the work is done in a worktree of your own clone (set SHIPWRIGHT_REPOS_ROOT)" % (repo, repos_root()))
-    f = run(["git", "-C", str(clone), "fetch", "--quiet", "origin"], capture_output=True, text=True, timeout=600)
-    if f.returncode:
-        raise ValueError("could not fetch origin for %s, so main may be stale: %s" % (repo, (f.stderr or f.stdout).strip()[:200]))
-    base = next((b for b in ("origin/main", "origin/master") if run(["git", "-C", str(clone), "rev-parse", "--verify", "--quiet", b], capture_output=True, text=True).returncode == 0), "")
-    if not base:
-        raise ValueError("%s has no origin/main or origin/master after the fetch" % repo)
-    wt_root = Path(os.environ.get("SHIPWRIGHT_WORKTREE_ROOT") or repos_root() / "worktrees")
-    path = wt_root / ("%s-%s" % (key, repo.lower()))
-    branch = "shipwright/%s" % key
-    if path.exists():
-        raise ValueError("%s already exists: a worktree for %s was made before (remove it with git worktree remove, or continue in it)" % (path, key))
-    wt_root.mkdir(parents=True, exist_ok=True)
-    r = run(["git", "-C", str(clone), "worktree", "add", "-q", "-b", branch, str(path), base], capture_output=True, text=True)
-    if r.returncode:
-        raise ValueError("could not create the worktree (%s from %s): %s" % (branch, base, (r.stderr or r.stdout).strip()[:200]))
-    return path
+    """A git worktree of the person's own clone for this ticket, on a new branch cut from the freshly fetched origin/main (see scripts/worktree.py)."""
+    sys.path.insert(0, str(PLUGIN / "scripts"))
+    import worktree
+    return worktree.new(repo, key, run=run)
 
 
 def build_from(run_id: str, repo: str, by: str, text: str, max_budget_usd: float = 4.0, test_cmd: str = "", foreground: bool = True) -> dict:

@@ -1,0 +1,177 @@
+"""Worktrees for the work: make one from the latest main, list them, and clean the finished ones. Stdlib only.
+
+    shipwright worktree new KEY --repo NAME [--branch B]   fetch origin, then a worktree on a new branch cut from origin/main (default branch shipwright/KEY)
+    shipwright worktree list [--repo NAME]                 the worktrees under the worktree root, with branch, PR state and whether they have changes
+    shipwright worktree clean [--repo NAME] [--yes]        show the finished ones (PR merged, or closed and pushed; no uncommitted changes); --yes removes them and their local branches
+    shipwright worktree clean --checkouts [--yes]          the read-only investigation worktrees under $SHIPWRIGHT_HOME/checkouts (they are made again on demand)
+
+The person's own clones are under $SHIPWRIGHT_REPOS_ROOT (default ~/Degreed); worktrees go under $SHIPWRIGHT_WORKTREE_ROOT (default <repos root>/worktrees).
+Only worktrees under that root are ever listed or removed, never a clone, never one with uncommitted changes."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+def repos_root() -> Path:
+    return Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
+
+
+def worktree_root() -> Path:
+    return Path(os.environ.get("SHIPWRIGHT_WORKTREE_ROOT") or repos_root() / "worktrees")
+
+
+def _git(cwd, *args, run=subprocess.run, timeout=600):
+    return run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=timeout)
+
+
+def new(repo: str, key: str, branch: str = "", run=subprocess.run) -> Path:
+    """A worktree of the person's own clone for this ticket, on a new branch cut from the freshly fetched origin/main (never from whatever is checked out there).
+    The fetch only moves remote-tracking refs; the clone's own branch and files are not touched."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", repo or ""):
+        raise ValueError("--repo NAME (a repo name)")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", key or ""):
+        raise ValueError("a ticket key like PD-12345")
+    clone = repos_root() / repo
+    if not (clone / ".git").exists():
+        raise ValueError("no clone of %s under %s: the work is done in a worktree of your own clone (set SHIPWRIGHT_REPOS_ROOT)" % (repo, repos_root()))
+    f = _git(clone, "fetch", "--quiet", "origin", run=run)
+    if f.returncode:
+        raise ValueError("could not fetch origin for %s, so main may be stale: %s" % (repo, (f.stderr or f.stdout).strip()[:200]))
+    base = next((b for b in ("origin/main", "origin/master") if _git(clone, "rev-parse", "--verify", "--quiet", b, run=run).returncode == 0), "")
+    if not base:
+        raise ValueError("%s has no origin/main or origin/master after the fetch" % repo)
+    path = worktree_root() / ("%s-%s" % (key, repo.lower()))
+    branch = branch or "shipwright/%s" % key
+    if path.exists():
+        raise ValueError("%s already exists: a worktree for %s was made before (continue in it, or `shipwright worktree clean`)" % (path, key))
+    worktree_root().mkdir(parents=True, exist_ok=True)
+    r = _git(clone, "worktree", "add", "-q", "-b", branch, str(path), base, run=run)
+    if r.returncode:
+        raise ValueError("could not create the worktree (%s from %s): %s" % (branch, base, (r.stderr or r.stdout).strip()[:200]))
+    return path
+
+
+def _clones(repo: str = "") -> list:
+    root = repos_root()
+    if repo:
+        return [root / repo] if (root / repo / ".git").is_dir() else []
+    return sorted(p for p in root.iterdir() if (p / ".git").is_dir()) if root.is_dir() else []
+
+
+def _pr_state(clone: Path, branch: str, run=subprocess.run) -> str:
+    if not branch:
+        return ""
+    r = run(["gh", "pr", "list", "--head", branch, "--state", "all", "--json", "state", "-q", ".[0].state"], cwd=str(clone), capture_output=True, text=True, timeout=60)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def entries(repo: str = "", run=subprocess.run) -> list:
+    """The worktrees under the worktree root: path, repo, branch, PR state, uncommitted changes, whether the head is on a remote."""
+    out, wt_root = [], worktree_root().resolve()
+    for clone in _clones(repo):
+        txt = _git(clone, "worktree", "list", "--porcelain", run=run).stdout
+        for block in txt.split("\n\n"):
+            fields = dict(l.split(" ", 1) if " " in l else (l, "") for l in block.splitlines())
+            p = fields.get("worktree")
+            if not p:
+                continue
+            try:
+                Path(p).resolve().relative_to(wt_root)
+            except ValueError:
+                continue                                                      # not under the worktree root: never ours to list or remove
+            branch = fields.get("branch", "").replace("refs/heads/", "")
+            dirty = [l for l in _git(p, "status", "--porcelain", run=run).stdout.splitlines() if ".shipwright/" not in l]
+            pushed = bool(_git(p, "branch", "-r", "--contains", "HEAD", run=run).stdout.strip())
+            out.append({"path": p, "repo": clone.name, "clone": str(clone), "branch": branch, "pr": _pr_state(clone, branch, run=run), "dirty": len(dirty), "pushed": pushed})
+    return out
+
+
+def finished(e: dict) -> bool:
+    """A merged PR, or a closed one whose commits are on a remote; with no uncommitted changes."""
+    return e["branch"] != "" and e["dirty"] == 0 and (e["pr"] == "MERGED" or (e["pr"] == "CLOSED" and e["pushed"]))
+
+
+def clean(repo: str = "", yes: bool = False, run=subprocess.run) -> list:
+    done = []
+    for e in entries(repo, run=run):
+        if not finished(e):
+            continue
+        action = "would remove"
+        if yes:
+            r = _git(e["clone"], "worktree", "remove", e["path"], run=run)          # without --force: git itself refuses a worktree with changes
+            if r.returncode:
+                action = "kept (%s)" % (r.stderr or r.stdout).strip()[:80]
+            else:
+                _git(e["clone"], "branch", "-D", e["branch"], run=run)               # squash merges are not seen as merged by git
+                action = "removed"
+        done.append(dict(e, action=action))
+    return done
+
+
+def clean_checkouts(yes: bool = False, run=subprocess.run) -> list:
+    home = Path(os.environ.get("SHIPWRIGHT_HOME") or Path.home() / ".shipwright") / "checkouts"
+    out = []
+    for d in sorted(home.iterdir()) if home.is_dir() else []:
+        if not d.is_dir() or d.is_symlink():
+            continue
+        action = "would remove"
+        if yes:
+            if (d / ".git").is_file():                                           # a worktree of the person's clone: unregister it first
+                common = _git(d, "rev-parse", "--git-common-dir", run=run).stdout.strip()
+                if common:
+                    _git(Path(common).resolve().parent, "worktree", "remove", "--force", str(d), run=run)
+            if d.exists():
+                import shutil
+                shutil.rmtree(d, ignore_errors=True)
+            action = "removed"
+        out.append({"path": str(d), "action": action})
+    return out
+
+
+def main(a: list) -> int:
+    def arg(flag, default=""):
+        return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
+
+    sub = a[0] if a else ""
+    try:
+        if sub == "new":
+            print(new(arg("--repo"), a[1] if len(a) > 1 and not a[1].startswith("--") else "", arg("--branch")))
+            return 0
+        if sub == "list":
+            rows = entries(arg("--repo"))
+            for e in rows:
+                print("%-60s %-28s PR %-7s changes %d%s" % (e["path"].replace(str(Path.home()), "~"), e["branch"] or "(detached)", e["pr"] or "?", e["dirty"], "  ready to clean" if finished(e) else ""))
+            if not rows:
+                print("no worktrees under %s" % worktree_root())
+            return 0
+        if sub == "clean" and "--checkouts" in a:
+            rows = clean_checkouts("--yes" in a)
+            for r in rows:
+                print("%s  %s" % (r["action"], r["path"].replace(str(Path.home()), "~")))
+            if not rows:
+                print("no investigation worktrees")
+            return 0
+        if sub == "clean":
+            rows = clean(arg("--repo"), "--yes" in a)
+            for r in rows:
+                print("%s  %s  (%s, PR %s)" % (r["action"], r["path"].replace(str(Path.home()), "~"), r["branch"], r["pr"]))
+            if not rows:
+                print("nothing to clean: no worktree is finished (merged or closed and pushed, with no changes)")
+            elif "--yes" not in a:
+                print("run again with --yes to remove them")
+            return 0
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    print("usage: shipwright worktree new KEY --repo NAME [--branch B] | list [--repo NAME] | clean [--repo NAME] [--yes] | clean --checkouts [--yes]", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -50,6 +50,7 @@ shipwright-driver deliver KEY [--max-budget-usd N] [--background]
 shipwright-driver build RUN_ID --repo NAME --by "Your Name" --text "approval in your own words" [--max-budget-usd 4] [--test-cmd "..."]
 shipwright-driver answer RUN_ID --by "Your Name" --text "..."       # answer a checkpoint (plan, questions, access)
 ```
+**Worktrees:** `shipwright worktree new KEY --repo NAME` makes one from the latest main; `shipwright worktree clean [--yes]` removes the finished ones (merged PR, no changes); `clean --checkouts` removes the read-only investigation worktrees.
 **Watch and record:**
 ```
 shipwright-driver status RUN_ID | list | tail RUN_ID --follow | cost RUN_ID | stop RUN_ID

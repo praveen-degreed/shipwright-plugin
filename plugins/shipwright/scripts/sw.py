@@ -5,6 +5,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
+    shipwright worktree new KEY --repo NAME | list | clean [--yes]   a worktree from the latest main for the work, and removing the finished ones (merged PR, no changes)
     shipwright stack where|ls|status|up|down|rm       a full local environment through the team's local-stack tool (SHIPWRIGHT_LOCAL_STACK) (needs a named human; shared remote database)
     shipwright epic init|status|approve|next|set KEY   an epic's children, order and per-child state (the program view)
     shipwright task init [--ui]|triage|approve|repro-test|gates|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
@@ -1399,6 +1400,10 @@ def main(argv: list) -> int:
             return 0
         if a[:1] == ["delivery"]:
             return _delivery_cmd(a)
+        if a[:1] == ["worktree"]:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import worktree
+            return worktree.main(a[1:])
         if a[:1] == ["review-skills"]:
             if a[1:2] == ["set"] and len(a) >= 3:
                 csv = lambda f: [x for x in (_arg(a, f, "") or "").split(",") if x]   # noqa: E731

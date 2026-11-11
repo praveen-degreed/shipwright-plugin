@@ -7,7 +7,7 @@ description: Implement an approved plan in a git worktree cut from the latest ma
 
 Precondition: `shipwright task show` reports approved criteria (until then the hooks refuse edits). If not, go back to the plan skill.
 
-1. **Worktree:** one per task, always from the latest main: `git fetch origin`, then `git worktree add -b <branch> <path> origin/main`; never work on `main` or in the person's own checkout.
+1. **Worktree:** one per task, always from the latest main: `shipwright worktree new KEY --repo NAME`; never work on `main` or in the person's own checkout.
 2. **Failing test first.** Bug: the test that shows it, failing for the reason in the triage report. Feature: the acceptance test. Run it, see it fail, then `shipwright task repro-test PATH --run "<test command>"` (it refuses a test that already passes). A bug test that passes before the fix means the diagnosis is wrong: stop and return to triage. Skip only for what a test cannot cover (copy, config) and say so.
 3. **Build:** use the repo's own skills and agents the brief names (found with `shipwright capabilities --local`); the `test-author` agent writes tests. The scope hook denies edits outside the approved scope; ask the human to widen it, do not work around it.
 4. **Gates:** `shipwright task gates` records real exit codes; never claim a gate the command did not pass. A gate needing setup goes in a small script under the worktree's `.shipwright/` folder, not `/tmp` or the repo.
