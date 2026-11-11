@@ -14,6 +14,7 @@ A cause that survives a real attempt to disprove it is worth acting on. Do this 
    - **In use:** find the callers. Is it reachable, or a redirect, a removed route, a flag that is off?
    - **What was missed:** another caller or entry point, a second path with the same symptom, a contradicting instruction or configuration, data that makes the bad case impossible or more likely, a recent fix that may already cover it.
    - **Try to disprove it by running something** where it is cheap (an existing test, a small script), not by reasoning.
+   A claim is only refuted by what you ran or opened, and no objection is a valid result: say what you tried.
 3. **Give each claim a verdict:** `confirmed` (you saw it, with the line or output), `wrong` (say what is true instead, with evidence), or `unverified` (say what is missing). A doubt without evidence is `unverified`, never `wrong`.
 4. **Check the confidence.** It must not be high while a plausible cause is untraced or a key claim is `unverified`. Lower it if so, and say why.
 5. **Report** a table: claim, verdict, evidence (file:line or output), and then one line: the cause stands, the cause changed (say to what), or it is not established. If a key claim is `wrong`, go back to triage with the correction; do not carry on to a fix. Do not praise, and do not fix anything. An honest "I tried X and Y and found nothing" is a valid result.

@@ -11,8 +11,10 @@ executable code. One piece of executable code is copied: the local-stack tool, l
   Zero-Decision Rule from `implementation-readiness-standard.md`, the zoom-out standard from `zoom-out-standard.md`) and
   `skills/drift-check/SKILL.md` (from `skills/egm-drift-report/SKILL.md`), and `skills/understand/SKILL.md` with `agents/repo-mapper.md` (from
   `skills/egm-bootstrap/SKILL.md`: per-area contracts of interface, invariants and side effects, every entry cited, nothing inferred from
-  names, a read-only scout, leaves first).
-- Changes: for bootstrap, packs are scoped to a ticket's areas and stored outside the repo (no README files are written into repositories) and a
+  names, a read-only scout, leaves first), and `skills/feature/SKILL.md` (from `egm-brainstorm`: the drill questions, the lenses, critique first, alternatives with
+  rejection reasons; from `egm-draft`: every file listed, no code, nothing left to decide; from `egm-review` and `egm-review-loop`: fresh-context reviewers, a reviewer that fails did not review,
+  settled findings, two clean rounds or five rounds).
+- Changes: the interactive gates (readiness, per-section approval, resolve choices, handoff) are removed: the agent chooses the simplest fitting option and records it as an assumption, and the review loop runs with no human in it; for bootstrap, packs are scoped to a ticket's areas and stored outside the repo (no README files are written into repositories) and a
   checker verifies each cited symbol on disk; condensed and reworded; tied to Shipwright's plan approval, scope hook and acceptance criteria; the drift check compares
   the approved plan and criteria with the code, and a repo knowledge pack with the code.
 
@@ -22,8 +24,10 @@ executable code. One piece of executable code is copied: the local-stack tool, l
 - Adapted into: `skills/blast-radius/SKILL.md` (from `skills/blast-radius`: the "how sure are you" ladder and proving the one fact
   by running code), the test-first guardrails in `skills/implement/SKILL.md` (from `skills/tdd`), the proof-by-run rules in
   `agents/interrogator.md` (from `skills/interrogate`), and the principles added to the reviewer and implementer (from
-  `principle-prove-it-works` and `principle-fix-root-causes`).
-- Changes: removed Cursor-specific steps (arena, worktree fan-out, unslop); rewired to Shipwright's task state, CLI and agents.
+  `principle-prove-it-works` and `principle-fix-root-causes`), and `skills/feature/SKILL.md` (from `architect`: design it twice, the caller's usage first, the red flags, the rationale sections; from
+  `interrogate`: a finding survives only when a run proves it; from `show-me-your-work`: the append-only decision log; from `principle-sequence-verifiable-units`, `tdd`, `principle-attack-the-premise`,
+  `principle-subtract-before-you-add` and `in-your-own-words`).
+- Changes: removed Cursor-specific steps (arena, worktree fan-out, unslop, model names, the transcript audit); rewired to Shipwright's task state, CLI and agents; the decision log is kept under `.shipwright/` with no helper script.
 
 ## Ponytail (DietrichGebert/ponytail)
 - Source: https://github.com/DietrichGebert/ponytail, `skills/ponytail/SKILL.md` (read 2026-11-09)
