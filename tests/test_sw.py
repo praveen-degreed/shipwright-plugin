@@ -1367,6 +1367,7 @@ def _stack_env(tmp_path, monkeypatch):
     g("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "base")
     g("checkout", "-q", "-b", "fix/PD-1")
     monkeypatch.setenv("SHIPWRIGHT_LOCAL_STACK", str(sd))
+    monkeypatch.setenv("SHIPWRIGHT_STACK_ROOT", str(sd))
     monkeypatch.setenv("FAKE_STACK_LOG", str(tmp_path / "stack.log"))
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
     return sd, work, g
@@ -1427,7 +1428,8 @@ def test_stack_rm_needs_yes_and_a_missing_checkout_is_explained(tmp_path, monkey
     run = lambda *a, **e: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ, **e))  # noqa: E731
     assert run("stack", "rm", "pd-1").returncode == 1
     assert run("stack", "ls").returncode == 0 and "pd-1" in run("stack", "ls").stdout
-    assert run("stack", "where").stdout.strip() == str(sd)
+    w = run("stack", "where").stdout
+    assert "tool: %s" % sd in w and "root (clones and worktrees): %s" % sd in w
     r = run("stack", "ls", SHIPWRIGHT_LOCAL_STACK=str(tmp_path / "nowhere"), HOME=str(tmp_path / "nohome"))
     assert r.returncode == 1 and "no local-stack tool found" in r.stderr
 
@@ -1692,3 +1694,18 @@ def test_stack_use_switches_a_running_stack_to_the_task_branch_and_a_claim_sends
     assert r.returncode == 1 and "claimed" in r.stderr and "PD-9" in r.stderr and "stack up" in r.stderr    # a second feature at the same time needs its own stack
     assert run("stack", "release", "pd-1").returncode == 0
     assert run("stack", "use", "--approved-by", "Pat").returncode == 0
+
+
+def test_the_plugin_ships_the_local_stack_tool_and_keeps_its_state_outside_itself(tmp_path, monkeypatch):
+    monkeypatch.delenv("SHIPWRIGHT_LOCAL_STACK", raising=False)
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("SHIPWRIGHT_STACK_ROOT", raising=False)
+    plugin = ROOT / "plugins" / "shipwright"
+    assert sw.local_stack_dir() == plugin and (plugin / "tools" / "local-stack" / "stack.py").is_file()
+    assert sw.stack_root() == tmp_path / "home" / "local-stack" / "root" and not str(sw.stack_root()).startswith(str(plugin))   # clones and worktrees never go inside the plugin
+    tool = plugin / "tools" / "local-stack" / "stack.py"
+    env = dict(os.environ, SHIPWRIGHT_STACK_HOME=str(tmp_path / "state"), SHIPWRIGHT_STACK_ROOT=str(tmp_path / "root"))
+    r = subprocess.run([sys.executable, "-I", str(tool), "ls", "--json"], capture_output=True, text=True, env=env)
+    assert r.returncode == 0 and json.loads(r.stdout) == []                                # a clean state dir lists nothing and starts nothing
+    text = tool.read_text()
+    assert "ai_native" not in text and "ai-native" not in text and "AI_NATIVE" not in text  # no outside repo named

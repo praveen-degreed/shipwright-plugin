@@ -1,8 +1,8 @@
 # Third-party notices
 
-Shipwright adapts ideas and text structure from two open-source projects. Each adaptation is rewritten for Shipwright's
-workflow (our phases, hooks, CLI and playbooks); none is a verbatim copy of a whole skill. Read from the projects' own
-repositories on 2026-11-05; the files were reviewed by hand and contain no executable code.
+Shipwright adapts ideas and text structure from open-source projects (EGM, PStack, Ponytail below). Each adaptation is rewritten for
+Shipwright's workflow (our phases, hooks, CLI and playbooks); none is a verbatim copy of a whole skill, and those files contain no
+executable code. One piece of executable code is copied: the local-stack tool, listed last.
 
 ## Elephant-Goldfish Model (EGM)
 - Source: https://github.com/google/elephant-goldfish-model, commit 0dfb5bf (2026-11-04)
@@ -32,3 +32,9 @@ repositories on 2026-11-05; the files were reviewed by hand and contain no execu
 - Changes: paraphrased and shortened; dropped the always-on hooks, the lite/full/ultra levels and the "question the request" mode (a human decides in Shipwright); tied to Degreed's own rules (Central Package Management, existing projects).
 
 The MIT and Apache-2.0 license texts apply to the adapted portions; see the source repositories for the full texts.
+
+## Local stack tool (copied, with changes)
+- Files: `tools/local-stack/stack.py` and `tools/local-stack/shim/sitecustomize.py`.
+- Source: https://github.com/dfranklin07/ai_native, `tools/local-stack/`, last changed 7d4bdcc (2026-11-05). Author: David Franklin.
+- License: the source's plugin manifest declares MIT; its repository has no separate LICENSE file. The copy keeps that notice here.
+- Changes: the stack root and the state folder come from `SHIPWRIGHT_STACK_ROOT` and `SHIPWRIGHT_STACK_HOME` (defaults under `~/.shipwright/local-stack`) instead of the folder the file sits in; an optional legacy environment file path was replaced. Behaviour is otherwise unchanged. Reviewed before copying: it reads credentials only from the developer's own `.env`, `az` login and App Config, and puts them into child processes, never into output or state.

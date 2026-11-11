@@ -38,7 +38,7 @@ flowchart TB
 
   RT["Router route.py: class, steps, budget"]
   PB["Playbooks (4): fe-workspace, Degreed, degreed-coach-builder, degreed-assistant"]
-  EXT["External: Jira CLI, Figma, git/gh, local-stack, ai_native test skills"]
+  EXT["External: Jira CLI, Figma, git/gh, the team local-stack tool (SHIPWRIGHT_LOCAL_STACK)"]
 
   T --> H1 --> SK
   D --> CH
@@ -86,7 +86,7 @@ The router sets class and tier before any step is paid for. `small` is set by th
 | test-author | sonnet | + Edit, Write | Test-first |
 | implementer | sonnet | + Edit, Write | Implement |
 | api-verifier | sonnet | read-only + Bash | Verify API |
-| acceptance-verifier | sonnet | read-only + Bash | Acceptance via ai_native test skills |
+| acceptance-verifier | sonnet | read-only + Bash | Acceptance checks with real requests or a browser |
 | design-verifier | sonnet | read-only + Bash | Figma vs computed styles |
 | interrogator | sonnet | read-only + Bash | Standard-tier challenge of the change |
 

@@ -1,10 +1,10 @@
 # Local full-stack environment (setup notes, verified 2026-11-05)
 
-Shipwright's optional `local_env` provider is the team's `local-stack` tool (`tools/local-stack/stack.py`), found only through `SHIPWRIGHT_LOCAL_STACK`; Shipwright does not search for it and names no repo outside Degreed. These are the steps that were actually run to prepare a Mac for it, what each needs, and what only a person can do.
+Shipwright ships its own `local-stack` tool (`plugins/shipwright/tools/local-stack/stack.py`, a copy; see THIRD_PARTY_NOTICES.md) and never searches for another. Two environment variables place its files: `SHIPWRIGHT_STACK_ROOT` (the clones of the three repos and the stack worktrees, default `~/.shipwright/local-stack/root`) and `SHIPWRIGHT_STACK_HOME` (state, logs and the secrets cache, default `~/.shipwright/local-stack`); `SHIPWRIGHT_LOCAL_STACK` can still point at a different copy of the tool. To keep stacks you already started, set the two variables to the folders they use. These are the steps that were actually run to prepare a Mac for it, what each needs, and what only a person can do.
 The tool itself was read, not audited in full; its own verification table says text chat is proven and voice speech is not.
 
 ## What the tool expects
-- `ROOT/Degreed`, `ROOT/fe-workspace` and `ROOT/degreed-coach-builder` **inside** the local-stack folder (the clones are gitignored there). If your clones are siblings elsewhere, clone `local-stack folder` into its own folder and symlink them in, then add the three names to `.git/info/exclude` (the repo's `.gitignore` patterns have a trailing slash and do not match symlinks).
+- `ROOT/Degreed`, `ROOT/fe-workspace` and `ROOT/degreed-coach-builder` **inside** the stack root. If your clones are siblings elsewhere, symlink them into the stack root, then add the three names to `.git/info/exclude` (the repo's `.gitignore` patterns have a trailing slash and do not match symlinks).
 - A built frontend bundle in the primary Degreed clone (`trunk/Degreed.Web.vNext/scripts/deploy/dgapp/main.js`) for the fast `--fe shared` mode.
 - A shared Python venv at `degreed-coach-builder/venv` that can import uvicorn and fastapi.
 

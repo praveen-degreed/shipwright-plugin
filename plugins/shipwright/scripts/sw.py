@@ -924,13 +924,24 @@ STACK_LAYER = {"Degreed": "--dotnet", "fe-workspace": "--fe", "degreed-coach-bui
 
 
 def local_stack_dir():
-    """The folder that holds tools/local-stack/stack.py, as set by the person in $SHIPWRIGHT_LOCAL_STACK. No guessing: nothing is run from a place nobody named."""
+    """The folder that holds tools/local-stack/stack.py: the copy this plugin ships, unless the person points $SHIPWRIGHT_LOCAL_STACK at another."""
     c = os.environ.get("SHIPWRIGHT_LOCAL_STACK")
-    return Path(c) if c and (Path(c) / "tools" / "local-stack" / "stack.py").is_file() else None
+    for d in ([Path(c)] if c else [Path(__file__).resolve().parent.parent]):
+        if (d / "tools" / "local-stack" / "stack.py").is_file():
+            return d
+    return None
+
+
+def stack_root() -> Path:
+    """Where the stack tool keeps its clones of the three repos and its worktrees ($SHIPWRIGHT_STACK_ROOT); never inside the plugin, which is replaced on every update."""
+    return Path(os.environ.get("SHIPWRIGHT_STACK_ROOT") or (home() / "local-stack" / "root"))
 
 
 def _stack(stack_dir, args: list, run=subprocess.run, timeout=3600):
-    return run([sys.executable, "-I", str(Path(stack_dir) / "tools" / "local-stack" / "stack.py")] + args, cwd=str(stack_dir), capture_output=True, text=True, timeout=timeout)
+    root = stack_root()
+    root.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, SHIPWRIGHT_STACK_ROOT=str(root))
+    return run([sys.executable, "-I", str(Path(stack_dir) / "tools" / "local-stack" / "stack.py")] + args, cwd=str(root), capture_output=True, text=True, timeout=timeout, env=env)
 
 
 def _stack_prepare(t: dict, root, sd, ref_layer: str, run) -> tuple:
@@ -942,9 +953,9 @@ def _stack_prepare(t: dict, root, sd, ref_layer: str, run) -> tuple:
     dirty = [l for l in run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True).stdout.splitlines() if ".shipwright/" not in l]
     if dirty:
         raise ValueError("the task has uncommitted changes, and a stack checks out refs: commit them on the task branch first (nothing is pushed). Not committed: %s" % ", ".join(l[3:] for l in dirty[:4]))
-    primary = Path(sd) / repo
+    primary = stack_root() / repo
     if not (primary / ".git").exists():
-        raise ValueError("%s is not a clone inside the local-stack folder (link your clone there)" % primary)
+        raise ValueError("%s is not a clone: put (or link) your clone of %s there, the stack builds from it" % (primary, repo))
     ref = "shipwright/%s" % t["ticket"].lower()
     f = run(["git", "-C", str(primary.resolve()), "fetch", "-q", str(Path(root).resolve()), "+HEAD:refs/heads/%s" % ref], capture_output=True, text=True)
     if f.returncode != 0:
@@ -961,7 +972,7 @@ def stack_up(t: dict, root, name: str, by: str, db: str = "dev", ref_layer: str 
         raise ValueError("--db dev|staging")
     sd = (find or local_stack_dir)()
     if not sd:
-        raise ValueError("no local-stack tool found: set SHIPWRIGHT_LOCAL_STACK to the folder that holds tools/local-stack/stack.py (see docs/local-stack-setup.md)")
+        raise ValueError("no local-stack tool found (the plugin ships one under tools/local-stack; see docs/local-stack-setup.md)")
     repo, layer, ref = _stack_prepare(t, root, sd, ref_layer, run)
     r = _stack(sd, ["up", name, layer, ref, "--db", db], run)
     tail = (r.stdout + r.stderr).strip()[-600:]
@@ -1036,10 +1047,10 @@ def _stack_cmd(a: list) -> int:
     sub = a[1] if len(a) > 1 else ""
     sd = local_stack_dir()
     if sub == "where":
-        print(sd or "no local-stack checkout found (set SHIPWRIGHT_LOCAL_STACK to the folder that holds tools/local-stack/stack.py)")
+        print("tool: %s\nroot (clones and worktrees): %s" % (sd, stack_root()) if sd else "no local-stack tool found (this plugin ships one; $SHIPWRIGHT_LOCAL_STACK points at another)")
         return 0 if sd else 1
     if not sd:
-        raise ValueError("no local-stack tool found: set SHIPWRIGHT_LOCAL_STACK to the folder that holds tools/local-stack/stack.py (see docs/local-stack-setup.md)")
+        raise ValueError("no local-stack tool found (the plugin ships one under tools/local-stack; see docs/local-stack-setup.md)")
     if sub in ("ls", "status"):
         r = _stack(sd, ["ls", "--json"] if sub == "ls" else ["status"] + a[2:], timeout=120)
         print(r.stdout.strip() or r.stderr.strip())
