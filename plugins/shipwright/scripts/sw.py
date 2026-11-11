@@ -1039,6 +1039,49 @@ def stack_release(name: str, ticket: str = "") -> bool:
     return False
 
 
+def stack_main(ticket: str, by: str, db: str = "dev", run=subprocess.run, find=None) -> dict:
+    """A stack whose every layer is main, to reproduce a bug on the code as it is today, before any worktree exists. Reuses a running, answering main stack that no other ticket
+    has claimed; otherwise starts a new one (all layers default to main). The ticket claims it, so a fix being verified for another ticket is not switched under it."""
+    if not by:
+        raise ValueError("a local stack uses the developer's own credentials and the shared remote Dev or Staging database: pass --approved-by NAME (the human who allows it)")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,40}", ticket or ""):
+        raise ValueError("--ticket KEY (the ticket being reproduced)")
+    if db not in ("dev", "staging"):
+        raise ValueError("--db dev|staging")
+    sd = (find or local_stack_dir)()
+    if not sd:
+        raise ValueError("no local-stack tool found (the plugin ships one under tools/local-stack; see docs/local-stack-setup.md)")
+    claims = _claims()
+
+    def listing():
+        ls = _stack(sd, ["ls", "--json"], run, timeout=120)
+        try:
+            return json.loads(ls.stdout)
+        except ValueError:
+            raise ValueError("`stack ls --json` did not return a list: %s" % (ls.stderr or ls.stdout).strip()[-200:])
+
+    def on_main(r):
+        return all(v in ("main", "shared", "-", None) for v in (r.get("layers") or {}).values())
+    free = [r for r in listing() if r.get("running") and r.get("http") == 200 and on_main(r) and r.get("db") == db and claims.get(r["name"], {}).get("ticket", ticket) == ticket]
+    started = False
+    if free:
+        row = free[0]
+    else:
+        name = "main-%s" % ticket.lower()
+        r = _stack(sd, ["up", name, "--db", db], run)
+        if r.returncode not in (0, 2):
+            raise ValueError("stack up failed (exit %s): %s" % (r.returncode, (r.stdout + r.stderr).strip()[-400:]))
+        started = True
+        try:
+            row = next(x for x in listing() if x["name"] == name)
+        except StopIteration:
+            raise ValueError("the stack was created but `ls --json` does not list it")
+    claims[row["name"]] = {"ticket": ticket, "by": by, "at": int(__import__("time").time())}
+    _claims_file().parent.mkdir(parents=True, exist_ok=True)
+    _claims_file().write_text(json.dumps(claims, indent=2))
+    return {"name": row["name"], "url": row["url"], "db": row.get("db"), "started": started, "py_url": row.get("py_url")}
+
+
 def _stack_cmd(a: list) -> int:
     sub = a[1] if len(a) > 1 else ""
     sd = local_stack_dir()
@@ -1065,6 +1108,10 @@ def _stack_cmd(a: list) -> int:
         _tk().save(root, t)
         print("using the running stack %s: %s (shared %s database; its %s layer is now %s)\nrecorded in the task as access: %s" % (info["name"], info["url"], info["db"], info["layer"].lstrip("-"), info["ref"], t["access"]["profile"]))
         return 0
+    if sub == "main":
+        info = stack_main(_arg(a, "--ticket", ""), _arg(a, "--approved-by", ""), _arg(a, "--db", "dev"))
+        print("%s main stack %s: %s (shared %s database; claimed for %s, free it with `shipwright stack release %s`)" % ("started a new" if info["started"] else "using the running", info["name"], info["url"], info["db"], _arg(a, "--ticket", ""), info["name"]))
+        return 0
     if sub == "release" and len(a) >= 3:
         print("released %s" % a[2] if stack_release(a[2]) else "%s was not claimed" % a[2])
         return 0
@@ -1077,7 +1124,7 @@ def _stack_cmd(a: list) -> int:
         _tk().save(root, t)
         print("stack %s is up: %s (shared %s database%s)\nrecorded in the task as access: %s" % (info["name"], info["url"], info["db"], "; python layer DEGRADED, see `stack status`" if info["degraded"] else "", t["access"]["profile"]))
         return 0
-    raise ValueError("stack where|ls|status|use --approved-by NAME [--name N]|release NAME|up --approved-by NAME [--name N] [--db dev|staging]|down NAME|rm NAME --yes")
+    raise ValueError("stack where|ls|status|main --ticket KEY --approved-by NAME|use --approved-by NAME [--name N]|release NAME|up --approved-by NAME [--name N] [--db dev|staging]|down NAME|rm NAME --yes")
 
 
 def _tk():

@@ -1,6 +1,6 @@
 ---
 name: reproducer
-description: Reproduces a reported bug in a real browser (agent-browser) or through an API call or test, read-only by default, in a session a person signed in. Use after the root-cause report, with the environment and user chosen by the human.
+description: Reproduces a reported bug on the code as it is on main: against the running local stack (`shipwright stack main`), in a real browser (agent-browser) or through an API call or test, read-only by default, in a session a person signed in. Use when the proposal's `bug.decision.next` is `reproduce`, or after the root-cause report, with the environment and user chosen by the human.
 tools: Read, Grep, Glob, Bash
 disallowedTools: Write, Edit, NotebookEdit
 model: sonnet
@@ -12,6 +12,11 @@ record exactly what you saw. You never sign anyone in and you never change data 
 
 You are given: the ticket steps, the environment (URL, org, user NAME), the `agent-browser` session name a person signed in,
 `writes_approved` (yes/no), and an output folder.
+
+Reproducing on main (the proposal's `bug.decision.next` is `reproduce`): there is no worktree yet and none is wanted; the code under test is main as it is today.
+Run `shipwright stack main --ticket KEY --approved-by NAME` (the person named it): it reuses a running stack whose layers are all main and that no other ticket has claimed, or starts one, and prints
+its URL. Follow `bug.decision.reproduce.steps` exactly against that URL, and compare what you see with `bug.decision.reproduce.expect`. `reproduced` means the symptom appeared, so the cause is
+confirmed and the work moves on to a worktree and the fix; `not_reproduced` or `blocked` goes back to the cause analysis, not to a fix. Release the stack when you are done: `shipwright stack release NAME`.
 
 Rules:
 - Use the browser through `agent-browser` with the given session (`AGENT_BROWSER_SESSION=<name>`), starting with

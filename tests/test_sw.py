@@ -1341,7 +1341,10 @@ open(os.environ.get("FAKE_STACK_LOG", "/dev/null"), "a").write(" ".join(a) + "\\
 if a[0] == "up":
     sys.exit(int(os.environ.get("FAKE_STACK_EXIT", "0")))
 if a[:2] == ["ls", "--json"]:
-    print(json.dumps([{"name": "pd-1", "slot": 0, "url": "https://localhost:44300", "running": True, "http": 200, "db": "dev", "layers": {}, "py_url": None, "py": None, "worker": False}]))
+    rows = [{"name": "pd-1", "slot": 0, "url": "https://localhost:44300", "running": True, "http": 200, "db": "dev", "layers": {}, "py_url": None, "py": None, "worker": False}]
+    if "up main-pd-2" in open(os.environ.get("FAKE_STACK_LOG", "/dev/null")).read():      # a stack the plugin started shows up in the next listing
+        rows.append({"name": "main-pd-2", "slot": 1, "url": "https://localhost:44310", "running": True, "http": 200, "db": "dev", "layers": {"dotnet": "main"}, "py_url": None, "py": None, "worker": False})
+    print(json.dumps(rows))
 '''
 
 
@@ -1707,3 +1710,21 @@ def test_the_plugin_ships_the_local_stack_tool_and_keeps_its_state_outside_itsel
     assert r.returncode == 0 and json.loads(r.stdout) == []                                # a clean state dir lists nothing and starts nothing
     text = tool.read_text()
     assert "ai_native" not in text and "ai-native" not in text and "AI_NATIVE" not in text  # no outside repo named
+
+
+def test_stack_main_reuses_a_free_main_stack_and_a_claim_by_another_ticket_starts_its_own(tmp_path, monkeypatch):
+    sd, work, g = _stack_env(tmp_path, monkeypatch)
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ))  # noqa: E731
+    assert run("stack", "main", "--ticket", "PD-1").returncode == 1                      # a named human allows the shared database
+    r = run("stack", "main", "--ticket", "PD-1", "--approved-by", "Pat")
+    assert r.returncode == 0, r.stderr
+    assert "using the running main stack pd-1" in r.stdout and "https://localhost:44300" in r.stdout
+    log = (tmp_path / "stack.log").read_text().splitlines()
+    assert not any(c.startswith("up") or c.startswith("set") for c in log)              # nothing started or switched: no worktree exists yet, main is reproduced as it is
+    claims = json.loads((tmp_path / "home" / "stack-claims.json").read_text())
+    assert claims["pd-1"]["ticket"] == "PD-1"
+    r = run("stack", "main", "--ticket", "PD-2", "--approved-by", "Pat")                  # pd-1 is claimed by PD-1: a second bug gets a stack of its own, all layers main
+    assert r.returncode == 0, r.stderr
+    assert "started a new main stack main-pd-2" in r.stdout
+    assert "up main-pd-2 --db dev" in (tmp_path / "stack.log").read_text().splitlines()
+    assert run("stack", "main", "--ticket", "not a key!", "--approved-by", "Pat").returncode == 1
