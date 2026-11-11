@@ -350,7 +350,7 @@ def test_ui_agents_exist_with_the_safety_rules():
     assert "VERDICT: pass" in u and "WCAG" in u and "blocking" in u and "Figma" in u
 
 
-def test_pr_refuses_until_done_named_and_ticket_titled(tmp_path):
+def test_pr_opens_once_only_the_review_is_open_and_needs_a_person_and_a_ticket_title(tmp_path):
     t = _ok_task()
     calls = []
 
@@ -358,9 +358,12 @@ def test_pr_refuses_until_done_named_and_ticket_titled(tmp_path):
         calls.append(cmd[:3])
         return subprocess.CompletedProcess(cmd, 0, stdout="feat/x\n" if "rev-parse" in cmd else "https://pr/1", stderr="")
 
-    with pytest.raises(ValueError):
-        sw.open_draft_pr(t, tmp_path, "Pat", "PD-1: x", run=fake)  # not done
-    t["status"] = "done"
+    t["gates"] = {"unit": {"exit": 1}}
+    with pytest.raises(ValueError, match="only the review may be open"):
+        sw.open_draft_pr(t, tmp_path, "Pat", "PD-1: x", run=fake)  # a failing gate is not a review: not ready
+    t["gates"] = {"unit": {"exit": 0}}
+    t["review"] = {}
+    assert taskstate.unmet(t)                                                                  # only the review is open, so the PR may open and the review runs on it
     with pytest.raises(ValueError):
         sw.open_draft_pr(t, tmp_path, "", "PD-1: x", run=fake)
     with pytest.raises(ValueError):
@@ -371,7 +374,6 @@ def test_pr_refuses_until_done_named_and_ticket_titled(tmp_path):
 
 def test_pr_refuses_protected_branch(tmp_path):
     t = _ok_task()
-    t["status"] = "done"
     fake = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")  # noqa: E731
     with pytest.raises(ValueError):
         sw.open_draft_pr(t, tmp_path, "Pat", "PD-1: x", run=fake)
@@ -622,7 +624,7 @@ def test_task_init_loads_playbook_gates_and_pr_title_rule(tmp_path):
     assert "playbook degreed-assistant" in out.stdout and t["playbook"] == "degreed-assistant"
     assert "test" in t["gate_cmds"] and "test-file" not in t["gate_cmds"]  # a single-file command is not an automatic gate
     t["status"] = "done"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError):                                                                  # the title must start with the ticket key
         sw.open_draft_pr(t, repo, "Pat", "fix the thing", run=lambda c, **k: subprocess.CompletedProcess(c, 0, stdout="feat\n", stderr=""))
     assert "degreed-assistant" in _cli(repo, "playbook", "show").stdout
 

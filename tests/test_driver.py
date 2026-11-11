@@ -398,3 +398,16 @@ def test_release_is_an_allowed_observability_mode_and_the_datadog_tools_are_read
     assert tools and all(x.startswith("mcp__plugin_datadog_mcp__") for x in tools)
     for bad in ("create", "delete", "edit", "upsert", "recover", "submit", "write"):
         assert not any(bad in x for x in tools), bad                                  # nothing that changes Datadog is ever allowlisted
+
+
+def test_deliver_runs_a_bug_to_the_pr_with_one_set_of_triage_questions_and_nothing_else(env, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_ALLOWED_TOOLS", "x")
+    monkeypatch.delenv("SHIPWRIGHT_ALLOWED_TOOLS")
+    monkeypatch.setenv("FAKE_MODE", "plain")
+    with pytest.raises(ValueError):
+        drv.deliver("not a key")
+    run = drv.deliver("PD-9", max_budget_usd=2.0)
+    assert run["mode"] == "deliver" and run["ticket"] == "PD-9"
+    args = (drv.runs_dir() / run["id"] / "args.txt").read_text()
+    assert "PD-9" in args and "--kind questions" in args and "every question" in args.lower() and "--kind pr" in args   # one batch of questions at triage, then the PR
+    assert "Never merge, mark ready, deploy" in args and "no questions and no approvals" in args and "--max-budget-usd 2.0" in args

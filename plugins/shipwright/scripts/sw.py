@@ -841,11 +841,15 @@ def pr_update(t: dict, root, by: str, push: bool = False, run=subprocess.run) ->
 
 
 def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main", run=subprocess.run) -> str:
-    """Draft PR only: the task must be done and a named human must have asked for it."""
+    """Draft PR only. It opens once everything but the review is met (the repo's review runs on the PR, and its findings are fixed and pushed); done tasks may open one too."""
     if not approved_by:
-        raise ValueError("opening a PR needs --by NAME: the human who asked for it")
-    if t.get("status") != "done":
-        raise ValueError("the task is not done (shipwright task done)")
+        raise ValueError("opening a PR needs a person: --by NAME, or the current user")
+    if t.get("status") not in ("active", "done"):
+        raise ValueError("the task is %s: nothing to open a PR for" % t.get("status"))
+    review_only = ("no independent review recorded", "the repo's own review skill")
+    blocking = [u for u in _tk().unmet(t) if not u.startswith(review_only)]
+    if blocking:
+        raise ValueError("not ready for a PR yet, only the review may be open: %s" % "; ".join(blocking[:3]))
     if not title.startswith(t["ticket"]):
         raise ValueError("the title must start with the ticket key, e.g. '%s: ...'" % t["ticket"])
     pat = t.get("pr_title_pattern")

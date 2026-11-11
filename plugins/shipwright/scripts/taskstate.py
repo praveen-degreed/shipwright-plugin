@@ -72,7 +72,7 @@ def unmet(t: dict) -> list:
         out.append("a feature needs a research report, or the human's recorded decision to skip (shipwright task research REPORT.json)")
     c = t.get("criteria") or {}
     if not (c.get("text") and c.get("approved_by")):
-        out.append("the criteria have not been approved by a named person (shipwright task approve)")
+        out.append("the criteria have not been recorded (shipwright task approve --criteria ...)")
     elif routed_small(t) and not safe_scope(t.get("scope") or []):
         out.append("the light route holds only for a test or docs only scope: escalate (shipwright task route --escalate standard --reason TEXT)")
     if t.get("kind") == "bug" and not t.get("repro_test"):
