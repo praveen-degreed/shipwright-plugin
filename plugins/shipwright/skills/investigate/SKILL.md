@@ -1,6 +1,6 @@
 ---
 name: investigate
-description: Investigate a ticket autonomously and read-only, then stop at one report with findings, a bug proposal and a solution proposal (nothing is implemented). It checks out and reads the repos itself, looks things up instead of asking, and keeps questions for what only a person can answer. Use when asked to investigate, find the cause of, or propose a fix for a ticket, or when the driver runs `investigate KEY`.
+description: Investigate a feature, task or check request autonomously and read-only, then stop at one change proposal (nothing is implemented). Bugs use shipwright:triage. It checks out and reads the repos itself, looks things up instead of asking, and keeps questions for what only a person can answer. Use when asked to investigate, find the cause of, or propose a fix for a ticket, or when the driver runs `investigate KEY`.
 ---
 
 # Investigate and propose

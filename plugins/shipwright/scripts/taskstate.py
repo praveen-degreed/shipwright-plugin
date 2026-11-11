@@ -67,7 +67,7 @@ def unmet(t: dict) -> list:
         return []
     out = []
     if t.get("kind") == "bug" and not t.get("triage"):
-        out.append("a bug needs an accepted triage report (shipwright task triage REPORT.json)")
+        out.append("a bug needs a triage proposal (shipwright task triage PROPOSAL.md)")
     if t.get("research_needed") and not t.get("research"):
         out.append("a feature needs a research report, or the human's recorded decision to skip (shipwright task research REPORT.json)")
     c = t.get("criteria") or {}
@@ -136,7 +136,7 @@ def phase_block(rel: str, t: dict):
     if rel.startswith(".shipwright/"):
         return None
     if t.get("kind") == "bug" and not t.get("triage"):
-        return "triage phase: a bug is triaged before anything is edited (shipwright task triage REPORT.json)"
+        return "triage phase: a bug is triaged before anything is edited (shipwright task triage PROPOSAL.md)"
     if verify_mode(t) and not t.get("surfaces") and not (t.get("kind") == "bug" and not t.get("triage")) and not (t.get("research_needed") and not t.get("research")):
         return "surface-map phase: map what the ticket changes (surfaces, work items, open questions) before the plan (shipwright task surfaces)"
     if t.get("research_needed") and not t.get("research"):
@@ -161,7 +161,7 @@ def phase(t: dict) -> tuple:
     if t.get("kind") == "bug" and not t.get("triage"):
         if ((t.get("route") or {}).get("steps") or {}).get("triage") == "light":
             return "triage", "Light triage (route %s): no rca or claim-verify. Run the failing test as the ticket describes it and write a short triage.json (verdict, summary, the reproduction with its evidence, confidence medium or low), `shipwright triage check`, then `shipwright task triage REPORT.json`. If it does not reproduce, escalate: `shipwright task route --escalate standard --reason TEXT`." % t["route"].get("class")
-        return "triage", "Use the shipwright:triage skill (agent rca, skill claim-verify, agent reproducer; one batched Q&A with the human), then `shipwright task triage REPORT.json`."
+        return "triage", "Use the shipwright:triage skill (read main of the local repos, find the cause, recheck every claim, decide fix or reproduce first), then `shipwright task triage PROPOSAL.md`."
     if t.get("research_needed") and not t.get("research"):
         return "research", "Use the shipwright:research skill (researcher agent): what the code already offers, then open-source and paid options, validated; `shipwright research check`, then `shipwright task research REPORT.json`."
     if verify_mode(t) and not t.get("surfaces"):

@@ -519,6 +519,16 @@ def _task_cmd(a: list) -> int:
         if not by or not why:
             raise ValueError("skipping research is the human's call: --by NAME --reason TEXT")
         t["research"] = "skipped by %s: %s" % (by, why)
+    elif sub == "triage" and len(a) >= 3 and a[2].endswith(".md"):
+        try:
+            body = Path(a[2]).read_text()
+        except OSError as e:
+            raise ValueError("not a readable triage proposal: %s" % e)
+        if not body.strip():
+            raise ValueError("the triage proposal is empty")
+        if _arg(a, "--verdict", "") == "needs_data":
+            raise ValueError("verdict is needs_data: answer the open questions and reproduce first")
+        t["triage"] = str(Path(a[2]).resolve())
     elif sub == "triage" and len(a) >= 3:
         try:
             rep = json.loads(Path(a[2]).read_text())

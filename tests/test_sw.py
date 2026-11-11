@@ -1684,3 +1684,16 @@ def test_stack_main_reuses_a_free_main_stack_and_a_claim_by_another_ticket_start
     assert "started a new main stack main-pd-2" in r.stdout
     assert "up main-pd-2 --db dev" in (tmp_path / "stack.log").read_text().splitlines()
     assert run("stack", "main", "--ticket", "not a key!").returncode == 1
+
+
+def test_a_plain_markdown_triage_proposal_satisfies_the_bug_gate(tmp_path):
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
+    run("init", "PD-5", "--kind", "bug", "--scope", "src/*", "--gate", "ok=true")
+    assert any("triage proposal" in u for u in taskstate.unmet(taskstate.find_task(tmp_path)[1]))
+    (tmp_path / "empty.md").write_text("  \n")
+    assert run("triage", "empty.md").returncode == 1                                                  # an empty file is not a triage
+    (tmp_path / "proposal.md").write_text("# PD-5: proposal\nCause: the fill sends the browser id (high).\nNext: fix.\n")
+    assert run("triage", "proposal.md", "--verdict", "needs_data").returncode == 1                    # not triaged while data is missing
+    assert run("triage", "proposal.md").returncode == 0
+    t = taskstate.find_task(tmp_path)[1]
+    assert t["triage"].endswith("proposal.md") and not any("triage proposal" in u for u in taskstate.unmet(t))
