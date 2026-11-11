@@ -7,6 +7,8 @@ Status: `done` (built and checked), `partial`, `open` (nothing yet), `decision` 
 
 | Date | Request | Status | Where |
 |---|---|---|---|
+| 11-11 | Direction (user): "we are not building a Claude Code alternative; leverage its capabilities and organize them for our development" | decision | rule for every component: if Claude Code does it natively, use that and delete ours; keep only what is Degreed-specific organization (which repo skills and agents to call, playbooks, the review order, safety rules, Jira and Datadog context). Next: audit each part (driver, task state machine and gates, hooks, approvals, knowledge notes, epic mode, Slack bridge, cost tracking) against what Claude Code already provides, then keep, thin or drop each |
+| 11-11 | "do a little research on GitHub on how people built software factories" | open | background research agent started; output `docs/research/software-factories.md` (primary sources only, adopt/adapt/avoid, published numbers, a minimal epic-to-code flow) |
 | 11-11 | Carry the issues from the last-9-runs review (PD-137744 x4, PD-135551 x2, PD-137738 x2, persona x1; about $28) | open | the rows below, each from the run records |
 | 11-11 | Re-run one real task on 0.5.5 and watch: the skills path, the repo skills in the briefs, cost and minutes | open | earlier runs read skills from cached 0.3.0, 0.5.2 and 0.5.3, so they do not measure the current plugin |
 | 11-11 | Builds cost too much for small changes ($3.3 to $5.4, 125 to 150 tool calls) | open | the small-fix lane is in the prompt (0.5.4); measure whether it cuts tool calls and minutes |
