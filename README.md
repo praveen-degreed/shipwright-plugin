@@ -41,7 +41,7 @@ Needs: Python 3.9+ (standard library only, no install step); the Jira CLI (`jira
 ```
 shipwright-driver investigate PD-12345 [--ticket-file FILE] [--asof YYYY-MM-DD] [--observability none|staging|production] [--max-budget-usd N] [--background]
 ```
-**Build** the approved fix, in an isolated local copy of the repo (no remote, nothing can be pushed):
+**Build** the approved fix in a git worktree of your own clone, always cut from the latest `origin/main` (fetched first; your clone's branch and files are not touched; pushing and the PR stay with you):
 ```
 shipwright-driver build RUN_ID --repo NAME --by "Your Name" --text "approval in your own words" [--max-budget-usd 4] [--test-cmd "..."]
 shipwright-driver answer RUN_ID --by "Your Name" --text "..."       # answer a checkpoint (plan, questions, access)

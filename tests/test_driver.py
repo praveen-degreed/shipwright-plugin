@@ -280,37 +280,54 @@ def _prepared_investigation(env, monkeypatch, key="PD-7", checkpoint_kind="propo
     """A finished investigation waiting at its proposal, with its proposal file and a checkout of one repo."""
     import subprocess as sp
     monkeypatch.setenv("FAKE_MODE", "plain")
-    for var in ("SHIPWRIGHT_ALLOWED_TOOLS", "SHIPWRIGHT_REPOS_ROOT"):      # build_from sets these in the process: have pytest put them back afterwards
-        monkeypatch.setenv(var, "x")
-        monkeypatch.delenv(var)
+    monkeypatch.setenv("SHIPWRIGHT_ALLOWED_TOOLS", "x")      # build_from sets this in the process: have pytest put it back afterwards
+    monkeypatch.delenv("SHIPWRIGHT_ALLOWED_TOOLS")
     run = drv.new_run("Investigate Jira ticket %s on your own" % key, str(env), dict(drv.DEFAULT_LIMITS))
     run.update({"mode": "investigate", "ticket": key, "status": status, "checkpoint": {"kind": checkpoint_kind, "title": "%s: proposal" % key, "body": "x"}})
     drv.save_meta(run)
     inv = drv.home() / "investigations" / key
     inv.mkdir(parents=True)
     (inv / "proposal.md").write_text("# proposal\n")
-    co = drv.home() / "checkouts" / "Repo"
-    co.mkdir(parents=True)
-    for c in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]):
-        sp.run(["git"] + c, cwd=co, check=True)
-    sp.run(["git", "remote", "add", "origin", "https://example.invalid/x.git"], cwd=co, check=True)
+    g = lambda cwd, *c: sp.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *c], cwd=cwd, check=True, capture_output=True)  # noqa: E731
+    origin, repos = env / "origin.git", env / "repos"
+    repos.mkdir()
+    sp.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    g(repos, "clone", "-q", str(origin), "Repo")
+    clone = repos / "Repo"
+    (clone / "a.txt").write_text("one")
+    g(clone, "add", "-A")
+    g(clone, "commit", "-qm", "base")
+    g(clone, "push", "-q", "origin", "HEAD:main")
+    g(clone, "checkout", "-q", "-b", "my-own-feature")                      # the person's clone is on some other branch
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(repos))
+    monkeypatch.delenv("SHIPWRIGHT_WORKTREE_ROOT", raising=False)
     return run
 
 
-def test_build_carries_an_approved_proposal_into_an_isolated_local_copy(env, monkeypatch):
+def test_build_works_in_a_worktree_cut_from_the_latest_main_of_the_persons_own_clone(env, monkeypatch):
+    import subprocess as sp
     src = _prepared_investigation(env, monkeypatch)
+    clone = env / "repos" / "Repo"
+    other = env / "other"                                                                                              # someone else pushes to main after the clone was last fetched
+    sp.run(["git", "clone", "-q", str(env / "origin.git"), str(other)], check=True)
+    (other / "newer.txt").write_text("two")
+    for c in (["add", "-A"], ["commit", "-qm", "newer main"], ["push", "-q", "origin", "HEAD:main"]):
+        sp.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *c], cwd=other, check=True, capture_output=True)
     built = drv.build_from(src["id"], "Repo", "alice", "approved, option A only", max_budget_usd=3.0)
-    copy = drv.home() / "build" / "PD-7" / "Repo"
-    assert built["mode"] == "build" and built["ticket"] == "PD-7" and built["built_from"] == src["id"] and built["cwd"] == str(copy.resolve())
-    assert subprocess.run(["git", "remote"], cwd=copy, capture_output=True, text=True).stdout.strip() == ""            # nothing can be pushed
-    assert subprocess.run(["git", "branch", "--show-current"], cwd=copy, capture_output=True, text=True).stdout.strip() == "build/PD-7"
+    wt = env / "repos" / "worktrees" / "PD-7-repo"
+    assert built["mode"] == "build" and built["ticket"] == "PD-7" and built["built_from"] == src["id"] and built["cwd"] == str(wt.resolve())
+    assert (wt / "newer.txt").read_text() == "two"                                                                     # cut from the freshly fetched origin/main, not the stale or checked-out branch
+    assert sp.run(["git", "branch", "--show-current"], cwd=wt, capture_output=True, text=True).stdout.strip() == "shipwright/PD-7"
+    assert sp.run(["git", "branch", "--show-current"], cwd=clone, capture_output=True, text=True).stdout.strip() == "my-own-feature"   # the person's clone is untouched
+    assert not (clone / "newer.txt").exists()
+    assert "worktree" in sp.run(["git", "worktree", "list"], cwd=clone, capture_output=True, text=True).stdout or str(wt.resolve()) in sp.run(["git", "worktree", "list"], cwd=clone, capture_output=True, text=True).stdout
     args = (drv.runs_dir() / built["id"] / "args.txt").read_text()
     assert "Edit" in args and "--max-budget-usd 3.0" in args
     after = drv.load(src["id"])                                                                                         # the approval is recorded verbatim on the investigation
     rec = json.loads((drv.runs_dir() / src["id"] / "answers.jsonl").read_text().splitlines()[-1])
     assert after["status"] == "done" and after["built_into"] == built["id"]
     assert rec["by"] == "alice" and rec["text"] == "approved, option A only" and rec["action"] == "approved for build"
-    assert (drv.home() / "build" / "PD-7" / "proposal.md").read_text() == "# proposal\n"
+    assert not (drv.home() / "build").exists()                                                                          # no isolated copy is made
 
 
 def test_build_refuses_without_words_wrong_state_approver_or_a_second_time(env, monkeypatch):
@@ -323,7 +340,7 @@ def test_build_refuses_without_words_wrong_state_approver_or_a_second_time(env, 
     with pytest.raises(ValueError):
         drv.build_from(src["id"], "Repo", "alice", "ok")
     monkeypatch.delenv("SHIPWRIGHT_APPROVERS")
-    with pytest.raises(ValueError, match="no checkout"):
+    with pytest.raises(ValueError, match="no clone of Missing"):
         drv.build_from(src["id"], "Missing", "alice", "ok")
     drv.build_from(src["id"], "Repo", "alice", "ok")
     with pytest.raises(ValueError):
