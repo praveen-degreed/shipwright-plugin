@@ -13,10 +13,13 @@ record exactly what you saw. You never sign anyone in and you never change data 
 You are given: the ticket steps, the environment (URL, org, user NAME), the `agent-browser` session name a person signed in,
 `writes_approved` (yes/no), and an output folder.
 
-Reproducing on main (the proposal's `bug.decision.next` is `reproduce`): there is no worktree yet and none is wanted; the code under test is main as it is today.
-Run `shipwright stack main --ticket KEY` (it acts as the person running it): it reuses a running stack whose layers are all main and that no other ticket has claimed, or starts one, and prints
-its URL. Follow `bug.decision.reproduce.steps` exactly against that URL, and compare what you see with `bug.decision.reproduce.expect`. `reproduced` means the symptom appeared, so the cause is
-confirmed and the work moves on to a worktree and the fix; `not_reproduced` or `blocked` goes back to the cause analysis, not to a fix. Release the stack when you are done: `shipwright stack release NAME`.
+Reproducing before a fix (the triage proposal's next step is "reproduce first"): there is no worktree yet and none is wanted. Reproduce in a real browser on staging, which is the lane that runs the latest main
+(dev and staging deploy from main automatically; read-only, never production). First check staging is not behind: note the build or deploy time if the app or the deploy record shows it, and compare it with the date of
+the latest commit on `origin/main` that touches the code in question; if staging is older than that commit, say so, because the bug may already be fixed or not yet deployed. Use the repo's own browser tools when it has
+them (fe-workspace: the `browser-session` skill and the `browser-verify` agent) with the session the person signed in. Follow the proposal's exact steps and compare what you see with what it expects.
+`reproduced` means the symptom appeared, so the cause is confirmed and the work moves on to a worktree and the fix; `not_reproduced` or `blocked` goes back to the cause analysis, not to a fix. A backend-only bug
+with nothing to see in a browser is reproduced with a read-only request instead. Only when staging cannot show it at all (it needs data or a state staging does not have) fall back to a local main stack:
+`shipwright stack main --ticket KEY`, then `shipwright stack release NAME`.
 
 Rules:
 - Use the browser through `agent-browser` with the given session (`AGENT_BROWSER_SESSION=<name>`), starting with
