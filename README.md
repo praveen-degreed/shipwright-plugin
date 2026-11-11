@@ -23,7 +23,7 @@ ticket  ->  investigate  ->  you decide  ->  plan + plan review  ->  you approve
 
 ## Status (honest)
 - **Proven on real tickets:** investigation (cause, history, claim check, proposal), the decision points, plan review, failing-test-first, gates, independent review, and one full cycle to a draft PR (see `docs/runs/PD-135551.md`).
-- **Not proven:** the UI/browser and end-to-end API stages, a real-model check for prompt changes, the benchmark, any use by someone other than the authors.
+- **Not proven:** the UI/browser and end-to-end API stages, a real-model check for prompt changes, any use by someone other than the authors.
 - **Measured so far:** 17 driver runs, $39.55 (`docs/usage-report.md`); an investigation costs about $1.4 to $3.4.
 - Open work: `TODO.md` (a requests log and the pending order).
 
@@ -64,7 +64,7 @@ In a normal Claude Code session: `/shipwright:ship KEY` (delivery) or ask to inv
 - **17 skills**, each with one job: the workflows `bug` and `feature` (separate, sharing skills and agents), the shared `pr-review`, `claim-verify` (recheck every claim of a triage), `investigate` (plus `bug-proposal.md` and `change-proposal.md` references), `triage`, `plan`, `implement`, `ship`, `epic`, `research`, `surface-map`, `blast-radius`, `drift-check`, `local-verify`, `figma-verify`, `learn`, `local-verify` (checks the machine before building and asks only for what is missing).
 - **14 agents**: `chief` (coordinator; layers talk through it, not to each other), `rca`, `reproducer`, `researcher`, `repo-mapper`, `plan-reviewer`, `implementer`, `test-author`, `independent-reviewer`, `interrogator`, and the verifiers `api-verifier`, `acceptance-verifier`, `design-verifier`, `ux-critic`.
 - **Hooks** (`plugins/shipwright/hooks/hooks.json`): `guard` and `scope` (allow or block a tool call, keep edits inside the approved scope), `finish_gate` (a task is not finished with unmet gates; a run must propose notes before it hands over), `session_start`, `prompt_hint`, `post_task`, and a check after any edit of a knowledge note.
-- **Tools with no model cost** the agents call instead of spending turns: `shipwright checkout`, `lookup release|commit|history|suspects`, `scout`, `trace routes|find` (the UI to .NET to Python chain, plus which fields a .NET send carries that the Python model does not declare), `capabilities`, `proposal check`, `knowledge check`, `task ...` (the state machine), `route` (the cost and risk decision), `bench`.
+- **Tools with no model cost** the agents call instead of spending turns: `shipwright checkout`, `lookup release|commit|history|suspects`, `scout`, `trace routes|find` (the UI to .NET to Python chain, plus which fields a .NET send carries that the Python model does not declare), `capabilities`, `proposal check`, `knowledge check`, `task ...` (the state machine), `route` (the cost and risk decision).
 - **Knowledge notes** (`plugins/shipwright/knowledge/`): short, sourced notes about how Degreed behaves across repos. A note is a lead to check against the code, never the answer. Each cited quote is verified against the code, and a note is flagged stale when the code it cites changed. Runs only *propose* notes; a person accepts them.
 - **Playbooks** for fe-workspace, Degreed, degreed-coach-builder and degreed-assistant.
 
@@ -83,7 +83,7 @@ In a normal Claude Code session: `/shipwright:ship KEY` (delivery) or ask to inv
 ```
 plugins/shipwright/     the plugin: skills/ agents/ hooks/ scripts/ driver/ bin/ knowledge/ playbooks/
   scripts/              sw.py (CLI entry), ticket.py, checks.py, profiles.py, common.py, taskstate.py, route.py,
-                        investigate.py, scout.py, routemap.py, contract.py, knowledge.py, capabilities.py, bench.py, hooks
+                        investigate.py, scout.py, routemap.py, contract.py, knowledge.py, capabilities.py, hooks
   driver/               swdriver.py (runs, checkpoints, build, outcome), Slack bridge, Jira listener
 tests/                  the test suite for the code (guard hook, driver, checkers, stack wrapper) and the hygiene scan
 docs/                   design, architecture diagrams, audits, retrospectives, plans, usage report, run records

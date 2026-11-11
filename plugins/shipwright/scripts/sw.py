@@ -18,7 +18,6 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
     shipwright route --kind K --text TICKET.md    the decision layer: which steps this ticket needs (also: task init --route FILE, task route --escalate CLASS --reason T)
-    shipwright bench cases|score|run              judge the investigation on merged fixes it was not tuned on (cases and score are free; run costs money)
     shipwright capabilities [--match KEY|FILE] [--local]   the agents and skills each repo carries in its own .claude, found at run time, matched to a ticket
     shipwright scout KEY|--ticket FILE            a deterministic first pass over the checkouts: ranked files, lines, history, routes (no model calls)
     shipwright checkout NAME|search TERM, lookup release|history|before ..., proposal check FILE   autonomous investigation: read-only checkouts, lookups, the proposal checker
@@ -1434,10 +1433,6 @@ def main(argv: list) -> int:
             return 0
         if a[:1] == ["delivery"]:
             return _delivery_cmd(a)
-        if a[:1] == ["bench"]:
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            import bench
-            return bench.main(a, find_repos)
         if a[:1] == ["review-skills"]:
             if a[1:2] == ["set"] and len(a) >= 3:
                 csv = lambda f: [x for x in (_arg(a, f, "") or "").split(",") if x]   # noqa: E731
