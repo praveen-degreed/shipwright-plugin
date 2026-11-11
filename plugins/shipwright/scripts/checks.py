@@ -113,68 +113,6 @@ def lint_report(r: dict, roots: dict) -> list:
 KINDS = ("existing", "open_source", "paid", "build")
 
 
-def lint_research(r: dict, roots: dict) -> list:
-    """A feature research report: what the code already offers, outside options, how each was validated, a recommendation."""
-    p = []
-    if not isinstance(r, dict):
-        return ["the report must be a JSON object"]
-    for f in ("ticket", "summary"):
-        if not r.get(f):
-            p.append("missing %r" % f)
-    current = r.get("current") or []
-    if not current:
-        p.append("'current' is empty: say what the code already offers, with file and line, before looking outside")
-    for i, c in enumerate(current):
-        if not c.get("what"):
-            p.append("current %d has no 'what'" % i)
-        p += _check_ref(c, roots, "current %d" % i)
-    cands = r.get("candidates") or []
-    names = set()
-    if len(cands) < 2:
-        p.append("compare at least two candidates (existing code, open source, paid, or build)")
-    for i, c in enumerate(cands):
-        where = "candidate %d" % i
-        if not c.get("name"):
-            p.append("%s has no name" % where)
-        names.add(c.get("name"))
-        if c.get("kind") not in KINDS:
-            p.append("%s: kind must be one of %s" % (where, ", ".join(KINDS)))
-        if c.get("kind") in ("open_source", "paid"):
-            if not str(c.get("source", "")).startswith("https://"):
-                p.append("%s: needs an https source (docs, registry or vendor page)" % where)
-            if not c.get("license_or_price"):
-                p.append("%s: needs the license (open source) or the price (paid), as the source states it" % where)
-            if not c.get("version_or_release"):
-                p.append("%s: needs the version or last release date" % where)
-        for f in ("fit", "risks"):
-            if not c.get(f):
-                p.append("%s: missing %r" % (where, f))
-        if c.get("notes") and not Path(os.path.expanduser(str(c["notes"]))).is_file():
-            p.append("%s: notes file %s does not exist" % (where, c["notes"]))
-        v = c.get("validation") or {}
-        if v.get("method") not in ("docs", "spike", "trial", "code_read"):
-            p.append("%s: validation.method must be docs, spike, trial or code_read" % where)
-        if not isinstance(v.get("how_sure"), int) or not 1 <= v["how_sure"] <= 5:
-            p.append("%s: validation.how_sure must be 1 to 5" % where)
-        elif v["how_sure"] >= 3 and v.get("method") == "docs" and v["how_sure"] > 3:
-            p.append("%s: reading docs alone cannot be above 3; run a spike or trial" % where)
-    rec = r.get("recommendation") or {}
-    if rec.get("choice") not in names:
-        p.append("recommendation.choice must name one of the candidates")
-    if not rec.get("reason"):
-        p.append("recommendation has no reason")
-    chosen = next((c for c in cands if c.get("name") == rec.get("choice")), {})
-    if chosen.get("kind") in ("open_source", "paid") and rec.get("needs_human_approval") is not True:
-        p.append("a new dependency or paid service must set recommendation.needs_human_approval to true")
-    if chosen.get("kind") == "paid" and not rec.get("cost_note"):
-        p.append("a paid option needs a cost_note (what it costs and who would pay)")
-    if isinstance(chosen.get("validation", {}).get("how_sure"), int) and chosen["validation"]["how_sure"] < 3 and not rec.get("unvalidated_flag"):
-        p.append("the recommended option is validated below level 3; validate it or set unvalidated_flag")
-    if not r.get("not_checked"):
-        p.append("list what was not checked (even if short)")
-    return p
-
-
 PLAYBOOK_LISTS = ("gates", "ci_only", "experts", "rules", "never")
 
 

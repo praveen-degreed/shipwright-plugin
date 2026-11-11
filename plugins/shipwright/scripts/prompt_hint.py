@@ -20,7 +20,7 @@ import taskstate  # noqa: E402
 KEY = re.compile(r"\b[A-Z][A-Z0-9]{1,9}-\d{1,7}\b")
 MENTION = re.compile(r"(?<![\w/.-])shipwright(?![\w/.-])", re.IGNORECASE)  # the word, not a path or a `shipwright task ...` command
 SYSTEM_EVENT = re.compile(r"\[SYSTEM NOTIFICATION|<task-notification>|<system-reminder>")
-COMMAND = re.compile(r"`?shipwright\s+(task|triage|epic|delivery|playbook|pack|surface|design-compare|conform|lesson|checkpoint|repos|profile|research)\b", re.IGNORECASE)
+COMMAND = re.compile(r"`?shipwright\s+(task|triage|epic|delivery|playbook|pack|surface|design-compare|conform|lesson|checkpoint|repos|profile)\b", re.IGNORECASE)
 
 
 def out(text: str) -> dict:

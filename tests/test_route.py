@@ -45,19 +45,19 @@ def test_ui_or_contract_in_a_test_ticket_is_not_light():
 def test_light_route_steps_and_budget():
     r = rt.decide("bug", H2H)
     s = r["steps"]
-    assert (s["triage"], s["rca"], s["claim_verifier"], s["plan_review"], s["interrogator"], s["review"], s["verify"]) == ("light", False, False, False, False, "light", "none")
+    assert (s["triage"], s["plan_review"], s["interrogator"], s["review"], s["verify"]) == ("light", False, False, "light", "none")
     assert r["tier"] == "small" and r["budget_usd"] < rt.BUDGET_USD["standard"] < rt.BUDGET_USD["high-risk"]
 
 
 def test_high_risk_runs_everything():
     s = rt.decide("bug", "permission check missing in the API")["steps"]
-    assert s["rca"] and s["claim_verifier"] and s["plan_review"] and s["interrogator"] and s["review"] == "full"
+    assert s["plan_review"] and s["interrogator"] and s["review"] == "full"
 
 
 def test_escalate_only_upwards_and_restores_full_steps():
     r = rt.decide("bug", H2H)
     e = rt.escalate(r, "standard", "a production file must change")
-    assert e["class"] == "standard" and e["tier"] == "standard" and e["steps"]["plan_review"] and e["steps"]["rca"]
+    assert e["class"] == "standard" and e["tier"] == "standard" and e["steps"]["plan_review"]
     assert "escalated to standard" in e["reasons"][-1]
     with pytest.raises(ValueError):
         rt.escalate(e, "trivial-safe", "x")
@@ -87,7 +87,7 @@ def test_init_applies_the_route(task):
     _, t = ts.find_task(task)
     assert t["route"]["class"] == "trivial-safe" and t["tier"] == "small" and t["tier_set_by"] == "router" and ts.verify_mode(t) == ""
     phase, how = ts.phase(t)
-    assert phase == "triage" and "Light triage" in how and "rca" in how
+    assert phase == "triage" and "Light triage" in how
 
 
 def test_router_small_refuses_a_production_scope(task):

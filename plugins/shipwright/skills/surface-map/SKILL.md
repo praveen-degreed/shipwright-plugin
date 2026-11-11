@@ -1,11 +1,11 @@
 ---
 name: surface-map
-description: Map a ticket to the surfaces it changes (frontend, API, database, tests, config), what already exists versus what is new, the work items with dependencies, and the open questions answered from code or handed to the human in one batch. Use after triage or research and before planning.
+description: Map a ticket to the surfaces it changes (frontend, API, database, tests, config), what already exists versus what is new, the work items with dependencies, and the open questions answered from code or handed to the human in one batch. Use after triage and before planning.
 ---
 
 # Surface map
 
-Input: the ticket and the triage or research report if any, read against main of the local repos.
+Input: the ticket and the triage report if any, read against main of the local repos.
 
 1. **Surfaces.** Every place the ticket changes, one entry each: `layer` (fe, api, db, test, config, docs, infra), `repo`, `path`, `change`
    (modify, create, delete), `why`, and a `cite` for anything that already exists. `modify` and `delete` must be existing files; `create` must be a new

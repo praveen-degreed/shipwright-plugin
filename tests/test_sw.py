@@ -456,66 +456,6 @@ def test_task_triage_rejects_needs_data_and_wrong_ticket(tmp_path):
     assert run("triage", str(r)).returncode == 0
 
 
-def _research(tmp_path):
-    (tmp_path / "a.py").write_text("x\n")
-    good = {"ticket": "PD-1", "summary": "s", "current": [{"repo": "r", "path": "a.py", "line": 1, "what": "util"}],
-            "candidates": [
-                {"name": "ours", "kind": "existing", "fit": "f", "risks": "r", "validation": {"method": "code_read", "how_sure": 3}},
-                {"name": "lib", "kind": "open_source", "source": "https://x.dev", "license_or_price": "MIT", "version_or_release": "2.1 (2026-09)",
-                 "fit": "f", "risks": "r", "validation": {"method": "spike", "how_sure": 4}}],
-            "recommendation": {"choice": "lib", "reason": "why", "needs_human_approval": True}, "not_checked": ["perf"]}
-    return good, {"r": tmp_path}
-
-
-def test_research_good_report_passes(tmp_path):
-    good, roots = _research(tmp_path)
-    assert sw.lint_research(good, roots) == []
-
-
-def test_research_rejects_weak_reports(tmp_path):
-    good, roots = _research(tmp_path)
-    import copy
-    for mutate, needle in [
-        (lambda r: r.update(current=[]), "current"),
-        (lambda r: r["current"][0].update(path="nope.py"), "does not exist"),
-        (lambda r: r.update(candidates=r["candidates"][:1]), "at least two"),
-        (lambda r: r["candidates"][1].update(source="http://x"), "https"),
-        (lambda r: r["candidates"][1].pop("license_or_price"), "license"),
-        (lambda r: r["candidates"][1]["validation"].update(method="docs", how_sure=4), "docs alone"),
-        (lambda r: r["recommendation"].update(needs_human_approval=False), "approval"),
-        (lambda r: r["recommendation"].update(choice="zzz"), "name one"),
-        (lambda r: r["candidates"][1].update(kind="paid"), "cost_note"),
-        (lambda r: r.pop("not_checked"), "not checked"),
-        (lambda r: r["candidates"][1].update(notes="/nope/n.md"), "notes file"),
-    ]:
-        r = copy.deepcopy(good)
-        mutate(r)
-        assert any(needle in x for x in sw.lint_research(r, roots)), needle
-
-
-def test_research_is_opt_in(tmp_path):
-    t = taskstate.new_task("PD-1", "feature", [], {})
-    assert taskstate.phase(t)[0] == "plan"  # routine feature: no research
-    assert not any("research" in x for x in taskstate.unmet(t))
-    t = taskstate.new_task("PD-1", "feature", [], {}, research_needed=True)
-    assert taskstate.phase(t)[0] == "research"
-    ev = {"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / "src/a.py")}}
-    taskstate.save(tmp_path, t)
-    assert "research" in scope_hook.decide(ev)["hookSpecificOutput"]["permissionDecisionReason"]
-    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
-    assert run("skip-research").returncode == 1
-    assert run("skip-research", "--by", "Pat", "--reason", "tiny").returncode == 0
-    assert taskstate.phase(taskstate.find_task(tmp_path)[1])[0] == "plan"
-
-
-def test_needs_research_flips_it_on_mid_task(tmp_path):
-    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
-    run("init", "PD-2", "--kind", "feature")
-    assert "phase: plan" in run("show").stdout
-    run("needs-research")
-    assert "phase: research" in run("show").stdout
-
-
 def _cli(tmp_path, *a, env=None):
     e = dict(os.environ, SHIPWRIGHT_HOME=str(tmp_path / "home"))
     return subprocess.run([sys.executable, str(SCRIPT), *a], cwd=tmp_path, capture_output=True, text=True, env=e)

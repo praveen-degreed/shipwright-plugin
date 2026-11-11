@@ -14,7 +14,7 @@ Read the chief's playbook, `../../agents/chief.md` (relative to this skill's fol
 the risk tier, cross-repo and epic delivery. Two things differ in an interactive session:
 - **Ask the human in chat, not through `shipwright checkpoint`.** At each human checkpoint (your questions, the plan, access, the PR), write it out clearly, batch the questions, and wait for their reply in this conversation.
   Ask only at triage, once, in one batch: a past decision whose intent you cannot tell, or a product, privacy or scope choice the code cannot answer. After that, no questions and no approvals: run to the draft PR, its review and the fixes, and stop at the PR.
-- **You may spawn subagents** (the workers: rca, repo-mapper, plan-reviewer, test-author, implementer, the verifiers, the reviewers). You coordinate and verify; you do not write the implementation yourself, and the hooks refuse edits in the wrong phase.
+- **You may spawn subagents** (the workers: repo-mapper, plan-reviewer, test-author, implementer, the verifiers, the reviewers). You coordinate and verify; you do not write the implementation yourself, and the hooks refuse edits in the wrong phase.
 
 ## 2. Start
 1. The request is in the arguments or the conversation: one or more tickets (epic, story, task, bug) or a plain description. Several tickets: deliver them one at a time in the order the human wants, or as an epic if they are children of one.

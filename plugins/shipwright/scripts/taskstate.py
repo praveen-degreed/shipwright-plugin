@@ -33,11 +33,11 @@ def save(root: Path, data: dict) -> None:
     f.write_text(json.dumps(data, indent=2))
 
 
-def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, research_needed: bool = False, verify: str = "") -> dict:
+def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, verify: str = "") -> dict:
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
-        "gates": {}, "review": {}, "repro_test": "", "verify": verify or ("ui" if ui else ""), "access": {}, "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "plan_review": {}, "figma": "", "design_check": {}, "tier": "standard", "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed, "route": {},
+        "gates": {}, "review": {}, "repro_test": "", "verify": verify or ("ui" if ui else ""), "access": {}, "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "plan_review": {}, "figma": "", "design_check": {}, "tier": "standard", "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "route": {},
     }
 
 
@@ -68,8 +68,6 @@ def unmet(t: dict) -> list:
     out = []
     if t.get("kind") == "bug" and not t.get("triage"):
         out.append("a bug needs a triage proposal (shipwright task triage PROPOSAL.md)")
-    if t.get("research_needed") and not t.get("research"):
-        out.append("a feature needs a research report, or the human's recorded decision to skip (shipwright task research REPORT.json)")
     c = t.get("criteria") or {}
     if not (c.get("text") and c.get("approved_by")):
         out.append("the criteria have not been recorded (shipwright task approve --criteria ...)")
@@ -137,10 +135,8 @@ def phase_block(rel: str, t: dict):
         return None
     if t.get("kind") == "bug" and not t.get("triage"):
         return "triage phase: a bug is triaged before anything is edited (shipwright task triage PROPOSAL.md)"
-    if verify_mode(t) and not t.get("surfaces") and not (t.get("kind") == "bug" and not t.get("triage")) and not (t.get("research_needed") and not t.get("research")):
+    if verify_mode(t) and not t.get("surfaces") and not (t.get("kind") == "bug" and not t.get("triage")):
         return "surface-map phase: map what the ticket changes (surfaces, work items, open questions) before the plan (shipwright task surfaces)"
-    if t.get("research_needed") and not t.get("research"):
-        return "research phase: a feature looks at what exists and at better options before it is planned (shipwright task research REPORT.json)"
     c = t.get("criteria") or {}
     if not (c.get("text") and c.get("approved_by")):
         return "plan phase: the criteria are not approved yet, so no files may be edited (shipwright task approve)"
@@ -160,8 +156,6 @@ def phase(t: dict) -> tuple:
         if ((t.get("route") or {}).get("steps") or {}).get("triage") == "light":
             return "triage", "Light triage (route %s): no rca or claim-verify. Run the failing test as the ticket describes it and write a short triage.json (verdict, summary, the reproduction with its evidence, confidence medium or low), `shipwright triage check`, then `shipwright task triage REPORT.json`. If it does not reproduce, escalate: `shipwright task route --escalate standard --reason TEXT`." % t["route"].get("class")
         return "triage", "Use the shipwright:triage skill (read main of the local repos, find the cause, recheck every claim, decide fix or reproduce first), then `shipwright task triage PROPOSAL.md`."
-    if t.get("research_needed") and not t.get("research"):
-        return "research", "Use the shipwright:research skill (researcher agent): what the code already offers, then open-source and paid options, validated; `shipwright research check`, then `shipwright task research REPORT.json`."
     if verify_mode(t) and not t.get("surfaces"):
         return "surface-map", "Use the shipwright:surface-map skill: which FE, API, DB and test surfaces the ticket changes, existing versus new, work items with dependencies, and open questions answered from code or handed to the human in one batch; `shipwright surface check FILE`, then `shipwright task surfaces --file FILE`."
     if verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed") and not (c.get("text") and c.get("approved_by")):

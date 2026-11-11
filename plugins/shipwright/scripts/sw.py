@@ -7,8 +7,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright stack where|ls|status|up|down|rm       a full local environment through the team's local-stack tool (SHIPWRIGHT_LOCAL_STACK) (needs a named human; shared remote database)
     shipwright epic init|status|approve|next|set KEY   an epic's children, order and per-child state (the program view)
-    shipwright task init [--ui] [--research]|needs-research|research|skip-research|triage|approve|repro-test|gates|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
-    shipwright research check REPORT.json         verify a feature research report (sources, validation, recommendation)
+    shipwright task init [--ui]|triage|approve|repro-test|gates|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright checkpoint --kind questions|plan|pr|blocked|access --title T --body-file F   hand a decision to the human (driver runs: the run stops here)
     shipwright pack check|status PACK.json         a cited repo knowledge pack (symbols verified near the cited line); status shows staleness
     shipwright surface check FILE.json            a ticket's surfaces, work items and open questions, citations verified
@@ -41,7 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATUS, CONFIDENCE, SECRET_WORDS, NAME_RE, home)  # noqa: E402,F401
 from ticket import (MAX_COMMENTS, USEFUL_FIELD, SECTION_HEADS, MAX_FIELD_CHARS, adf_to_text, _text, jira_field_names, parse_ticket, _section, steps_to_reproduce, render_ticket_md, route_for, _jira_login, _NoRedirect, download_attachments, fetch_ticket, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES)  # noqa: E402,F401
-from checks import (_safe_rel, _check_ref, lint_report, KINDS, lint_research, PLAYBOOK_LISTS, lint_playbook, playbook_warnings, _symbol_near, lint_pack, pack_status, SURFACE_LAYERS, lint_surfaces)  # noqa: E402,F401
+from checks import (_safe_rel, _check_ref, lint_report, KINDS, PLAYBOOK_LISTS, lint_playbook, playbook_warnings, _symbol_near, lint_pack, pack_status, SURFACE_LAYERS, lint_surfaces)  # noqa: E402,F401
 import capabilities  # noqa: E402
 from capabilities import repo_review_skills, review_skills_config, review_skills_set  # noqa: E402,F401
 from profiles import (ProfileError, _profiles_path, _read_profiles, _write_profiles, add_profile, list_profiles, use_profile, remove_profile)  # noqa: E402,F401
@@ -443,7 +442,7 @@ def _task_cmd(a: list) -> int:
 
     sub = a[1] if len(a) > 1 else ""
     if sub == "init" and (len(a) < 3 or not KEY_RE.match(a[2])):
-        print("usage: shipwright task init KEY --kind bug|feature [--verify ui|api|full-stack|none] [--research] [--gate name=cmd ...]\n"
+        print("usage: shipwright task init KEY --kind bug|feature [--verify ui|api|full-stack|none] [--gate name=cmd ...]\n"
               "KEY is a ticket key like PD-12345 (a flag such as --help is not a key, and nothing was created)", file=sys.stderr)
         return 2 if len(a) >= 3 and a[2].startswith("-") else 1
     if sub == "init" and len(a) >= 3:
@@ -466,7 +465,7 @@ def _task_cmd(a: list) -> int:
             route = rt.decide(kind, Path(rfile).read_text(), repos=[pb["repo"]] if pb else [])
             if route["class"] == "trivial-safe" and not _arg(a, "--verify") and "--ui" not in a:
                 mode = "none"
-        t = ts.new_task(a[2], kind, scope, gates, "--ui" in a, "--research" in a or bool(route and route["steps"]["research"]), mode)
+        t = ts.new_task(a[2], kind, scope, gates, "--ui" in a, mode)
         if route:
             t["route"] = route
             if route["tier"] == "small":
@@ -503,21 +502,6 @@ def _task_cmd(a: list) -> int:
         t["criteria"] = {"text": text, "approved_by": by, "words": words}
         if scope:
             t["scope"] = scope
-    elif sub == "research" and len(a) >= 3:
-        try:
-            rep = json.loads(Path(a[2]).read_text())
-        except (OSError, ValueError) as e:
-            raise ValueError("not a readable research report: %s" % e)
-        if rep.get("ticket") != t["ticket"]:
-            raise ValueError("the report is for %s, not this task (%s)" % (rep.get("ticket"), t["ticket"]))
-        t["research"] = str(Path(a[2]).resolve())
-    elif sub == "needs-research":
-        t["research_needed"] = True
-    elif sub == "skip-research":
-        by, why = _arg(a, "--by"), _arg(a, "--reason")
-        if not by or not why:
-            raise ValueError("skipping research is the human's call: --by NAME --reason TEXT")
-        t["research"] = "skipped by %s: %s" % (by, why)
     elif sub == "triage" and len(a) >= 3 and a[2].endswith(".md"):
         try:
             body = Path(a[2]).read_text()
@@ -1278,24 +1262,6 @@ def main(argv: list) -> int:
             md = report_path.with_suffix(".md")
             md.write_text(render_report_md(report))
             print("accepted: %s -> %s (%s confidence); written %s" % (report["ticket"], report["verdict"], report.get("confidence", "low"), md))
-            return 0
-        if a[:2] == ["research", "check"] and len(a) >= 3:
-            rp = Path(a[2])
-            try:
-                rep = json.loads(rp.read_text())
-            except (OSError, ValueError) as e:
-                print("not a valid research report: %s" % e, file=sys.stderr)
-                return 1
-            roots = {k: v for k, v in (x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--root" and "=" in x)}
-            for name, path in find_repos().items():
-                roots.setdefault(name, path)
-            problems = lint_research(rep, roots)
-            if problems:
-                print("the research report is not ready:", file=sys.stderr)
-                for x in problems:
-                    print("  - " + x, file=sys.stderr)
-                return 1
-            print("accepted: %s -> recommends %s (%d candidates)" % (rep["ticket"], rep["recommendation"]["choice"], len(rep["candidates"])))
             return 0
         if a[:2] == ["profile", "add"] and len(a) >= 3:
             add_profile(a[2], _arg(a, "--url", ""), _arg(a, "--user", ""), _arg(a, "--org", ""), _arg(a, "--session", ""), _arg(a, "--note", ""), "--default" in a)
