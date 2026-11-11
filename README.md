@@ -22,9 +22,8 @@ ticket  ->  investigate  ->  you decide  ->  plan + plan review  ->  you approve
 | Merge, deploy | **a person** | never done by the plugin |
 
 ## Status (honest)
-- **Proven on real tickets:** investigation (cause, history, claim check, proposal), the decision points, plan review, failing-test-first, gates, independent review, and one full cycle to a draft PR (see `docs/runs/PD-135551.md`).
-- **Not proven:** the UI/browser and end-to-end API stages, a real-model check for prompt changes, any use by someone other than the authors.
-- **Measured so far:** 17 driver runs, $39.55 (`docs/usage-report.md`); an investigation costs about $1.4 to $3.4.
+- **Proven on real tickets (earlier versions):** investigation (cause, history, claim check, proposal), plan review, failing-test-first, gates, review, and full cycles to a draft PR (PD-135551, PD-137738).
+- **Not proven:** the new `bug` and `feature` workflows and `deliver` (nothing has run through them yet), the UI/browser and end-to-end API stages, any use by someone other than the authors.
 - Open work: `TODO.md` (a requests log and the pending order).
 
 ## Install
@@ -87,7 +86,7 @@ plugins/shipwright/     the plugin: skills/ agents/ hooks/ scripts/ driver/ bin/
                         investigate.py, scout.py, routemap.py, contract.py, knowledge.py, capabilities.py, hooks
   driver/               swdriver.py (runs, checkpoints, build, outcome), Slack bridge, Jira listener
 tests/                  the test suite for the code (guard hook, driver, checkers, stack wrapper) and the hygiene scan
-docs/                   design, architecture diagrams, audits, retrospectives, plans, usage report, run records
+docs/                   design, architecture diagrams, the local-stack setup notes, research
 managed-settings/       example managed settings for an organisation rollout
 TODO.md                 requests log and pending work
 ```
@@ -100,6 +99,6 @@ claude plugin validate plugins/shipwright
 The suite tests the code only (the guard hook, the driver, the checkers, the stack wrapper) plus **the hygiene scan** (`tests/test_repo_hygiene.py`: no secret-shaped strings, real emails, customer names or org ids in tracked files). Skill and agent text is not policed by tests.
 
 ## Docs
-`docs/design.md` (design) · `docs/architecture-layered.html` (diagram) · `docs/audit-bug.md` and `docs/audit-skills-agents.md` (audits) · `docs/plugin-retrospective.md` and `docs/planning/` (retrospectives, the fix plan, decisions) · `docs/sop-trace-a-bug.md` (how we trace a bug) · `docs/usage-report.md` · `docs/runs/` (one record per full run) · `docs/research/layers.md` (tools considered per layer).
+`docs/design.md` (design) · `docs/architecture-layered.html` and `docs/architecture-today.md` (diagrams) · `docs/local-stack-setup.md` (the local stack) · `docs/research/` (tools considered per layer, how software factories are built).
 
 This repository is internal to Degreed's engineering work and is kept private.

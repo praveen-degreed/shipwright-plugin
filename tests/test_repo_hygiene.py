@@ -1,5 +1,5 @@
 """Nothing that must not be in this repo may be committed: secret-shaped strings, real email addresses, customer names or org ids.
-Scans every tracked file. The repo is private but lives outside the company org (see docs/planning/2026-11-10-fix-plan.md, item R1)."""
+Scans every tracked file. The repo is private but lives outside the company org (see the project history in TODO.md and git2026-11-10-fix-plan.md, item R1)."""
 import re
 import subprocess
 from pathlib import Path
