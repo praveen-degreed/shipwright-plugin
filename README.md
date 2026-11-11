@@ -65,7 +65,7 @@ In a normal Claude Code session: `/shipwright:ship KEY` (delivery) or ask to inv
 - **Playbooks** for fe-workspace, Degreed, degreed-coach-builder and degreed-assistant.
 
 ## Safety rules
-- Never merge, deploy or push to a protected branch. A draft PR only when a person says so. Posting a review comment is allowed; an approving review is allowed only when the person named `approve-review` in their standing authorization (`shipwright authorize set --actions approve-review`); marking ready, merging and closing are never allowed.
+- Never merge, deploy or push to a protected branch. A draft PR only when a person asks for it. Commenting on a review and approving one are allowed; marking ready, merging and closing are never allowed.
 - Approvals and answers are a named person's own words, recorded verbatim.
 - Investigations are read-only. Edits stay inside the approved scope. No Jira, Confluence or Slack writes.
 - Never writes into a product repo's `CLAUDE.md`. The repo's own skills and reviewers win; the plugin calls them and does not copy them.
@@ -81,7 +81,7 @@ plugins/shipwright/     the plugin: skills/ agents/ hooks/ scripts/ driver/ bin/
   scripts/              sw.py (CLI entry), ticket.py, checks.py, profiles.py, common.py, taskstate.py, route.py,
                         investigate.py, scout.py, routemap.py, contract.py, knowledge.py, capabilities.py, bench.py, hooks
   driver/               swdriver.py (runs, checkpoints, build, outcome), Slack bridge, Jira listener
-tests/                  the test suite, the executable bug-workflow audit, the drift guard, the hygiene scan
+tests/                  the test suite for the code (guard hook, driver, checkers, stack wrapper) and the hygiene scan
 docs/                   design, architecture diagrams, audits, retrospectives, plans, usage report, run records
 managed-settings/       example managed settings for an organisation rollout
 TODO.md                 requests log and pending work
@@ -90,10 +90,9 @@ TODO.md                 requests log and pending work
 ## Development
 ```
 uv run --no-project --with pytest python -m pytest tests -q     # the suite
-python3 tests/audit_bug.py                                       # 22 executable probes of the bug workflow
 claude plugin validate plugins/shipwright
 ```
-Two guards run in the suite: **the drift guard** (`tests/test_instructions.py`: a skill or agent may only name commands, skills, agents and files that exist) and **the hygiene scan** (`tests/test_repo_hygiene.py`: no secret-shaped strings, real emails, customer names or org ids in tracked files). To release: bump `version` in `.claude-plugin/marketplace.json` and `plugins/shipwright/.claude-plugin/plugin.json`, run the checks, push, then `claude plugin marketplace update degreed-harness` and `claude plugin update shipwright@degreed-harness`.
+The suite tests the code only (the guard hook, the driver, the checkers, the stack wrapper) plus **the hygiene scan** (`tests/test_repo_hygiene.py`: no secret-shaped strings, real emails, customer names or org ids in tracked files). Skill and agent text is not policed by tests.
 
 ## Docs
 `docs/design.md` (design) · `docs/architecture-layered.html` (diagram) · `docs/audit-bug.md` and `docs/audit-skills-agents.md` (audits) · `docs/plugin-retrospective.md` and `docs/planning/` (retrospectives, the fix plan, decisions) · `docs/sop-trace-a-bug.md` (how we trace a bug) · `docs/usage-report.md` · `docs/runs/` (one record per full run) · `docs/research/layers.md` (tools considered per layer).

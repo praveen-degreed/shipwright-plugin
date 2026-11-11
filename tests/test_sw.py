@@ -1617,58 +1617,17 @@ def test_the_prompt_hint_ignores_background_notifications_that_quote_commands_an
     assert ph.decide({"prompt": "use shipwright on PD-137738", "cwd": str(tmp_path)})         # a person asking still starts a delivery
 
 
-def test_a_standing_authorization_lets_a_clear_bug_move_on_and_stops_at_every_stop_condition(tmp_path, monkeypatch):
-    import importlib.util
-    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
-    spec = importlib.util.spec_from_file_location("standing", SCRIPT.parent / "standing.py")
-    st = importlib.util.module_from_spec(spec)
-    import sys as _sys
-    _sys.path.insert(0, str(SCRIPT.parent))
-    spec.loader.exec_module(st)
-    assert not st.allows("approve-plan", "bug", "Repo")[0]                                          # nothing given: a person approves
-    with pytest.raises(ValueError):
-        st.set_auth("", "ok", ["bug"])                                                              # a name and their words are required
-    with pytest.raises(ValueError):
-        st.set_auth("alice", "merge it too", ["bug"], actions=["merge"])                           # merging is never an action
-    st.set_auth("alice", "bugs in these repos may go to a draft PR without asking", ["bug"], ["Repo"], ["approve-plan", "draft-pr"])
-    assert st.allows("approve-plan", "bug", "Repo", "standard", 0, "high")[0]
-    assert not st.allows("approve-plan", "feature", "Repo")[0]                                      # not a covered kind
-    assert not st.allows("approve-plan", "bug", "Other")[0]                                         # not a covered repo
-    assert "blocking" in st.allows("approve-plan", "bug", "Repo", "standard", 2)[1]                 # a question only a person can answer
-    assert "high-risk" in st.allows("approve-plan", "bug", "Repo", "high-risk", 0)[1]               # privacy or security signal
-    assert "low confidence" in st.allows("approve-plan", "bug", "Repo", "standard", 0, "low")[1]
-    assert st.who().startswith("alice (standing authorization")
-    assert st.revoke("alice") and not st.allows("approve-plan", "bug", "Repo")[0]
-
-
-def test_task_approve_standing_records_who_and_refuses_when_a_stop_condition_holds(tmp_path, monkeypatch):
-    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
-    env = dict(__import__("os").environ, SHIPWRIGHT_HOME=str(tmp_path / "h"))
-    top = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=tmp_path, capture_output=True, text=True, env=env)  # noqa: E731
-    top("task", "init", "PD-8", "--kind", "bug", "--scope", "src/*", "--gate", "ok=true")
-    t = taskstate.find_task(tmp_path)[1]
-    t["playbook"] = "R"
-    taskstate.save(tmp_path, t)
-    assert top("task", "approve", "--standing", "--blocking", "0", "--criteria", "AC1: x").returncode == 1        # no authorization yet
-    assert "authorization" in top("task", "approve", "--standing", "--blocking", "0", "--criteria", "AC1: x").stderr
-    assert top("authorize", "set", "--by", "alice", "--text", "bugs may be approved without asking", "--classes", "bug", "--repos", "R").returncode == 0
-    assert "--blocking" in top("task", "approve", "--standing", "--criteria", "AC1: x").stderr                    # the plan must say how many questions only a person can answer
-    assert top("task", "approve", "--standing", "--blocking", "1", "--criteria", "AC1: x").returncode == 1        # one blocking question: a person decides
-    r = top("task", "approve", "--standing", "--blocking", "0", "--criteria", "AC1: x")
-    assert r.returncode == 0, r.stderr
-    c = taskstate.find_task(tmp_path)[1]
-    assert c["criteria"]["approved_by"].startswith("alice (standing authorization") and c["approved_via"] == "standing"
-
-
-def test_approve_keeps_the_persons_words_apart_from_the_numbered_criteria(tmp_path):
-    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
+def test_approve_records_the_numbered_criteria_with_the_current_user_and_asks_for_no_words(tmp_path):
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True, env=dict(os.environ, SHIPWRIGHT_USER="Pat"))  # noqa: E731
     run("init", "PD-4", "--kind", "feature", "--scope", "src/*", "--gate", "ok=true")
-    bad = run("approve", "--by", "Pat", "--words", "fix only those required", "--criteria", "fix only those required")
-    assert bad.returncode == 1 and "numbered acceptance criteria" in bad.stderr                    # a sentence of theirs is not criteria
-    assert run("approve", "--by", "Pat", "--criteria", "AC1: x").returncode == 1                    # their words are required too
-    assert run("approve", "--by", "Pat", "--words", "fix only those required", "--criteria", "AC1: the coach fill posts the resolved id\nAC2: the build passes").returncode == 0
+    bad = run("approve", "--criteria", "fix only those required")
+    assert bad.returncode == 1 and "numbered acceptance criteria" in bad.stderr                    # a sentence is not criteria
+    assert run("approve").returncode == 1                                                          # the criteria are still required
+    assert run("approve", "--criteria", "AC1: the coach fill posts the resolved id\nAC2: the build passes").returncode == 0   # no --by, no --words
     c = taskstate.find_task(tmp_path)[1]["criteria"]
-    assert c["words"] == "fix only those required" and c["text"].startswith("AC1:") and c["approved_by"] == "Pat"
+    assert c["text"].startswith("AC1:") and c["approved_by"] == "Pat" and c["words"] == ""
+    assert run("approve", "--words", "narrowed to the coach only", "--criteria", "AC1: coach only").returncode == 0     # optional: what the person said, if they said something
+    assert taskstate.find_task(tmp_path)[1]["criteria"]["words"] == "narrowed to the coach only"
 
 
 def test_stack_use_switches_a_running_stack_to_the_task_branch_and_a_claim_sends_a_second_feature_to_a_new_stack(tmp_path, monkeypatch):

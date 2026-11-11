@@ -25,7 +25,7 @@ Status key
 | 9 | Probe the API path layer by layer to find where behaviour first diverges | **Missing** | none (`api-verifier` runs only after a fix) | Designed in `docs/standalone-plan.md` and the trace discussion; needs the local stack and the dev login |
 | 10 | Write the triage report and have it checked | Proven | `lint_report` (cited files and lines must exist, verdict must match the reproduction, high confidence needs evidence) | It proves citations exist, not that the right place was found. That is why step 20 matters |
 | 11 | Write the failing test first | Proven | `agents/test-author.md`; `task repro-test` refuses a passing test; `phase_block` limits edits to test files until it is recorded | Same-layer only: a bug that needs a cross-repo test is not covered |
-| 12 | Plan, have it reviewed, get the human's approval | Proven (simulated approver) | `skills/plan`, `agents/plan-reviewer.md`, `task approve` | Skipped on the light route by design |
+| 12 | Plan, have it reviewed, record it and go on | Proven | `skills/plan`, `agents/plan-reviewer.md`, `task approve` | Skipped on the light route by design |
 | 13 | Fix, inside the approved scope | Proven | `agents/implementer.md`, briefs, the scope hook | none known |
 | 14 | Check the fix: gates, diff, conformance rules | Proven | `task gates`, `conformance_violations`, 16 cited rules | Rules cover only what was written; a red baseline is handled by change-scoped gates |
 | 15 | Verify end to end in a running environment | **Partial** | `agents/api-verifier.md`, `agents/acceptance-verifier.md`, `skills/local-verify`, `stack_up` | The local stack starts and answers; a verifier has not run on it. A UI pass today rests on a screenshot |

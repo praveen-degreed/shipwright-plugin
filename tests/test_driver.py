@@ -71,8 +71,8 @@ def test_answer_resumes_with_verbatim_text_and_name(env):
 
 def test_answer_refused_for_wrong_state_unnamed_or_unauthorized(env, monkeypatch):
     run = drv.start("x", cwd=str(env))
-    with pytest.raises(ValueError):
-        drv.answer(run["id"], "", "yes")
+    with pytest.raises(ValueError, match="needs --text"):
+        drv.answer(run["id"], "", "  ")                                     # the answer itself is required; who gave it is not
     monkeypatch.setenv("SHIPWRIGHT_APPROVERS", "Praveen,Madhuri")
     with pytest.raises(ValueError, match="not an approver"):
         drv.answer(run["id"], "Mallory", "approved")
@@ -219,12 +219,10 @@ def test_a_run_inside_its_route_budget_finishes_normally(env, monkeypatch):
     assert run["status"] == "done"
 
 
-def test_a_later_leg_is_capped_to_what_remains_and_an_answer_must_name_who_added_budget(env, monkeypatch):
+def test_a_later_leg_is_capped_to_what_remains_and_extra_budget_is_recorded_with_the_answer(env, monkeypatch):
     monkeypatch.setenv("FAKE_MODE", "plain")
     _budget_fake(env, cost=0.9, subtype="error_max_budget_usd")
     run = drv.start("fix PD-1", cwd=str(env))
-    with pytest.raises(ValueError):
-        drv.answer(run["id"], "", "more", add_budget=1.0)  # no name
     with pytest.raises(ValueError):
         drv.answer(run["id"], "alice", "more", add_budget=-1.0)
     # answering without adding budget does not launch another spending pass: it is still at the budget
@@ -330,12 +328,8 @@ def test_build_works_in_a_worktree_cut_from_the_latest_main_of_the_persons_own_c
     assert not (drv.home() / "build").exists()                                                                          # no isolated copy is made
 
 
-def test_build_refuses_without_words_wrong_state_approver_or_a_second_time(env, monkeypatch):
+def test_build_refuses_a_restricted_approver_a_missing_clone_or_a_second_time(env, monkeypatch):
     src = _prepared_investigation(env, monkeypatch)
-    with pytest.raises(ValueError):
-        drv.build_from(src["id"], "Repo", "", "ok")
-    with pytest.raises(ValueError):
-        drv.build_from(src["id"], "Repo", "alice", "  ")
     monkeypatch.setenv("SHIPWRIGHT_APPROVERS", "bob")
     with pytest.raises(ValueError):
         drv.build_from(src["id"], "Repo", "alice", "ok")

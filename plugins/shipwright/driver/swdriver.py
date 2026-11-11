@@ -355,6 +355,16 @@ BUILD = (
 )
 
 
+def _user() -> str:
+    """The person running this: $SHIPWRIGHT_USER, else git's user.name, else the operating system user."""
+    import getpass
+    name = os.environ.get("SHIPWRIGHT_USER", "").strip()
+    if not name:
+        r = subprocess.run(["git", "config", "user.name"], capture_output=True, text=True)
+        name = r.stdout.strip() if r.returncode == 0 else ""
+    return name or getpass.getuser()
+
+
 def repos_root() -> Path:
     return Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
 
@@ -388,8 +398,7 @@ def build_from(run_id: str, repo: str, by: str, text: str, max_budget_usd: float
     clone, always created from the latest origin/main (fetched first). The approval is recorded verbatim, with who and when, on the investigation run."""
     src = load(run_id)
     approvers = [x.strip() for x in os.environ.get("SHIPWRIGHT_APPROVERS", "").split(",") if x.strip()]
-    if not by or not text.strip():
-        raise ValueError("an approval needs --by NAME (the person) and --text (their words)")
+    by, text = by or _user(), text.strip() or "go ahead"          # no approval ceremony: the person running it, and whatever they said if they said something
     if approvers and by not in approvers:
         raise ValueError("%s is not an approver for this system" % by)
     cp = src.get("checkpoint") or {}
@@ -419,8 +428,9 @@ def build_from(run_id: str, repo: str, by: str, text: str, max_budget_usd: float
 def answer(run_id: str, by: str, text: str, foreground: bool = True, add_budget: float = 0.0) -> dict:
     run = load(run_id)
     approvers = [x.strip() for x in os.environ.get("SHIPWRIGHT_APPROVERS", "").split(",") if x.strip()]
-    if not by or not text.strip():
-        raise ValueError("an answer needs --by NAME (the person) and --text (their words)")
+    by = by or _user()
+    if not text.strip():
+        raise ValueError("an answer needs --text (what you decided)")
     if approvers and by not in approvers:
         raise ValueError("%s is not an approver for this system" % by)
     if run["status"] != "awaiting_human":

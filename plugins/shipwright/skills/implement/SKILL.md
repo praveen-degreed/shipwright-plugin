@@ -17,7 +17,7 @@ Precondition: `shipwright task show` reports approved criteria (until then the h
 8. **Record what building taught:** at most three candidate notes in `$SHIPWRIGHT_HOME/knowledge-proposed/` (format: step 4c of `investigate`, `knowledge/README.md`) or one line `no notes: <why>` in `$SHIPWRIGHT_RUN_DIR/notes.txt`.
 9. `shipwright task done`. The Stop hook will not end the session while an active task has unmet items.
 
-A draft PR is opened only when the human says so, or under their standing authorization (`shipwright task pr --standing`; it refuses until the task is done). Never merge, never push to a protected branch.
+The run stops with the result and the local test; a draft PR is opened only when the human asks for it (`shipwright task pr`; it refuses until the task is done). Never merge, never push to a protected branch.
 
 **Tests:** encode intended behaviour, not the current code; never change a test to fit a wrong implementation or weaken an assertion without a stated reason; prefer no new test over one that mostly tests mocks. Report the failing-before and passing-after output, or say why failing-before could not be shown.
 
