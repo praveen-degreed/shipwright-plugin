@@ -2,7 +2,7 @@
 final proposal (findings, bug proposal, solution proposal). Stdlib only, no model calls.
 
     shipwright checkout NAME [--asof DATE]    a checkout rewound to a date, for replaying an old ticket (nothing later exists in it)
-    shipwright checkout NAME [--fresh]        a read-only checkout of origin/main under $SHIPWRIGHT_HOME/checkouts (local clone if there is one, else `gh repo clone`)
+    shipwright checkout NAME [--fresh]        a read-only worktree of your own clone at the fetched origin/main under $SHIPWRIGHT_HOME/checkouts (no copy; else a shallow `gh repo clone`)
     shipwright checkout search TERM           repos in the degreed org whose name or description matches (read-only)
     shipwright lookup suspects FILES [--days 60] [--terms a,b]   the recent changes to those files (most bugs are recent changes), terms ranked higher
     shipwright lookup commit COMMIT [--repo PATH]        why and by whom a commit was made, and the files it changed
@@ -48,18 +48,32 @@ def _run(cmd, cwd=None, run=subprocess.run, timeout=600):
 
 
 # ---------------------------------------------------------------- checkouts
+def _fresh_ref(src: Path, run=subprocess.run) -> tuple:
+    """(ref, note): the clone's origin/main after a fetch; a failed fetch is said out loud, never hidden."""
+    note = ""
+    if _run(["git", "remote", "get-url", "origin"], cwd=src, run=run).returncode == 0:
+        f = _run(["git", "fetch", "--quiet", "origin"], cwd=src, run=run, timeout=600)
+        note = "" if f.returncode == 0 else " (the fetch failed: main may be stale)"
+    ref = next((x for x in ("refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "HEAD")
+                if _run(["git", "rev-parse", "--verify", "--quiet", x], cwd=src, run=run).returncode == 0), "HEAD")
+    return ref, note
+
+
 def checkout(name: str, base: Path = None, dest_root: Path = None, fresh: bool = False, run=subprocess.run, asof: str = "") -> dict:
-    """A read-only checkout of origin/main. The user's own clone is never modified (no fetch, no checkout there)."""
+    """A read-only detached worktree of the person's own clone at the freshly fetched origin/main: no copy of the repo, never stale, shared objects. The fetch only moves
+    remote-tracking refs; the clone's own branch and files are not touched. With no local clone it falls back to a shallow GitHub clone with pushing disabled."""
     if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
         raise ValueError("not a repo name: %r" % name)
     base = base or Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
     if asof and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", asof):
         raise ValueError("--asof needs a date like 2026-10-01")
     dest = (dest_root or home() / "checkouts") / (name + ("@" + asof if asof else ""))
+    src = base / name
     if dest.exists() and fresh:
         import shutil
-        shutil.rmtree(dest)
-    src = base / name
+        if (dest / ".git").is_file() and (src / ".git").exists():       # a worktree of the clone: unregister it, then it can be re-made
+            _run(["git", "-C", str(src), "worktree", "remove", "--force", str(dest)], run=run)
+        shutil.rmtree(dest, ignore_errors=True)
     if not dest.exists() and asof:
         # a replay: only history up to the date is copied (no later commits, branches or tags exist in the checkout to be read)
         if not (src / ".git").exists():
@@ -83,21 +97,21 @@ def checkout(name: str, base: Path = None, dest_root: Path = None, fresh: bool =
     elif not dest.exists():
         dest.parent.mkdir(parents=True, exist_ok=True)
         if (src / ".git").exists():
-            r = _run(["git", "clone", "--local", "--no-checkout", "--quiet", str(src), str(dest)], run=run)
+            ref, note = _fresh_ref(src, run)
+            r = _run(["git", "-C", str(src), "worktree", "add", "--detach", "--quiet", str(dest), ref], run=run, timeout=1800)
             if r.returncode:
-                raise ValueError("could not copy %s: %s" % (src, r.stderr.strip()[:200]))
-            ref = next((x for x in ("refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "HEAD")
-                        if _run(["git", "rev-parse", "--verify", "--quiet", x], cwd=src, run=run).returncode == 0), "HEAD")
-            _run(["git", "fetch", "--quiet", str(src), "%s:refs/heads/investigate-main" % ref], cwd=dest, run=run)
-            _run(["git", "checkout", "--quiet", "investigate-main"], cwd=dest, run=run)
-            _run(["git", "remote", "remove", "origin"], cwd=dest, run=run)
-            source = "local clone %s (its %s; not refreshed from GitHub, pass --fresh to re-copy)" % (src, ref)
+                raise ValueError("could not make a read-only worktree of %s: %s" % (src, r.stderr.strip()[:200]))
+            source = "read-only worktree of your clone %s at %s%s" % (src, ref, note)
         else:
             r = _run(["gh", "repo", "clone", "%s/%s" % (ORG, name), str(dest), "--", "--depth", "1", "-q"], run=run)
             if r.returncode:
                 raise ValueError("no local clone of %s and `gh repo clone %s/%s` failed: %s" % (name, ORG, name, (r.stderr or r.stdout).strip()[:200]))
             _run(["git", "remote", "set-url", "--push", "origin", "/dev/null"], cwd=dest, run=run)
             source = "gh repo clone %s/%s (shallow, read-only, push disabled)" % (ORG, name)
+    elif (dest / ".git").is_file() and (src / ".git").exists():
+        ref, note = _fresh_ref(src, run)                                  # an existing worktree is moved to the latest main, so it is never stale
+        r = _run(["git", "-C", str(dest), "checkout", "--quiet", "--detach", ref], run=run)
+        source = "existing worktree updated to %s%s" % (ref, note) if r.returncode == 0 else "existing worktree (could not move it to %s: %s)" % (ref, r.stderr.strip()[:120])
     else:
         source = "existing checkout"
     sha = _run(["git", "log", "-1", "--format=%h %cs"], cwd=dest, run=run).stdout.strip()

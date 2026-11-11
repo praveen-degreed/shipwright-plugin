@@ -66,15 +66,29 @@ def test_history_and_before_show_what_the_code_did_previously(repo):
         inv.before(r, bad, "other.py")
 
 
-def test_checkout_copies_the_local_clone_read_only_and_never_touches_the_original(repo, tmp_path):
+def test_checkout_is_a_worktree_of_the_local_clone_at_the_freshly_fetched_main_and_never_touches_the_original(repo, tmp_path):
     r, bad = repo
-    before_head = git(r, "rev-parse", "HEAD"); before_status = git(r, "status", "--short")
+    before_head = git(r, "rev-parse", "HEAD"); before_status = git(r, "status", "--short"); before_branch = git(r, "branch", "--show-current")
     c = inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co")
     d = Path(c["path"])
-    assert (d / "usage.py").exists() and "local clone" in c["source"]
-    assert subprocess.run(["git", "remote"], cwd=d, capture_output=True, text=True).stdout.strip() == ""  # nothing to push to
-    assert git(r, "rev-parse", "HEAD") == before_head and git(r, "status", "--short") == before_status
-    assert inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co")["source"] == "existing checkout"
+    assert (d / "usage.py").exists() and "read-only worktree of your clone" in c["source"]
+    assert (d / ".git").is_file()                                                                    # a worktree sharing the clone's objects, not a second copy of the repo
+    assert git(r, "rev-parse", "HEAD") == before_head and git(r, "status", "--short") == before_status and git(r, "branch", "--show-current") == before_branch
+    origin = str(tmp_path / "origin.git")                                                             # a real remote; someone pushes to its main after this checkout was made
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", origin], check=True)
+    git(r, "remote", "add", "origin", origin)
+    git(r, "push", "-q", "origin", "HEAD:refs/heads/main")
+    inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co")                                    # now it follows the real origin/main
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", origin, str(other)], check=True)
+    (other / "newer.py").write_text("x = 1\n")
+    for cmd in (["add", "-A"], ["commit", "-qm", "newer main"], ["push", "-q", "origin", "HEAD:refs/heads/main"]):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *cmd], cwd=other, check=True, capture_output=True)
+    again = inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co")
+    assert "updated" in again["source"] and (d / "newer.py").exists()                                 # the next call moves it to the latest main: never stale
+    assert git(r, "rev-parse", "HEAD") == before_head and not (r / "newer.py").exists()               # the person's own checkout still has not changed
+    fresh = inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co", fresh=True)
+    assert Path(fresh["path"]).is_dir() and (Path(fresh["path"]) / "newer.py").exists()
     with pytest.raises(ValueError):
         inv.checkout("../evil", base=r.parent, dest_root=tmp_path / "co")
 
