@@ -353,7 +353,7 @@ def test_cost_report_splits_main_from_subagents_and_flags_waste(tmp_path, monkey
 
 def test_agents_are_turn_capped_and_the_prompt_can_pick_the_sub_model():
     base = ROOT / "plugins" / "shipwright" / "agents"
-    assert "maxTurns: 45" in (base / "rca.md").read_text() and "maxTurns: 25" in (base / "claim-verifier.md").read_text()
+    assert "maxTurns: 45" in (base / "rca.md").read_text() and not (base / "claim-verifier.md").exists()   # the recheck is a skill now
     assert "model: sonnet" in drv.investigate_prompt("PD-9", sub_model="sonnet") and "model: " not in drv.investigate_prompt("PD-9")
 
 

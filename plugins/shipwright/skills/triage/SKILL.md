@@ -29,11 +29,8 @@ could not resolve; a hop marked as a naming guess is a lead, not proof. It does 
 Spawn the `rca` agent with the ticket path, the repo paths, the route index and chains, the pack path and an output file
 `$SHIPWRIGHT_HOME/triage/<key>/triage.json`. It writes a draft report and runs `shipwright triage check` on it.
 
-## 4. Independent verification (agent: `claim-verifier`)
-Spawn `claim-verifier` as a fresh agent (never the same one). Give it only the draft report and the repos. It writes
-`objections.json`. If it found objections with evidence, send them back to `rca` once; then verify once more. Maximum 2
-rounds. Put the objections into the report and mark each resolved only if the RCA answered it with evidence. Set
-`verifier_rounds`. If doubt remains, the report goes out with the gap listed: do not loop.
+## 4. Recheck every claim (skill: `claim-verify`)
+Run the `shipwright:claim-verify` skill, in a fresh subagent that gets only the draft report and the repos. If a key claim comes back `wrong`, correct the report and verify once more (at most 2 rounds). Put the verdict table into the report; a claim that stays `unverified` is listed as a gap, and the confidence is lowered. Do not loop.
 
 ## 5. Questions for the human
 Collect `questions` from the report. Ask them together, once (interactive: the question tool; headless: `shipwright checkpoint --kind questions` and stop), and offer "I don't know" for each.

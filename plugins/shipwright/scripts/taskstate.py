@@ -160,8 +160,8 @@ def phase(t: dict) -> tuple:
     c = t.get("criteria") or {}
     if t.get("kind") == "bug" and not t.get("triage"):
         if ((t.get("route") or {}).get("steps") or {}).get("triage") == "light":
-            return "triage", "Light triage (route %s): no rca or claim-verifier. Run the failing test as the ticket describes it and write a short triage.json (verdict, summary, the reproduction with its evidence, confidence medium or low), `shipwright triage check`, then `shipwright task triage REPORT.json`. If it does not reproduce, escalate: `shipwright task route --escalate standard --reason TEXT`." % t["route"].get("class")
-        return "triage", "Use the shipwright:triage skill (agents rca, claim-verifier, reproducer; one batched Q&A with the human), then `shipwright task triage REPORT.json`."
+            return "triage", "Light triage (route %s): no rca or claim-verify. Run the failing test as the ticket describes it and write a short triage.json (verdict, summary, the reproduction with its evidence, confidence medium or low), `shipwright triage check`, then `shipwright task triage REPORT.json`. If it does not reproduce, escalate: `shipwright task route --escalate standard --reason TEXT`." % t["route"].get("class")
+        return "triage", "Use the shipwright:triage skill (agent rca, skill claim-verify, agent reproducer; one batched Q&A with the human), then `shipwright task triage REPORT.json`."
     if t.get("research_needed") and not t.get("research"):
         return "research", "Use the shipwright:research skill (researcher agent): what the code already offers, then open-source and paid options, validated; `shipwright research check`, then `shipwright task research REPORT.json`."
     if verify_mode(t) and not t.get("surfaces"):
