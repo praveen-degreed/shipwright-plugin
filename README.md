@@ -78,7 +78,7 @@ shipwright task init|triage|approve|repro-test|gates|criteria-check|review|pr|pr
 - Nothing from a repo outside Degreed is used, except the credited ideas and the copied stack tool in `plugins/shipwright/THIRD_PARTY_NOTICES.md`.
 
 ## State and configuration
-`~/.shipwright/` (`SHIPWRIGHT_HOME`): runs, per-task folders (`tasks/KEY/`), investigation worktrees, lessons, saved profiles, proposed notes. Per worktree: `.shipwright/task.json` and `.shipwright/evidence/`. Your clones are found under `~/Degreed` (`SHIPWRIGHT_REPOS_ROOT`); worktrees go under `<repos root>/worktrees` (`SHIPWRIGHT_WORKTREE_ROOT`). The local stack keeps its clones and worktrees under `SHIPWRIGHT_STACK_ROOT` and its state under `SHIPWRIGHT_STACK_HOME`. `SHIPWRIGHT_USER` names the person (default: git's user name). `SHIPWRIGHT_APPROVERS` (optional) limits who may trigger a run from Slack or Jira.
+`~/.shipwright/` (`SHIPWRIGHT_HOME`): runs, per-task folders (`tasks/KEY/`), investigation worktrees, lessons, saved profiles, proposed notes. Per worktree: `.shipwright/task.json` and `.shipwright/evidence/`. Your clones are found under `~/Degreed` (`SHIPWRIGHT_REPOS_ROOT`); worktrees go under `<repos root>/worktrees` (`SHIPWRIGHT_WORKTREE_ROOT`). The local stack keeps its clones and worktrees under `SHIPWRIGHT_STACK_ROOT` (default `<repos root>/local-stack`, never under `~/.shipwright`) and its state under `SHIPWRIGHT_STACK_HOME`. `SHIPWRIGHT_USER` names the person (default: git's user name). `SHIPWRIGHT_APPROVERS` (optional) limits who may trigger a run from Slack or Jira.
 
 ## Repository layout
 ```
