@@ -15,6 +15,7 @@ feature  understand (questions once) -> what exists -> challenge -> design if bi
          -> worktree -> test first, unit by unit -> verify for real -> try to break it -> draft PR + the repo's review -> stop
 ```
 
+- **Task folder:** from the moment a ticket is given, `~/.shipwright/tasks/KEY/` holds an append-only `scratchpad.md` of every decision (why, alternatives rejected, evidence) and the working documents (proposal, claims, plan, review, evidence), closed by `handoff.md`. The PR body carries a summary.
 - **Questions** are asked once: at triage for a bug, at the start for a feature (a past decision whose intent is unknown, a product, privacy or scope choice). After that there are no questions and no approvals; where it must assume, the PR body says so.
 - **The PR** is opened as a draft in the repo's own template, with the repo's review skills run in analysis-only mode and their findings fixed and pushed. What was not verified is listed under "Not verified". Marking it ready and merging are yours.
 - **Browser checks:** staging is always `https://staging.degreed.com` (it runs the latest main, so it shows the bug but not the fix); a UI fix is checked on the branch with the repo's dev server and the staging proxy. A session that is not signed in is recorded as unverified with the reason.
@@ -60,7 +61,8 @@ shipwright task init|triage|approve|repro-test|gates|criteria-check|review|pr|pr
 - **16 skills:** the workflows `bug`, `feature` and the entry `ship`; `triage`, `claim-verify`, `investigate` (read-only check of a feature or task), `surface-map`, `plan`, `implement`, `blast-radius`, `drift-check`, `local-verify`, `figma-verify`, `pr-review` (the shared last step), `epic`, `learn`.
 - **12 agents:** `chief`, `reproducer`, `repo-mapper`, `plan-reviewer`, `implementer`, `test-author`, `independent-reviewer`, `interrogator`, and the verifiers `api-verifier`, `acceptance-verifier`, `design-verifier`, `ux-critic`.
 - **Hooks:** `guard` (blocks merge, close, mark-ready, auto-merge, force pushes and pushes to a protected branch; approving and commenting on reviews are allowed), `scope`, `finish_gate`, `session_start`, `prompt_hint`, `post_task`, and a check after an edit of a knowledge note.
-- **A live view** (`plugins/shipwright/hooks/live.tsx`, a Claude Code mod): a status line that shows the active driver run (id, state, estimated cost, tool calls, last action or checkpoint) and `/shipwright-live`, a side pane listing the runs; it reads `shipwright-driver list` every 5 seconds. Claude Code asks once whether to turn mods on.
+- **A live view** (`plugins/shipwright/hooks/live.tsx`, a Claude Code mod): a status line that shows the active driver run (id, state, estimated cost, tool calls, last action or checkpoint) and `/shipwright-live`, a side pane listing the runs; the pane lists runs newest first and shows what the live run is doing and has done (`shipwright-driver story`); it reads the driver every 5 seconds. Claude Code asks once whether to turn mods on.
+- **Handover:** a session starts with the list of runs waiting for a person (stopped at a questions or PR checkpoint); it reads them with `shipwright-driver show RUN_ID`, asks you in that session, and passes your words to `shipwright-driver answer`.
 - **Scripts** (`plugins/shipwright/scripts`, standard library only): the CLI `sw.py` and its modules, the task state, the worktree and stack tools, the investigation helpers (checkout, lookup, scout, trace), the checkers.
 - **Knowledge notes** (`plugins/shipwright/knowledge/`): short, sourced notes about how Degreed behaves across repos; a note is a lead to check against the code. Runs only propose notes; a person accepts them.
 - **Playbooks** for fe-workspace, Degreed, degreed-coach-builder and degreed-assistant: gates, the repo's own experts and review skills, and how to check a UI.
@@ -74,7 +76,7 @@ shipwright task init|triage|approve|repro-test|gates|criteria-check|review|pr|pr
 - Nothing from a repo outside Degreed is used, except the credited ideas and the copied stack tool in `plugins/shipwright/THIRD_PARTY_NOTICES.md`.
 
 ## State and configuration
-`~/.shipwright/` (`SHIPWRIGHT_HOME`): runs, investigation worktrees, lessons, saved profiles, proposed notes. Per worktree: `.shipwright/task.json` and `.shipwright/evidence/`. Your clones are found under `~/Degreed` (`SHIPWRIGHT_REPOS_ROOT`); worktrees go under `<repos root>/worktrees` (`SHIPWRIGHT_WORKTREE_ROOT`). The local stack keeps its clones and worktrees under `SHIPWRIGHT_STACK_ROOT` and its state under `SHIPWRIGHT_STACK_HOME`. `SHIPWRIGHT_USER` names the person (default: git's user name). `SHIPWRIGHT_APPROVERS` (optional) limits who may trigger a run from Slack or Jira.
+`~/.shipwright/` (`SHIPWRIGHT_HOME`): runs, per-task folders (`tasks/KEY/`), investigation worktrees, lessons, saved profiles, proposed notes. Per worktree: `.shipwright/task.json` and `.shipwright/evidence/`. Your clones are found under `~/Degreed` (`SHIPWRIGHT_REPOS_ROOT`); worktrees go under `<repos root>/worktrees` (`SHIPWRIGHT_WORKTREE_ROOT`). The local stack keeps its clones and worktrees under `SHIPWRIGHT_STACK_ROOT` and its state under `SHIPWRIGHT_STACK_HOME`. `SHIPWRIGHT_USER` names the person (default: git's user name). `SHIPWRIGHT_APPROVERS` (optional) limits who may trigger a run from Slack or Jira.
 
 ## Repository layout
 ```
@@ -90,7 +92,7 @@ TODO.md                 requests log and pending work
 uv run --no-project --with pytest python -m pytest tests -q     # the suite
 claude plugin validate plugins/shipwright
 ```
-The suite tests the code only, plus a hygiene scan (`tests/test_repo_hygiene.py`: no secret-shaped strings, real emails, customer names or org ids in tracked files). Skill and agent text is not policed by tests. To release: bump `version` in `.claude-plugin/marketplace.json` and `plugins/shipwright/.claude-plugin/plugin.json`, open a PR from a branch whose name is not `release/*`, merge it, then `claude plugin marketplace update degreed-harness` and `claude plugin update shipwright@degreed-harness`, and restart Claude Code.
+The suite tests the code only, plus a hygiene scan (`tests/test_repo_hygiene.py`: no secret-shaped strings, real emails, customer names or org ids in tracked files). Skill and agent text is not policed by tests. To release: update this README and `docs/design.md` for what changed (new commands, files, behaviour), bump `version` in `.claude-plugin/marketplace.json` and `plugins/shipwright/.claude-plugin/plugin.json`, open a PR from a branch whose name is not `release/*`, merge it, then `claude plugin marketplace update degreed-harness` and `claude plugin update shipwright@degreed-harness`, and restart Claude Code.
 
 ## Docs
 `docs/design.md` · `docs/local-stack-setup.md` · `docs/research/` (tools considered per layer, how software factories are built).
