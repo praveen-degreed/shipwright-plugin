@@ -86,7 +86,7 @@ plugins/shipwright/     the plugin: skills/ agents/ hooks/ scripts/ driver/ bin/
                         investigate.py, scout.py, routemap.py, contract.py, knowledge.py, capabilities.py, hooks
   driver/               swdriver.py (runs, checkpoints, build, outcome), Slack bridge, Jira listener
 tests/                  the test suite for the code (guard hook, driver, checkers, stack wrapper) and the hygiene scan
-docs/                   design, architecture diagrams, the local-stack setup notes, research
+docs/                   design, the local-stack setup notes, research
 managed-settings/       example managed settings for an organisation rollout
 TODO.md                 requests log and pending work
 ```
@@ -99,6 +99,6 @@ claude plugin validate plugins/shipwright
 The suite tests the code only (the guard hook, the driver, the checkers, the stack wrapper) plus **the hygiene scan** (`tests/test_repo_hygiene.py`: no secret-shaped strings, real emails, customer names or org ids in tracked files). Skill and agent text is not policed by tests.
 
 ## Docs
-`docs/design.md` (design) · `docs/architecture-layered.html` and `docs/architecture-today.md` (diagrams) · `docs/local-stack-setup.md` (the local stack) · `docs/research/` (tools considered per layer, how software factories are built).
+`docs/design.md` (design) · `docs/local-stack-setup.md` (the local stack) · `docs/research/` (tools considered per layer, how software factories are built).
 
 This repository is internal to Degreed's engineering work and is kept private.
