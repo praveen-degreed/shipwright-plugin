@@ -1,0 +1,7 @@
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _isolated_shipwright_home(tmp_path_factory, monkeypatch):
+    """No test may write into the person's real ~/.shipwright (task snapshots, lessons, runs): every test gets its own home unless it sets one."""
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path_factory.mktemp("sw_home")))
