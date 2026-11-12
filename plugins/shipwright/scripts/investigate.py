@@ -426,7 +426,7 @@ def main(a: list, check_ref, find_repos, lint_surfaces=None) -> int:
             raise ValueError("not a readable proposal: %s" % e)
         roots = dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--root" and "=" in x)
         for n, pth in find_repos().items():
-            roots.setdefault(n, pth)
+            roots.setdefault(n, gitref.Tree(pth, fetch="--no-fetch" not in a))   # cited files are checked at the fetched origin/main, not in the clone's working folder
         if not (isinstance(r, dict) and r.get("kind") == "change"):
             raise ValueError("only a change proposal (kind: change) is checked here: a bug is triaged with the triage skill, which writes plain markdown")
         p = lint_change(r, roots, check_ref, lint_surfaces or (lambda *_: []))

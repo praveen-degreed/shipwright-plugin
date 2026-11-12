@@ -493,3 +493,17 @@ def test_the_route_map_reads_through_git_at_main(tmp_path):
     paths = {x["path"] for x in idx["records"]}
     assert "/api/ping" in paths and "/api/only-mine" not in paths                                       # main, not the checked-out branch
     assert "/api/only-mine" in {x["path"] for x in routemap.build({"svc": str(r)})["records"]}          # a plain path is still read from disk
+
+
+def test_a_cited_line_is_checked_at_main_not_in_the_clones_working_folder(repo, tmp_path):
+    import checks
+    r, bad = repo
+    git(r, "checkout", "-q", "-b", "mine")
+    (r / "usage.py").write_text("x = 1\n" * 3 + "my_only_line = 2\n")                                  # lines that exist only on the branch the person has out
+    (r / "new_on_mine.py").write_text("y = 1\n")
+    git(r, "add", "-A"); git(r, "commit", "-qm", "mine")
+    on_main = inv.gitref.Tree(r, ref="refs/heads/main", fetch=False)
+    assert checks._check_ref({"repo": "svc", "path": "usage.py", "line": 4}, {"svc": on_main}, "c")[0].endswith("is past the end of the file (2 lines)")
+    assert checks._check_ref({"repo": "svc", "path": "new_on_mine.py", "line": 1}, {"svc": on_main}, "c")[0].endswith("does not exist")
+    assert checks._check_ref({"repo": "svc", "path": "usage.py", "line": 4}, {"svc": str(r)}, "c") == []         # a plain folder is still read from disk
+    assert checks._exists(on_main, "new_on_mine.py") is False and checks._parent_exists(on_main, "new_on_mine.py") is True

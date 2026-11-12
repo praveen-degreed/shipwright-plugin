@@ -1,4 +1,4 @@
-"""The checkers that read a report, plan, pack, playbook or surface list and return what is wrong with it, checking cited lines on disk. Stdlib only."""
+"""The checkers that read a report, plan, pack, playbook or surface list and return what is wrong with it, checking cited lines on disk or, for a gitref.Tree, at its ref through git. Stdlib only."""
 
 from __future__ import annotations
 
@@ -19,6 +19,32 @@ def _safe_rel(path: str) -> bool:
     return bool(p) and not p.startswith("/") and ".." not in p.split("/") and "\x00" not in p
 
 
+def _file_text(root, path: str):
+    """The text of a cited file, or None if it is not a file: a gitref.Tree is read at its ref through git, a folder from disk."""
+    if hasattr(root, "paths") and hasattr(root, "read"):
+        return root.read(path) if path in set(root.paths()) else None
+    target = Path(root) / path
+    try:
+        inside = target.resolve().is_relative_to(Path(root).resolve()) if hasattr(Path, "is_relative_to") else str(target.resolve()).startswith(str(Path(root).resolve()))
+    except OSError:
+        inside = False
+    if not inside or not target.is_file():
+        return None
+    try:
+        return target.read_text("utf8", "replace")
+    except OSError:
+        return None
+
+
+def _exists(root, rel: str) -> bool:
+    return root.exists(rel) if hasattr(root, "paths") else (Path(root) / rel).exists()
+
+
+def _parent_exists(root, rel: str) -> bool:
+    parent = rel.rsplit("/", 1)[0] if "/" in rel else ""
+    return root.is_dir(parent) if hasattr(root, "paths") else (Path(root) / rel).parent.exists()
+
+
 def _check_ref(ref: dict, roots: dict, where: str) -> list:
     path, repo, line = ref.get("path", ""), ref.get("repo", ""), ref.get("line")
     label = "%s: %s%s%s" % (where, repo + ":" if repo else "", path, ":%s" % line if line else "")
@@ -27,23 +53,16 @@ def _check_ref(ref: dict, roots: dict, where: str) -> list:
     root = roots.get(repo)
     if root is None:
         return ["%s: no checkout for repo %r to verify against" % (label, repo)]
-    target = (Path(root) / path)
-    try:
-        inside = target.resolve().is_relative_to(Path(root).resolve()) if hasattr(Path, "is_relative_to") else str(target.resolve()).startswith(str(Path(root).resolve()))
-    except OSError:
-        inside = False
-    if not inside or not target.is_file():
+    text = _file_text(root, path)
+    if text is None:
         return ["%s does not exist" % label]
     if line:
-        try:
-            n = len(target.read_text("utf8", "replace").splitlines())
-        except OSError:
-            return ["%s cannot be read" % label]
+        n = len(text.splitlines())
         if line > n:
             return ["%s is past the end of the file (%d lines)" % (label, n)]
     quote = ref.get("quote")
     if isinstance(quote, str) and quote.strip():              # optional: the exact words of the cited line; a line that does not say it is a wrong citation
-        lines = target.read_text("utf8", "replace").splitlines()
+        lines = text.splitlines()
         window = lines[max(0, (line or 1) - 4):(line or 0) + 3] if line else lines
         if " ".join(quote.split()) not in " ".join(" ".join(window).split()):
             return ["%s: the quote is not at the cited line (within 3 lines): \"%s\"" % (label, quote.strip()[:60])]
@@ -192,9 +211,9 @@ def playbook_warnings(pb: dict, root) -> list:
     for i, g in enumerate(pb.get("gates") or []):
         src = g.get("source") or {}
         try:
-            lines = (Path(root) / src["path"]).read_text("utf8", "replace").splitlines()
+            lines = (_file_text(root, src["path"]) or "").splitlines()
             near = " ".join(lines[max(0, src["line"] - 4): src["line"] + 3])
-        except (OSError, KeyError, TypeError):
+        except (KeyError, TypeError):
             continue
         words = (g.get("cmd") or "").split()[:2]
         if words and not all(w in near for w in words):
@@ -204,9 +223,12 @@ def playbook_warnings(pb: dict, root) -> list:
 
 def _symbol_near(root, path: str, line, symbol: str, span: int = 5) -> bool:
     try:
-        lines = (Path(root) / path).read_text("utf8", "replace").splitlines()
+        text = _file_text(root, path)
+        if text is None:
+            return False
+        lines = text.splitlines()
         return symbol in " ".join(lines[max(0, int(line) - 1 - span): int(line) + span])
-    except (OSError, TypeError, ValueError):
+    except (TypeError, ValueError):
         return False
 
 
@@ -233,10 +255,8 @@ def lint_pack(pack: dict, root, roots_all: dict = None) -> list:
             for j, it in enumerate(items):
                 if it.get("text") == "None" and len(items) == 1:
                     # a "None" is a claim about the whole file: prove the whole file was read
-                    try:
-                        total = len((Path(root) / c.get("path", "")).read_text("utf8", "replace").splitlines())
-                    except OSError:
-                        total = None
+                    _t = _file_text(root, c.get("path", ""))
+                    total = len(_t.splitlines()) if _t is not None else None
                     if total is not None and (not isinstance(c.get("lines_read"), int) or c["lines_read"] < total):
                         p.append("%s: %s is None, but lines_read %s is less than the file's %d lines (read the whole file, then set lines_read)" % (where, kind, c.get("lines_read"), total))
                     continue
@@ -306,10 +326,10 @@ def lint_surfaces(r: dict, roots: dict) -> list:
         if root is None or not _safe_rel(sf.get("path", "")):
             p.append("%s: needs a known repo and a safe relative path" % w)
             continue
-        target = Path(root) / sf["path"]
-        if sf.get("change") in ("modify", "delete") and not target.is_file():
+        is_file = _file_text(root, sf["path"]) is not None
+        if sf.get("change") in ("modify", "delete") and not is_file:
             p.append("%s: %s %s does not exist (it is not an existing file: use create)" % (w, sf.get("change"), sf["path"]))
-        if sf.get("change") == "create" and (target.exists() or not target.parent.exists()):
+        if sf.get("change") == "create" and (_exists(root, sf["path"]) or not _parent_exists(root, sf["path"])):
             p.append("%s: create %s, but it already exists or its folder does not" % (w, sf["path"]))
         if not sf.get("why"):
             p.append("%s has no reason" % w)
