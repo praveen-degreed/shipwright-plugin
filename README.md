@@ -41,7 +41,7 @@ Unattended:
 shipwright-driver deliver KEY [--max-budget-usd N] [--max-subagents N] [--background]   # a bug or feature to the draft PR, at most one set of questions
 shipwright-driver investigate KEY [--background]                       # read-only, ends at a proposal (feature, task or "do we have X")
 shipwright-driver answer RUN_ID --text "..."                           # answer a questions checkpoint
-shipwright-driver status RUN_ID | list | tail RUN_ID --follow | cost RUN_ID | stop RUN_ID
+shipwright-driver status RUN_ID | show RUN_ID | list | tail RUN_ID --follow | cost RUN_ID | stop RUN_ID
 shipwright-driver outcome RUN_ID [--pr URL]                            # how it turned out
 ```
 While a leg runs, `status` and `list` show an estimated cost, tool calls and the last action. `--max-budget-usd` is a total for all legs of a run.

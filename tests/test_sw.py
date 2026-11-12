@@ -383,7 +383,8 @@ def test_pr_refuses_protected_branch(tmp_path):
         sw.open_draft_pr(t, tmp_path, "Pat", "PD-1: x", run=fake)
 
 
-def test_session_start_reports_active_task(tmp_path):
+def test_session_start_reports_active_task(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))   # not the real runs of whoever runs the tests
     ss = _load("session_start")
     assert ss.decide({"cwd": str(tmp_path)}) is None
     taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))

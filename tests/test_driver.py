@@ -411,3 +411,21 @@ def test_deliver_runs_a_bug_to_the_pr_with_one_set_of_triage_questions_and_nothi
     args = (drv.runs_dir() / run["id"] / "args.txt").read_text()
     assert "PD-9" in args and "--kind questions" in args and "every question" in args.lower() and "--kind pr" in args   # one batch of questions at triage, then the PR
     assert "Never merge, mark ready, deploy" in args and "no questions and no approvals" in args and "--max-budget-usd 2.0" in args
+
+
+def test_a_waiting_run_is_shown_and_handed_to_the_session_that_starts(env, monkeypatch, capsys):
+    run = drv.start("fix PD-1", cwd=str(env))
+    assert drv.main(["swdriver", "show", run["id"]]) == 0
+    shown = capsys.readouterr().out
+    assert "3 questions" in shown and "shipwright-driver answer %s" % run["id"] in shown
+    ss = importlib.util.spec_from_file_location("session_start", ROOT / "plugins" / "shipwright" / "scripts" / "session_start.py")
+    mod = importlib.util.module_from_spec(ss)
+    ss.loader.exec_module(mod)
+    monkeypatch.delenv("SHIPWRIGHT_RUN_DIR", raising=False)
+    out = mod.decide({"cwd": str(env)})["hookSpecificOutput"]["additionalContext"]
+    assert run["id"] in out and "waiting for the person" in out and "Never answer for them" in out
+    monkeypatch.setenv("SHIPWRIGHT_RUN_DIR", str(env))
+    assert mod.decide({"cwd": str(env)}) is None                 # a driver run is not the person's session
+    drv.answer(run["id"], "Praveen", "go")
+    monkeypatch.delenv("SHIPWRIGHT_RUN_DIR")
+    assert mod.decide({"cwd": str(env)}) is None                 # nothing waits any more
