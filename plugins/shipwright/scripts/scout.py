@@ -30,7 +30,8 @@ UPPER = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b|\b[A-Z]{3}[A-Z0-9]{6,}\b"
 HEADER = re.compile(r"\b[A-Za-z]+(?:-[A-Za-z]+){2,}\b")
 PATH = re.compile(r"(?<![\w:])/[A-Za-z][\w{}.\-/]{3,}")
 QUOTED = re.compile(r"[\"'`“”]([^\"'`“”\n]{4,60})[\"'`“”]")
-PHRASE = re.compile(r"\b(?:[A-Z][a-z]{2,}\s){1,2}[A-Z][a-z]{2,}\b")
+PHRASE = re.compile(r"\b(?:[A-Z][a-z]{2,}[ \t]){1,2}[A-Z][a-z]{2,}\b")      # spaces only: "Bug\nSummary" is not a phrase
+JIRA_LABEL = re.compile(r"(?m)^\s*(?:Issue Type|Summary|Description|Steps to Reproduce|Expected Result|Actual Result|Impact|Environment|Frequency|Priority|Attachments(?: / Logs)?|Session ID|URL)\b\s*:?")
 
 
 def _words(s: str) -> list:
@@ -60,6 +61,7 @@ def plain_terms(text: str, limit: int = 12) -> list:
 
 def extract_terms(text: str, limit: int = 24) -> list:
     """Identifiers and phrases worth searching for, most specific first (by the shape of the term, before any counting)."""
+    text = JIRA_LABEL.sub("", text)        # the ticket form's own field names say nothing about the code
     found, seen = [], set()
 
     def add(t, w):
