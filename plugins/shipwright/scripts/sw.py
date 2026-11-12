@@ -703,7 +703,7 @@ def _task_cmd(a: list) -> int:
                 raise ValueError("--repo-review must be one of %s (or none with --repo-review-why)" % ", ".join(known))
             t["review"]["repo_review"] = {"skill": rr, "why": why}
     elif sub == "pr-update":
-        print(pr_update(t, root, _arg(a, "--by", ""), "--push" in a))
+        print(pr_update(t, root, _arg(a, "--by", "") or current_user(), "--push" in a))
         return 0
     elif sub == "pr":
         by = _arg(a, "--by", "") or current_user()
