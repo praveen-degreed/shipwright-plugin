@@ -6,7 +6,7 @@ human answers. It holds no engineering logic; phases, hooks and checks live in `
 ```
 shipwright-driver start "Ticket PD-1 (feature): ..." --cwd ~/Degreed/shipwright-workspace --max-budget-usd 5
 shipwright-driver list
-shipwright-driver answer RUN_ID --by "Your Name" --text "your words, recorded verbatim"
+shipwright-driver answer RUN_ID --text "what you decided"      # --by NAME is optional (the current user is used)
 shipwright-driver resume RUN_ID    # continue a run that failed, timed out or was stopped (same session; records no human words)
 shipwright-driver watch --once     # flags runs whose process died or went silent
 shipwright-driver stop RUN_ID
