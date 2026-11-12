@@ -68,6 +68,12 @@ def unmet(t: dict) -> list:
     out = []
     if t.get("kind") == "bug" and not t.get("triage"):
         out.append("a bug needs a triage proposal (shipwright task triage PROPOSAL.md)")
+    elif t.get("kind") == "bug" and ((t.get("route") or {}).get("steps") or {}).get("triage") != "light":
+        cc = t.get("claim_check") or {}
+        if not cc:
+            out.append("the claims of the triage were not rechecked (run shipwright:claim-verify, then shipwright task claim-check --verdict stands|changed|not_established --file REPORT.md)")
+        elif cc.get("verdict") == "not_established":
+            out.append("the claim recheck did not establish the cause: back to triage")
     c = t.get("criteria") or {}
     if not (c.get("text") and c.get("approved_by")):
         out.append("the criteria have not been recorded (shipwright task approve --criteria ...)")

@@ -60,10 +60,31 @@ def reads_secret(command: str) -> bool:
     return False
 
 
+def subagent_budget() -> str | None:
+    """A run may start only so many subagents ($SHIPWRIGHT_MAX_SUBAGENTS, counted in the run's folder): a small fix needs few helpers, and each one re-reads the whole context."""
+    cap, run_dir = os.environ.get("SHIPWRIGHT_MAX_SUBAGENTS", ""), os.environ.get("SHIPWRIGHT_RUN_DIR", "")
+    if not cap.isdigit() or not run_dir:
+        return None
+    f = os.path.join(run_dir, "subagents.count")
+    try:
+        n = int(open(f).read().strip() or 0) if os.path.exists(f) else 0
+    except (OSError, ValueError):
+        n = 0
+    if n >= int(cap):
+        return "the subagent budget of this run (%s) is used: do the rest yourself, a small fix needs few helpers" % cap
+    try:
+        open(f, "w").write(str(n + 1))
+    except OSError:
+        pass
+    return None
+
+
 def decide(event: dict) -> str | None:
     """A reason to block this tool call, or None to let it through."""
     tool = event.get("tool_name", "")
     args = event.get("tool_input") or {}
+    if tool == "Agent":
+        return subagent_budget()
     if tool == "Bash":
         command = str(args.get("command", ""))
         for rx, why in BASH_RULES:

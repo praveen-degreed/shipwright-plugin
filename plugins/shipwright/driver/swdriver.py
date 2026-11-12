@@ -7,7 +7,7 @@ files, enforces limits, tells people when something changed, and records their a
     swdriver.py cost RUN_ID                       where a run's money went: by agent, biggest tool results, repeated reads, waste signals
     swdriver.py investigate KEY [--background] [--max-budget-usd N] [--asof DATE] [--sub-model sonnet|opus] [--ticket-file FILE] [--observability none|staging|release|production]   autonomous read-only run that ends with findings, a bug proposal and a solution proposal
     swdriver.py outcome RUN_ID [--pr URL] [--by NAME --verdict right|partly|wrong --text "their words"]   record how a run turned out (the person's verdict, and the PR's state and review feedback read with gh, read-only); swdriver.py outcomes lists them
-    swdriver.py deliver KEY [--max-budget-usd N] [--background]   a bug or feature end to end: at most one set of questions (at triage, or at the start of a feature), then autonomous to the draft PR, its repo review and the fixes; stops at the PR
+    swdriver.py deliver KEY [--max-budget-usd N] [--max-subagents N] [--background]   a bug or feature end to end: at most one set of questions (at triage, or at the start of a feature), then autonomous to the draft PR, its repo review and the fixes; stops at the PR
     swdriver.py build FROM_RUN --repo NAME --by NAME --text "approval in their words" [--max-budget-usd N] [--test-cmd "..."] [--background]   carry an approved investigation proposal into the delivery (plan, build, test, review) in a git worktree of your own clone cut from the latest origin/main; stops at the plan and PR checkpoints, never pushes
     swdriver.py start "TASK TEXT" [--cwd DIR] [--foreground] [--max-budget-usd N] [--max-turns N] [--timeout-min N]
     swdriver.py resume RUN_ID [--background]      continue a run that failed, timed out or was stopped (crash recovery)
@@ -66,10 +66,11 @@ DELIVER = (
 )
 
 
-def deliver(key: str, max_budget_usd: float = 8.0, foreground: bool = True) -> dict:
+def deliver(key: str, max_budget_usd: float = 8.0, foreground: bool = True, max_subagents: int = 6) -> dict:
     """A bug or feature delivered end to end in one run: one set of triage questions at most, then autonomous to the draft PR and its review."""
     if not re.fullmatch(r"[A-Z][A-Z0-9]{1,9}-\d{1,7}", key):
         raise ValueError("deliver needs a ticket key like PD-12345")
+    os.environ["SHIPWRIGHT_MAX_SUBAGENTS"] = str(max_subagents)         # the guard counts a run's subagents against this
     os.environ.setdefault("SHIPWRIGHT_ALLOWED_TOOLS", BUILD_TOOLS + ",Bash(agent-browser:*),Bash(gh:*),Bash(npx:*),Bash(npm:*),Bash(curl:*),Bash(lsof:*),Bash(kill:*),Bash(nohup:*),Bash(sleep:*),Bash(cp:*)")
     return start(DELIVER.format(key=key), str(repos_root()), {"max_budget_usd": max_budget_usd}, foreground=foreground, extra={"mode": "deliver", "ticket": key})
 
@@ -688,7 +689,7 @@ def main(argv: list) -> int:
             print(_line(run))
             return 0
         if a[:1] == ["deliver"] and len(a) >= 2:
-            print(_line(deliver(a[1], opt("--max-budget-usd", 8.0, float), foreground="--background" not in a)))
+            print(_line(deliver(a[1], opt("--max-budget-usd", 8.0, float), foreground="--background" not in a, max_subagents=opt("--max-subagents", 6, int))))
             return 0
         if a[:1] == ["cost"] and len(a) >= 2:
             print(cost_report(a[1]))

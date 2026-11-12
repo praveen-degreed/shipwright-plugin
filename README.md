@@ -38,7 +38,7 @@ In a Claude Code session: `/shipwright:ship KEY` routes a bug to the `bug` workf
 
 Unattended:
 ```
-shipwright-driver deliver KEY [--max-budget-usd N] [--background]     # a bug or feature to the draft PR, at most one set of questions
+shipwright-driver deliver KEY [--max-budget-usd N] [--max-subagents N] [--background]   # a bug or feature to the draft PR, at most one set of questions
 shipwright-driver investigate KEY [--background]                       # read-only, ends at a proposal (feature, task or "do we have X")
 shipwright-driver answer RUN_ID --text "..."                           # answer a questions checkpoint
 shipwright-driver status RUN_ID | list | tail RUN_ID --follow | cost RUN_ID | stop RUN_ID
