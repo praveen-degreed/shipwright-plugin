@@ -429,3 +429,15 @@ def test_a_waiting_run_is_shown_and_handed_to_the_session_that_starts(env, monke
     drv.answer(run["id"], "Praveen", "go")
     monkeypatch.delenv("SHIPWRIGHT_RUN_DIR")
     assert mod.decide({"cwd": str(env)}) is None                 # nothing waits any more
+
+
+def test_story_gives_what_a_run_said_and_did_without_tool_results(env):
+    run = drv.start("fix PD-1", cwd=str(env))
+    raw = drv.runs_dir() / run["id"] / "raw.jsonl"
+    raw.write_text("\n".join(json.dumps(e) for e in [
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Looking at the quiz code"}, {"type": "tool_use", "name": "Bash", "input": {"command": "git log"}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": "a long result"}]}},
+    ]) + "\n")
+    lines = drv.story(run["id"], 10)
+    assert lines == ["CHIEF  Looking at the quiz code", "TOOL  Bash git log"]
+    assert len(drv.story(run["id"], 1)) == 1

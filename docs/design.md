@@ -9,6 +9,7 @@ Direction: leverage Claude Code and organize it for Degreed development; do not 
 4. **Verify for real, and say what was not verified.** Failing test first, the gates, the local stack, a real browser; a check that could not be done is recorded `unverified` with its reason and listed in the PR.
 5. **Irreversible actions are blocked by a hook, not by an instruction:** merge, close, mark ready, auto-merge, force pushes, pushes to a protected branch.
 6. **No dependency outside Degreed's repos.** The local stack tool is copied into the plugin with its credit; borrowed ideas are adapted and credited (`THIRD_PARTY_NOTICES.md`).
+7. **Every decision can be checked later.** Each task keeps a folder (`~/.shipwright/tasks/KEY/`) from the moment the ticket is given to the handoff: an append-only scratchpad of decisions with their reasons, rejected alternatives and evidence, plus the working documents. A run that stops for a person is handed to the person's own session, which reads the questions, asks there, and passes their words on unchanged.
 
 ## Parts
 | Part | What |

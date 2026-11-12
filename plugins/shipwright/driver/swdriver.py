@@ -564,6 +564,16 @@ def tail(run_id: str, follow: bool = False, out=print, sleep=time.sleep) -> None
         sleep(1)
 
 
+def story(run_id: str, n: int = 20) -> list:
+    """The last n things a run said and did, newest last: what the chief wrote and which tools it called (the tool results are left out, they are noise here)."""
+    lines = []
+    raw = runs_dir() / load(run_id)["id"] / "raw.jsonl"
+    if raw.exists():
+        for line in raw.read_text(errors="replace").splitlines():
+            lines += [r for r in render_event(line) if not r.startswith("   ->")]
+    return [l[:160] for l in lines[-n:]]
+
+
 def epic_sync(key: str) -> dict:
     """Bring each child's state in line with its driver run (done, waiting for a human, failed)."""
     f = home() / "epics" / key.lower() / "epic.json"
@@ -747,6 +757,9 @@ def main(argv: list) -> int:
                 r = _read(d)
                 if r:
                     print(_line(r))
+            return 0
+        if a[:1] == ["story"] and len(a) >= 2:
+            print("\n".join(story(a[1], opt("--n", 20, int))))
             return 0
         if a[:1] == ["tail"] and len(a) >= 2:
             tail(a[1], follow="--follow" in a)

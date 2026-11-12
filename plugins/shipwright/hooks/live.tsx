@@ -10,6 +10,11 @@ const runs = atom({ plugin: 'shipwright', key: 'runs' } as const, [], {
   shape: 'runs-1',
 })
 
+// What the focused run has said and done, newest last.
+const story = atom({ plugin: 'shipwright', key: 'story' } as const, [], {
+  shape: 'story-1',
+})
+
 const LIVE = ['running', 'queued', 'awaiting_human']
 
 // `shipwright-driver list` prints one line per run: id, state, cost, then the
@@ -19,7 +24,8 @@ const parse = (out: string): RunLine[] =>
     .split('\n')
     .map(line => line.trim())
     .filter(Boolean)
-    .slice(0, 12)
+    .reverse()                                           // the list is oldest first: newest on top
+    .slice(0, 8)
     .map(line => {
       const m = line.match(/^(\S+)\s+(\S+)\s+(.*)$/)
       return m
@@ -44,6 +50,15 @@ export const register: Register = on => {
       const list = parse(ran.stdout)
       await update($, runs, () => list)
       const live = list.find(one => LIVE.includes(one.status))
+      // the story of the live run, else of the newest one
+      const focus = live ?? list[0]
+      const told = focus?.id
+        ? await $.process.run([`${$.plugin.root}/bin/shipwright-driver`, 'story', focus.id, '--n', '30'])
+        : undefined
+      await update($, story, () => [
+        ...(focus?.id ? [`${focus.id} ${focus.status}`] : []),
+        ...(told && told.exitCode === 0 ? told.stdout.split('\n').filter(Boolean) : []),
+      ])
       $.ui.status(
         live
           ? `ship ${live.id.slice(-4)} ${live.status} ${live.text.slice(0, 60)}`
@@ -66,7 +81,10 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text } = $.ui.resolve(e)
     const list = await read($, runs)
-    const room = Math.max(1, (e.viewport?.rows ?? 24) - 4)
+    const told = await read($, story)
+    const rows = e.viewport?.rows ?? 24
+    const room = Math.max(1, Math.min(list.length, 4))
+    const storyRoom = Math.max(1, rows - room * 2 - 6)
 
     return (
       <Box flexDirection="column">
@@ -78,6 +96,11 @@ export const register: Register = on => {
             </Text>
             <Text dimColor>  {one.text}</Text>
           </Box>
+        ))}
+        <Text bold>What it is doing, and what happened</Text>
+        {told.length === 0 && <Text dimColor>Nothing yet.</Text>}
+        {told.slice(-storyRoom).map(line => (
+          <Text dimColor={!line.startsWith('CHIEF')}>{line}</Text>
         ))}
       </Box>
     )
