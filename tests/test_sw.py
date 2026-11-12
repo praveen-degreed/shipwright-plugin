@@ -336,8 +336,10 @@ def test_criteria_check_cli_rules(tmp_path):
     assert run("--ac", "1", "--result", "pass", "--evidence", "nope.png", "--env", "https://stg").returncode == 1
     assert run("--ac", "1", "--result", "pass", "--evidence", "s.png", "--env", "https://www.degreed.com/x").returncode == 1  # never production
     assert run("--ac", "1", "--result", "pass", "--evidence", "s.png", "--env", "http://localhost:4200").returncode == 0
-    assert run("--ac", "2", "--result", "unverified", "--reason", "not checked").returncode == 0
-    assert "criterion 2 is unverified" in _cli(tmp_path, "task", "show").stdout
+    assert run("--ac", "2", "--result", "fail", "--evidence", "s.png", "--env", "http://localhost:4200").returncode == 0
+    assert "criterion 2 is fail" in _cli(tmp_path, "task", "show").stdout            # a failed check still blocks
+    assert run("--ac", "2", "--result", "unverified", "--reason", "no signed-in browser session").returncode == 0
+    assert "criterion 2 is unverified" not in _cli(tmp_path, "task", "show").stdout  # a check that could not be done, with its reason, is listed in the PR as not verified instead
     assert _cli(tmp_path, "task", "ux-review", "--verdict", "findings").returncode == 1
     assert _cli(tmp_path, "task", "ux-review", "--verdict", "pass").returncode == 0
 
