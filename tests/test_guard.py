@@ -132,3 +132,14 @@ def test_approving_and_commenting_on_a_review_are_allowed_but_merging_closing_an
         assert guard.decide(bash(cmd)) is None, cmd
     for cmd in ["gh pr merge 12", "gh pr ready 12", "gh pr close 12", "gh pr merge 12 --auto", "gh pr review 12 --approve && gh pr merge 12"]:
         assert guard.decide(bash(cmd)), cmd
+
+
+def test_a_run_may_start_only_so_many_subagents(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_RUN_DIR", str(tmp_path))
+    monkeypatch.setenv("SHIPWRIGHT_MAX_SUBAGENTS", "2")
+    ev = {"tool_name": "Agent", "tool_input": {"subagent_type": "shipwright:implementer"}}
+    assert guard.decide(ev) is None and guard.decide(ev) is None
+    assert "subagent budget" in guard.decide(ev)                                              # the third is refused
+    assert (tmp_path / "subagents.count").read_text() == "2"
+    monkeypatch.delenv("SHIPWRIGHT_MAX_SUBAGENTS")
+    assert guard.decide(ev) is None                                                            # no cap set (an interactive session): never limited

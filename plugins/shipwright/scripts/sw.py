@@ -486,6 +486,17 @@ def _task_cmd(a: list) -> int:
         return 1
     ts.refresh_repo_review(t, root)          # the repo's own review skills as they are in this worktree now, not as they were when the task started
     if sub == "approve":
+        stray, skip = [], False
+        for x in a[2:]:
+            if skip:
+                skip = False
+            elif x in ("--criteria", "--scope", "--by", "--words"):
+                skip = True
+            elif not x.startswith("--"):
+                stray.append(x)
+        if stray:
+            raise ValueError("unexpected argument(s) %s: --criteria takes ONE quoted text (AC lines separated by newlines) and --scope ONE comma-separated list; a value with spaces must be quoted"
+                             % ", ".join(repr(x)[:30] for x in stray[:4]))
         text = _arg(a, "--criteria")
         by = _arg(a, "--by") or current_user()                                  # no ceremony: the person running it, recorded; --words is optional (what they said, if they narrowed the plan)
         words = _arg(a, "--words", "")
@@ -503,6 +514,13 @@ def _task_cmd(a: list) -> int:
         t["criteria"] = {"text": text, "approved_by": by, "words": words}
         if scope:
             t["scope"] = scope
+    elif sub == "claim-check":
+        v, f = _arg(a, "--verdict"), _arg(a, "--file")
+        if v not in ("stands", "changed", "not_established"):
+            raise ValueError("--verdict stands|changed|not_established (what the claim recheck found; run shipwright:claim-verify first)")
+        if not f or not Path(f).is_file() or not Path(f).read_text().strip():
+            raise ValueError("--file FILE: the claim recheck report (the table of claims, verdicts and evidence)")
+        t["claim_check"] = {"verdict": v, "file": str(Path(f).resolve())}
     elif sub == "triage" and len(a) >= 3 and a[2].endswith(".md"):
         try:
             body = Path(a[2]).read_text()

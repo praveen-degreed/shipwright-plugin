@@ -229,6 +229,7 @@ scope_hook = _load("scope")
 def _ok_task():
     t = taskstate.new_task("PD-1", "bug", ["src/*"], {"unit": "true"})
     t["triage"] = "r.json"
+    t["claim_check"] = {"verdict": "stands", "file": "c.md"}
     t["research"] = "n/a"
     t["criteria"] = {"text": "x", "approved_by": "Pat"}
     t["repro_test"] = "t.py"
@@ -285,6 +286,8 @@ def test_task_cli_flow(tmp_path):
     assert run("init", "PD-9", "--kind", "bug", "--scope", "src/*", "--gate", "ok=true").returncode == 0
     (tmp_path / "r.json").write_text(json.dumps({"ticket": "PD-9", "verdict": "reproduced"}))
     assert run("triage", "r.json").returncode == 0
+    (tmp_path / "c.md").write_text("claims: confirmed\n")
+    assert run("claim-check", "--verdict", "stands", "--file", "c.md").returncode == 0
     assert run("approve", "--by", "Pat").returncode == 1  # needs the human's words
     assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "quiz saves").returncode == 1   # criteria must be numbered: the person's words go in --words
     assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: quiz saves").returncode == 0
@@ -1074,6 +1077,8 @@ def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
     assert phase() == "triage"
     (repo / "tri.json").write_text(json.dumps({"ticket": "AIDATASCI-9", "verdict": "reproduced"}))
     assert run("triage", "tri.json").returncode == 0 and phase() == "surface-map"
+    (repo / "c.md").write_text("claims: confirmed\n")
+    assert run("claim-check", "--verdict", "stands", "--file", "c.md").returncode == 0
     (repo / "sf.json").write_text(json.dumps({"ticket": "AIDATASCI-9", "summary": "s", "surfaces": [{"layer": "api", "repo": "degreed-assistant", "path": "backend/x.py", "change": "modify", "why": "w", "cite": {"path": "backend/x.py", "line": 1}}]}))
     assert run("surfaces", "--file", "sf.json").returncode == 0 and phase() == "plan"
     assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: the limit is enforced").returncode == 1  # refused: no plan review yet
@@ -1670,3 +1675,21 @@ def test_the_pr_body_follows_the_repos_own_template(tmp_path):
     assert "- [ ] My code follows the guidelines" in body                                              # what only the author can attest stays unticked
     assert body.index("## Type of change") < body.index("## Description") < body.index("## Quality Checklist")
     assert sw.apply_pr_template("", "PD-1", "bug", "only the write-up") == "only the write-up"      # no template: the write-up stands alone
+
+
+def test_a_bug_needs_its_claim_recheck_recorded_and_a_malformed_approve_is_refused(tmp_path):
+    run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
+    run("init", "PD-6", "--kind", "bug", "--scope", "src/*", "--gate", "ok=true")
+    (tmp_path / "proposal.md").write_text("# cause\n")
+    assert run("triage", "proposal.md").returncode == 0
+    assert any("claims of the triage were not rechecked" in u for u in taskstate.unmet(taskstate.find_task(tmp_path)[1]))
+    assert run("claim-check", "--verdict", "stands").returncode == 1                              # a report file is required
+    (tmp_path / "claims.md").write_text("| claim | verdict |\n| the fill sends the browser id | confirmed |\n")
+    assert run("claim-check", "--verdict", "maybe", "--file", "claims.md").returncode == 1
+    assert run("claim-check", "--verdict", "not_established", "--file", "claims.md").returncode == 0
+    assert any("did not establish the cause" in u for u in taskstate.unmet(taskstate.find_task(tmp_path)[1]))
+    assert run("claim-check", "--verdict", "stands", "--file", "claims.md").returncode == 0
+    assert not any("claim" in u for u in taskstate.unmet(taskstate.find_task(tmp_path)[1]))
+    bad = run("approve", "--criteria", "AC1: x", "--scope", "src/a.py", "src/b.py")                # a space-separated scope used to be dropped silently
+    assert bad.returncode == 1 and "unexpected argument" in bad.stderr and "src/b.py" in bad.stderr
+    assert run("approve", "--criteria", "AC1: x\nAC2: y", "--scope", "src/a.py,src/b.py").returncode == 0
