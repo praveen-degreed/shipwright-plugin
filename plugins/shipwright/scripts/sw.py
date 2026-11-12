@@ -707,7 +707,7 @@ def _task_cmd(a: list) -> int:
         return 0
     elif sub == "pr":
         by = _arg(a, "--by", "") or current_user()
-        print(open_draft_pr(t, root, by, _arg(a, "--title", ""), _arg(a, "--base", "main")))
+        print(open_draft_pr(t, root, by, _arg(a, "--title", ""), _arg(a, "--base", "main"), body_file=_arg(a, "--body-file", "")))
         return 0
     elif sub == "done":
         ui_files = [] if ts.verify_mode(t) in ("ui", "full-stack") else changed_ui_files(t, root)
@@ -745,6 +745,39 @@ def changed_ui_files(t: dict, root, run=subprocess.run) -> list:
     base = "origin/%s" % pb.get("base_branch", "main")
     r = run(["git", "diff", "--name-only", "%s...HEAD" % base], cwd=root, capture_output=True, text=True)
     return [f for f in r.stdout.splitlines() if any(m in f for m in marks)]
+
+
+def repo_pr_template(root) -> str:
+    """The repo's own pull request template, wherever it keeps it (any case), or an empty string."""
+    r = Path(root)
+    for d in (r / ".github", r / "docs", r):
+        if d.is_dir():
+            for f in sorted(d.iterdir()):
+                if f.is_file() and f.name.lower() in ("pull_request_template.md", "pull_request_template.txt"):
+                    return f.read_text()
+    return ""
+
+
+def apply_pr_template(template: str, ticket: str, kind: str, write_up: str, t: dict = None) -> str:
+    """The PR body in the repo's own template: its sections and wording are kept as they are. The ticket link replaces the `[PD-xxxxx]` placeholder and the write-up goes
+    under it; the type of change is ticked from the ticket's kind; a checklist item is ticked only when a recorded fact backs it (a test, a review). Without a template the write-up stands alone."""
+    if not template.strip():
+        return write_up
+    link = "[%s](https://degreedjira.atlassian.net/browse/%s)" % (ticket, ticket)
+    write_up = re.sub(r"\A\s*## [^\n]*\n", "", write_up)         # a leading title line would be a second H2 inside the template's Description
+    out = template
+    tick = {"bug": r"Bug fix", "feature": r"New feature"}.get(kind)
+    if tick:
+        out = re.sub(r"- \[ \] (%s)" % tick, r"- [x] \1", out, count=1)
+    t = t or {}
+    if t.get("repro_test") or (t.get("gates") or {}):
+        out = re.sub(r"- \[ \] (I have added tests that)", r"- [x] \1", out, count=1)
+    if (t.get("review") or {}).get("verdict") in ("pass", "findings_addressed"):
+        out = re.sub(r"- \[ \] (I have performed a self-review)", r"- [x] \1", out, count=1)
+    m = re.search(r"(?m)^- \[[A-Z]+-x+\]\s*$", out)
+    if m:
+        return out[:m.start()] + "- %s\n\n%s\n" % (link, write_up.strip()) + out[m.end():]
+    return "%s\n\n%s\n\n%s" % (link, write_up.strip(), out)
 
 
 def pr_body(t: dict) -> str:
@@ -832,7 +865,7 @@ def pr_update(t: dict, root, by: str, push: bool = False, run=subprocess.run) ->
     return "%s updated (%s)" % (pr["url"], "draft" if pr.get("isDraft") else "not a draft: left exactly as it was")
 
 
-def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main", run=subprocess.run) -> str:
+def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main", run=subprocess.run, body_file: str = "") -> str:
     """Draft PR only. It opens once everything but the review is met (the repo's review runs on the PR, and its findings are fixed and pushed); done tasks may open one too."""
     if not approved_by:
         raise ValueError("opening a PR needs a person: --by NAME, or the current user")
@@ -850,7 +883,14 @@ def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main
     branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
     if branch in ("main", "master", "develop") or branch.startswith("release/"):
         raise ValueError("refusing to open a PR from the protected branch %s" % branch)
-    for cmd in (["git", "push", "-u", "origin", branch], ["gh", "pr", "create", "--draft", "--base", base, "--title", title, "--body", pr_body(t)]):
+    write_up = ""
+    if body_file:
+        try:
+            write_up = Path(body_file).read_text()
+        except OSError as e:
+            raise ValueError("cannot read --body-file: %s" % e)
+    body = apply_pr_template(repo_pr_template(root), t["ticket"], t.get("kind", ""), write_up or pr_body(t), t)
+    for cmd in (["git", "push", "-u", "origin", branch], ["gh", "pr", "create", "--draft", "--base", base, "--title", title, "--body", body]):
         r = run(cmd, cwd=root, capture_output=True, text=True)
         if r.returncode != 0:
             raise ValueError("%s failed: %s" % (cmd[0], (r.stderr or r.stdout).strip()[-300:]))
