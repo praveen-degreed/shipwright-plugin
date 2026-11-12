@@ -977,8 +977,8 @@ def local_stack_dir():
 
 
 def stack_root() -> Path:
-    """Where the stack tool keeps its clones of the three repos and its worktrees ($SHIPWRIGHT_STACK_ROOT); never inside the plugin, which is replaced on every update."""
-    return Path(os.environ.get("SHIPWRIGHT_STACK_ROOT") or (home() / "local-stack" / "root"))
+    """Where the stack tool keeps its clones of the three repos and its worktrees ($SHIPWRIGHT_STACK_ROOT); default <repos root>/local-stack, never inside the plugin or ~/.shipwright."""
+    return Path(os.environ.get("SHIPWRIGHT_STACK_ROOT") or (Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed") / "local-stack"))
 
 
 def _stack(stack_dir, args: list, run=subprocess.run, timeout=3600):

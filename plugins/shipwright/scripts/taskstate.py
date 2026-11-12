@@ -241,8 +241,8 @@ def ui_unmet(t: dict) -> list:
         c = checks.get(str(n))
         if not c:
             out.append("criterion %d has not been verified %s: %s (shipwright task criteria-check --ac %d ...)" % (n, how, item[:70], n))
-        elif c.get("result") == "unverified" and mode in ("ui", "full-stack") and (c.get("evidence") or "").strip():
-            continue                  # a browser check that could not be done (no signed-in session in a headless run), with its reason: listed as not verified in the PR, not a block
+        elif c.get("result") == "unverified" and (c.get("evidence") or "").strip():
+            continue                  # a check that could not be done (no signed-in session, no running service, an expired token), with its reason: listed as not verified in the PR, not a block; the run never waits for a person for it
         elif c.get("result") != "pass":
             out.append("criterion %d is %s %s: %s" % (n, c.get("result"), how, item[:70]))
         elif mode in ("api", "full-stack") and not re.match(r"(https?://)?(localhost|127\.0\.0\.1|local)\b", (c.get("env") or "").lower()):
