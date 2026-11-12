@@ -1761,3 +1761,95 @@ def test_a_task_save_writes_a_snapshot_and_status_shows_steps_criteria_gates_rev
     old["updated"] = 1
     (tmp_path / "home" / "tasks" / "PD-77" / "state.json").write_text(_json.dumps(old))
     assert status_mod.collect() == [] and len(status_mod.collect(show_all=True)) == 1                  # a finished task fades out after a day and a half
+
+
+def test_surface_check_accepts_a_string_cite_and_says_what_is_wrong_instead_of_crashing(tmp_path):
+    import checks
+    (tmp_path / "a.py").write_text("x = 1\ny = 2\n")
+    doc = {"ticket": "PD-1", "summary": "s", "surfaces": [{"layer": "api", "repo": "r", "path": "a.py", "change": "modify", "why": "w", "cite": "a.py:2"}],
+           "work_items": [{"id": "W1", "title": "t", "surfaces": [0], "depends_on": []}], "open_questions": [{"question": "q", "answer": "a", "repo": "r", "cite": "a.py:1"}]}
+    assert checks.lint_surfaces(doc, {"r": str(tmp_path)}) == []
+    doc["surfaces"][0]["cite"] = 12
+    out = checks.lint_surfaces(doc, {"r": str(tmp_path)})
+    assert any("cite must be an object" in x for x in out)                                  # a clear problem, not an AttributeError
+
+
+def test_a_repeated_criteria_flag_keeps_every_criterion(tmp_path):
+    run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
+    run("init", "PD-31", "--kind", "feature")
+    r = run("approve", "--by", "Pat", "--criteria", "AC1: first", "--criteria", "AC2: second", "--criteria", "AC3: third")
+    assert r.returncode == 0, r.stderr
+    t = taskstate.find_task(tmp_path)[1]
+    assert [i[:3] for i in taskstate.criteria_items(t["criteria"]["text"])] == ["fir", "sec", "thi"]
+
+
+def test_the_router_does_not_call_the_word_production_a_data_change():
+    import route
+    assert route.TRIGGERS["data"] and not __import__("re").search(route.TRIGGERS["data"], "wrong answer highlights options (Prod) damages confidence in Production")
+    assert __import__("re").search(route.TRIGGERS["data"], "backfill production data for all orgs")
+
+
+def test_a_gate_runs_with_the_repos_own_venv_first_on_path(tmp_path, monkeypatch):
+    repos = tmp_path / "repos"
+    (repos / "r" / "venv" / "bin").mkdir(parents=True)
+    (repos / "r" / "venv" / "bin" / "python").write_text("")
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(repos))
+    monkeypatch.setattr(sw, "playbook_for", lambda root: {"repo": "r"})
+    env = sw.gate_env(tmp_path)
+    assert env["PATH"].split(os.pathsep)[0] == str(repos / "r" / "venv" / "bin") and env["VIRTUAL_ENV"] == str(repos / "r" / "venv")
+
+
+def test_done_without_a_pr_does_not_say_the_pr_is_open_and_unit_test_evidence_is_labelled():
+    t = taskstate.new_task("PD-9", "bug", [], {}, verify="api")
+    t["status"] = "done"
+    assert "no PR is open yet" in taskstate.phase(t)[1]
+    t["pr_url"] = "https://x/pull/1"
+    assert "draft PR is open" in taskstate.phase(t)[1]
+    t["status"] = "active"
+    t["criteria"] = {"text": "AC1: the cap holds", "approved_by": "Pat"}
+    t["criteria_checks"] = {"1": {"result": "pass", "env": "unit-test", "evidence": "pytest: 6 passed"}}
+    assert not any("criterion 1" in u for u in taskstate.ui_unmet(t))                                   # unit-test evidence satisfies an api criterion
+    assert "Verified by unit tests only" in sw.evidence_block(t, "abc123")
+
+
+def test_defaults_taken_are_recorded_listed_in_the_pr_body_with_scope_changing_ones_first(tmp_path):
+    run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
+    run("init", "PD-41", "--kind", "bug")
+    assert run("default", "--question", "cap the front end too?", "--chose", "no").returncode == 0
+    assert run("default", "--question", "also change the .NET side?", "--chose", "no, coach-builder only", "--changes-scope").returncode == 0
+    assert run("default", "--question", "x").returncode == 1                                        # a default needs what was chosen
+    t = taskstate.find_task(tmp_path)[1]
+    body = sw.pr_body(t)
+    assert "Defaults taken" in body and body.index("changes the scope") < body.index("cap the front end too?")
+    assert taskstate.snapshot(tmp_path, t)["defaults"] == 2
+
+
+def test_browser_check_says_signed_out_and_never_signs_in(tmp_path, monkeypatch):
+    monkeypatch.setattr(sw, "list_profiles", lambda: [{"name": "p", "url": "https://staging.example", "session": "s1", "default": True}])
+    calls = []
+
+    def fake(cmd, **k):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="https://staging.example/account/login?ReturnUrl=/me\n" if cmd[-2:] == ["get", "url"] else "", stderr="")
+
+    out = sw.browser_check(run=fake)
+    assert out["signed_in"] is False and "SIGNED OUT" in out["text"] and "Never sign in" in out["text"] and "--headed" in out["text"]
+    ok = sw.browser_check(run=lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, stdout="https://staging.example/me/home\n" if cmd[-2:] == ["get", "url"] else "", stderr=""))
+    assert ok["signed_in"] is True
+    assert all(c[0] == "agent-browser" and "fill" not in c and "type" not in c for c in calls)         # it only opens a page and reads the URL
+
+
+def test_the_guard_keeps_a_task_out_of_another_tasks_folder(tmp_path, monkeypatch):
+    import importlib.util as _u
+    _spec = _u.spec_from_file_location("guard_fence", ROOT / "plugins" / "shipwright" / "scripts" / "guard.py")
+    guard = _u.module_from_spec(_spec)
+    _spec.loader.exec_module(guard)
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    t = taskstate.new_task("PD-51", "bug", [], {})
+    taskstate.save(tmp_path, t)
+    g = lambda tool, **inp: guard.decide({"tool_name": tool, "cwd": str(tmp_path), "tool_input": inp})  # noqa: E731
+    assert "another task's folder" in (g("Read", file_path="/Users/x/.shipwright/tasks/PD-99/plan.md") or "")
+    assert "another task's folder" in (g("Bash", command="cat ~/.shipwright/tasks/PD-99/scratchpad.md") or "")
+    assert g("Bash", command="cat ~/.shipwright/tasks/PD-51/scratchpad.md") is None                      # its own folder is fine
+    assert g("Read", file_path="/repo/src/a.py") is None
+    assert guard.decide({"tool_name": "Bash", "cwd": "/tmp", "tool_input": {"command": "cat ~/.shipwright/tasks/PD-99/x"}}) is None   # outside any task nothing is fenced

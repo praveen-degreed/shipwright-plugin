@@ -81,7 +81,7 @@ def snapshot(root, t: dict) -> dict:
         "gates": [{"name": g, "status": "pass" if (gates.get(g) or {}).get("exit") == 0 else ("fail" if g in gates else "pending")} for g in t.get("required_gates") or []],
         "reviews": {"claims": (t.get("claim_check") or {}).get("verdict", ""), "plan": rv("plan_review"), "code": rv("review"), "ux": rv("ux_review"),
                     "blast radius": ("level %s" % t["blast_radius"].get("level")) if (t.get("blast_radius") or {}).get("file") else ""},
-        "pr": t.get("pr_url") or "",
+        "pr": t.get("pr_url") or "", "defaults": len(t.get("defaults") or []),
     }
 
 
@@ -218,6 +218,8 @@ def phase_block(rel: str, t: dict):
 def phase(t: dict) -> tuple:
     """(phase, what to trigger next). The one place that says which skill, agent or command belongs to each level."""
     if t.get("status") == "done":
+        if not t.get("pr_url"):
+            return "handoff", "Done: the work is recorded and no PR is open yet. Open the draft with `shipwright task pr --title \"KEY: ...\" --body-file FILE`, then give the link, what was verified and what was not."
         return "handoff", "Done: the draft PR is open and the repo's review is fixed and pushed (shipwright:pr-review). Give the PR link, what was verified and what was not."
     if t.get("status") != "active":
         return "closed", ""
@@ -309,8 +311,10 @@ def ui_unmet(t: dict) -> list:
             continue                  # a check that could not be done (no signed-in session, no running service, an expired token), with its reason: listed as not verified in the PR, not a block; the run never waits for a person for it
         elif c.get("result") != "pass":
             out.append("criterion %d is %s %s: %s" % (n, c.get("result"), how, item[:70]))
+        elif mode in ("api", "full-stack") and re.match(r"unit", (c.get("env") or "").lower()) and (c.get("evidence") or "").strip():
+            continue                  # a criterion proved by a unit test that runs the real code, when no live request is possible: allowed, and the PR says "unit tests only"
         elif mode in ("api", "full-stack") and not re.match(r"(https?://)?(localhost|127\.0\.0\.1|local)\b", (c.get("env") or "").lower()):
-            out.append("criterion %d passed on %r, not on the local stack: a local label alone is not evidence, record the check with the request made against the local stack" % (n, (c.get("env") or "")[:40]))
+            out.append("criterion %d passed on %r, not on the local stack: a local label alone is not evidence, record the check with the request made against the local stack (or, for logic a unit test runs for real, `--env unit-test` with the test output as evidence)" % (n, (c.get("env") or "")[:40]))
     no_browser = mode in ("ui", "full-stack") and bool(checks) and all((c or {}).get("result") == "unverified" for c in checks.values())
     if mode in ("ui", "full-stack") and not no_browser and t.get("figma") and not (t.get("design_check") or {}).get("file"):
         out.append("the ticket has a Figma design, and the match has not been verified (figma-verify, then shipwright task design-check)")

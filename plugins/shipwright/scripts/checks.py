@@ -305,11 +305,29 @@ def pack_status(pack: dict, root, run=subprocess.run) -> list:
 SURFACE_LAYERS = ("fe", "api", "db", "test", "config", "docs", "infra")
 
 
+def normalize_cites(r: dict) -> list:
+    """A cite is {"path": ..., "line": N} (a repo comes from the surface or question). A plain "path:line" string is accepted and turned into that; anything else is a clear problem, never a crash."""
+    bad = []
+    for kind, label in (("surfaces", "surface"), ("open_questions", "question")):
+        for i, x in enumerate(r.get(kind) or []):
+            if not isinstance(x, dict) or "cite" not in x or x["cite"] in (None, "", {}):
+                continue
+            c = x["cite"]
+            if isinstance(c, str):
+                m = re.fullmatch(r"(.+?)(?::(\d+))?", c.strip())
+                x["cite"] = {"path": m.group(1), "line": int(m.group(2))} if m and m.group(1) else {}
+            if not isinstance(x["cite"], dict) or not x["cite"].get("path"):
+                bad.append("%s %d: cite must be an object {\"path\": \"file\", \"line\": 12} (or the string \"file:12\"), got %r" % (label, i, c))
+                x["cite"] = {}
+    return bad
+
+
 def lint_surfaces(r: dict, roots: dict) -> list:
     """Ticket -> surfaces it changes, work items with dependencies, and open questions answered from code or handed to the human."""
     p = []
     if not isinstance(r, dict):
         return ["the file must be a JSON object"]
+    p += normalize_cites(r)
     for f in ("ticket", "summary"):
         if not r.get(f):
             p.append("missing %r" % f)

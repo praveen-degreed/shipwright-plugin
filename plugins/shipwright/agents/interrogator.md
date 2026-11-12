@@ -24,3 +24,5 @@ directory outside the repo.
    whose output does not show the failure is dropped.
 5. Report: proven findings (each with the command and its output), unproven suspicions, and what you did not try. End with
    `VERDICT: clean` (nothing proven) or `VERDICT: broken` (at least one proven finding).
+
+**Stay inside your task.** Read only what your brief names: the task's own folder (`~/.shipwright/tasks/<KEY>/`), the worktree and the repo's files. Never open another ticket's folder under `~/.shipwright/tasks` or `~/.shipwright/investigations`, another task's worktree, or another PR's diff: that carries one task's conclusions into another and spoils the review.
