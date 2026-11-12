@@ -15,6 +15,7 @@ export type TaskView = {
   reviews: Record<string, string>
   scratchpad: string[]
   pr: string
+  age_s: number
 }
 
 declare module 'claude-code' {
@@ -23,6 +24,7 @@ declare module 'claude-code' {
       tasks: Shaped<TaskView[]>
       agents: Shaped<AgentRow[]>
       runs: Shaped<RunLine[]>
+      opened: Shaped<string[]>
     }
   }
 }

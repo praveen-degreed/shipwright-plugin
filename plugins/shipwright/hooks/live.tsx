@@ -10,6 +10,10 @@ const PANE = 'shipwright-live'
 const tasks = atom({ plugin: 'shipwright', key: 'tasks' } as const, [], { shape: 'tasks-1' })
 const agents = atom({ plugin: 'shipwright', key: 'agents' } as const, [], { shape: 'agents-1' })
 const runs = atom({ plugin: 'shipwright', key: 'runs' } as const, [], { shape: 'runs-2' })
+// Tasks whose pane was opened for the person already: a task opens it once, and closing it stays closed.
+const opened = atom({ plugin: 'shipwright', key: 'opened' } as const, [], { shape: 'opened-1' })
+
+const FRESH_S = 900   // a task touched in the last 15 minutes is one being worked on now
 
 const LIVE = ['running', 'queued', 'awaiting_human']
 const MARK = { done: '✔', now: '●', todo: '○' } as const
@@ -63,6 +67,12 @@ export const register: Register = on => {
       await update($, agents, () => working)
 
       const task = list.find(t => t.status === 'active') ?? list[0]
+      // As soon as a task starts, show the pane (once per task, never again if the person closes it).
+      const fresh = list.find(t => t.status === 'active' && t.age_s < FRESH_S)
+      if (fresh && !(await read($, opened)).includes(fresh.ticket)) {
+        await update($, opened, seen => [...seen, fresh.ticket].slice(-20))
+        void $.ui.open({ id: PANE, title: 'Shipwright' })
+      }
       const waiting = driven.find(r => r.status === 'awaiting_human')
       const done = task ? task.criteria.filter(c => c.result === 'pass').length : 0
       $.ui.status(
