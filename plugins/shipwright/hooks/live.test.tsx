@@ -35,9 +35,15 @@ const TASK = {
   reviews: { plan: 'pass', code: '' },
   scratchpad: ['2026-11-12 decision: focus the fieldset, not the first radio'],
   pr: '',
+  age_s: 5,
 }
 
 test('the pane shows the delivery: steps, criteria, gates, reviews, decisions', async ($, on) => {
+  let opens = 0
+  on('ui.open', () => {
+    opens += 1
+    return { value: { isPlaced: true } }
+  })
   on('command.register', () => ({ value: { command: 'shipwright-live' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('clock.every', () => ({ value: { id: 'tick' } }))
@@ -62,6 +68,7 @@ test('the pane shows the delivery: steps, criteria, gates, reviews, decisions', 
   expect(await ui.find({ type: 'Text', text: /dotnet-expert/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /focus the fieldset/ })).toBeTruthy()
   await ui.unmount()
+  expect(opens).toBe(1)   // the pane opened by itself when the task was seen, once
 })
 
 test('with no task the pane says how to start one', async ($, on) => {
