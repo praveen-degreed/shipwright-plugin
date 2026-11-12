@@ -729,6 +729,14 @@ def main(argv: list) -> int:
         if a[:1] == ["answer"] and len(a) >= 2:
             print(_line(answer(a[1], opt("--by", ""), opt("--text", ""), foreground="--background" not in a, add_budget=opt("--add-budget", 0.0, float))))
             return 0
+        if a[:1] == ["show"] and len(a) >= 2:
+            run = load(a[1])
+            cp = run.get("checkpoint") or {}
+            if run["status"] != "awaiting_human" or not cp:
+                print("run %s is %s, not waiting for a person" % (run["id"], run["status"]))
+                return 0
+            print("%s\n\n%s\n\nAnswer with: shipwright-driver answer %s --text \"...\"" % (cp.get("title", ""), cp.get("body", ""), run["id"]))
+            return 0
         if a[:1] == ["status"]:
             runs = [load(a[1])] if len(a) > 1 else []
             for run in runs:
