@@ -12,3 +12,5 @@ description: Shared last step of the bug and feature workflows: open the draft P
 4. **Record it.** `shipwright task review --verdict findings_addressed|pass --file <review notes> --repo-review NAME`, then `shipwright task pr-update --push` to refresh the evidence in the PR.
 5. **Stop** with the PR link, what was verified, and what was not. Marking it ready and merging stay with the person; never merge, deploy, or push to a protected branch.
 6. **Afterwards,** once the PR is merged or closed, `shipwright worktree clean` shows the finished worktrees (merged or closed and pushed, no uncommitted changes) and `--yes` removes them and their local branches.
+
+**Run the repo's review skill as it is written.** Read the whole skill file (not a truncated view) and follow its steps, including its own subagents and templates, in its print-only or local mode. If you can only apply part of it, or a reviewer could not build or run the tests, say exactly that in the PR body under Not verified; never describe a partial pass as the repo's review.

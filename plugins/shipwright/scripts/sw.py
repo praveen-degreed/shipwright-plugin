@@ -19,8 +19,8 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
     shipwright route --kind K --text TICKET.md    the decision layer: which steps this ticket needs (also: task init --route FILE, task route --escalate CLASS --reason T)
     shipwright capabilities [--match KEY|FILE] [--local]   the agents and skills each repo carries in its own .claude, found at run time, matched to a ticket
-    shipwright scout KEY|--ticket FILE            a deterministic first pass over the checkouts: ranked files, lines, history, routes (no model calls)
-    shipwright checkout NAME|search TERM, lookup release|history|before ..., proposal check FILE   autonomous investigation: read-only checkouts, lookups, the proposal checker
+    shipwright scout KEY|--ticket FILE            a deterministic first pass over your clones read at origin/main: ranked files, lines, history, routes (no model calls)
+    shipwright checkout NAME|search TERM, lookup release|history|before ..., proposal check FILE   autonomous investigation: your clones read through git, lookups, the proposal checker
     shipwright trace routes|find ...              the hops a request takes across the repos (UI call, .NET action, route constant, Python route), found by path
     shipwright repos                              where the Degreed repos are on this machine
 
@@ -977,8 +977,8 @@ def local_stack_dir():
 
 
 def stack_root() -> Path:
-    """Where the stack tool keeps its clones of the three repos and its worktrees ($SHIPWRIGHT_STACK_ROOT); never inside the plugin, which is replaced on every update."""
-    return Path(os.environ.get("SHIPWRIGHT_STACK_ROOT") or (home() / "local-stack" / "root"))
+    """Where the stack tool keeps its clones of the three repos and its worktrees ($SHIPWRIGHT_STACK_ROOT); default <repos root>/local-stack, never inside the plugin or ~/.shipwright."""
+    return Path(os.environ.get("SHIPWRIGHT_STACK_ROOT") or (Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed") / "local-stack"))
 
 
 def _stack(stack_dir, args: list, run=subprocess.run, timeout=3600):
@@ -1491,7 +1491,7 @@ def main(argv: list) -> int:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import scout
             sys.path.insert(0, str(Path(__file__).resolve().parent))
-            return scout.main(a, Path(os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")))
+            return scout.main(a, Path(os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")), find_repos)
         if a[:1] in (["checkout"], ["lookup"]) or a[:2] == ["proposal", "check"]:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import investigate

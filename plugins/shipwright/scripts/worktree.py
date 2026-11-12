@@ -40,9 +40,11 @@ def new(repo: str, key: str, branch: str = "", run=subprocess.run) -> Path:
     clone = repos_root() / repo
     if not (clone / ".git").exists():
         raise ValueError("no clone of %s under %s: the work is done in a worktree of your own clone (set SHIPWRIGHT_REPOS_ROOT)" % (repo, repos_root()))
-    f = _git(clone, "fetch", "--quiet", "origin", run=run)
-    if f.returncode:
-        raise ValueError("could not fetch origin for %s, so main may be stale: %s" % (repo, (f.stderr or f.stdout).strip()[:200]))
+    # only the default branch: a stale lock or a broken ref elsewhere in the person's clone must not stop a fetch of main
+    f = next((r for r in (_git(clone, "fetch", "--quiet", "origin", b, run=run) for b in ("main", "master")) if r.returncode == 0), None)
+    if f is None:
+        why = _git(clone, "fetch", "--quiet", "origin", "main", run=run)
+        raise ValueError("could not fetch origin main for %s, so main may be stale: %s" % (repo, (why.stderr or why.stdout).strip()[:200]))
     base = next((b for b in ("origin/main", "origin/master") if _git(clone, "rev-parse", "--verify", "--quiet", b, run=run).returncode == 0), "")
     if not base:
         raise ValueError("%s has no origin/main or origin/master after the fetch" % repo)

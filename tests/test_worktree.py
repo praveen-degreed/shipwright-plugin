@@ -102,3 +102,17 @@ def test_clean_checkouts_removes_the_investigation_worktrees(world, tmp_path, mo
     assert wt.clean_checkouts()[0]["action"] == "would remove" and d.exists()
     assert wt.clean_checkouts(yes=True)[0]["action"] == "removed" and not d.exists()
     assert str(d) not in git(clone, "worktree", "list")                                  # unregistered from the clone too
+
+
+def test_new_fetches_only_main_so_a_stale_lock_on_another_remote_ref_does_not_stop_it(world, tmp_path):
+    origin, repos, clone = world
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(origin), str(other))
+    git(other, "push", "-q", "origin", "HEAD:refs/heads/feature/x")                       # a branch someone else pushed
+    git(clone, "fetch", "-q", "origin")
+    (other / "n.txt").write_text("n")
+    git(other, "add", "-A"); git(other, "commit", "-qm", "n"); git(other, "push", "-q", "origin", "HEAD:feature/x", "HEAD:main")
+    (clone / ".git" / "refs" / "remotes" / "origin" / "feature" / "x.lock").write_text("")   # the stale lock a crashed fetch leaves
+    assert subprocess.run(["git", "fetch", "-q", "origin"], cwd=clone, capture_output=True).returncode != 0   # a full fetch fails, as it did for the person
+    path = wt.new("Repo", "PD-9")
+    assert (path / "n.txt").read_text() == "n"

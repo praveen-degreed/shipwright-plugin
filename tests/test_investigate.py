@@ -66,96 +66,35 @@ def test_history_and_before_show_what_the_code_did_previously(repo):
         inv.before(r, bad, "other.py")
 
 
-def test_checkout_is_a_worktree_of_the_local_clone_at_the_freshly_fetched_main_and_never_touches_the_original(repo, tmp_path):
+def test_checkout_makes_no_folder_and_reads_the_clone_through_git_at_the_freshly_fetched_main(repo, tmp_path):
     r, bad = repo
     before_head = git(r, "rev-parse", "HEAD"); before_status = git(r, "status", "--short"); before_branch = git(r, "branch", "--show-current")
-    c = inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co")
-    d = Path(c["path"])
-    assert (d / "usage.py").exists() and "read-only worktree of your clone" in c["source"]
-    assert (d / ".git").is_file()                                                                    # a worktree sharing the clone's objects, not a second copy of the repo
-    assert git(r, "rev-parse", "HEAD") == before_head and git(r, "status", "--short") == before_status and git(r, "branch", "--show-current") == before_branch
-    origin = str(tmp_path / "origin.git")                                                             # a real remote; someone pushes to its main after this checkout was made
+    store = tmp_path / "co"
+    origin = str(tmp_path / "origin.git")                                                             # a real remote; someone pushes to its main after this clone was made
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", origin], check=True)
     git(r, "remote", "add", "origin", origin)
     git(r, "push", "-q", "origin", "HEAD:refs/heads/main")
-    inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co")                                    # now it follows the real origin/main
+    c = inv.checkout("svc", base=r.parent, dest_root=store)
+    assert c["path"] == str(r) and c["ref"].endswith("main") and "no checkout folder" in c["source"]
+    assert not store.exists()                                                                         # nothing was created anywhere: no worktree, no copy
     other = tmp_path / "other"
     subprocess.run(["git", "clone", "-q", origin, str(other)], check=True)
     (other / "newer.py").write_text("x = 1\n")
     for cmd in (["add", "-A"], ["commit", "-qm", "newer main"], ["push", "-q", "origin", "HEAD:refs/heads/main"]):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *cmd], cwd=other, check=True, capture_output=True)
-    again = inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co")
-    assert "updated" in again["source"] and (d / "newer.py").exists()                                 # the next call moves it to the latest main: never stale
-    assert git(r, "rev-parse", "HEAD") == before_head and not (r / "newer.py").exists()               # the person's own checkout still has not changed
-    fresh = inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co", fresh=True)
-    assert Path(fresh["path"]).is_dir() and (Path(fresh["path"]) / "newer.py").exists()
+    again = inv.checkout("svc", base=r.parent, dest_root=store)                                       # the next call fetches main again: never stale
+    tree = inv.gitref.Tree(r, fetch=False)
+    assert "newer.py" in tree.paths() and tree.read("newer.py") == "x = 1\n" and "newer main" in tree.log("newer.py")[0]
+    assert git(r, "rev-parse", "HEAD") == before_head and git(r, "status", "--short") == before_status and git(r, "branch", "--show-current") == before_branch
+    assert not (r / "newer.py").exists()                                                              # the person's own files still have not changed
     with pytest.raises(ValueError):
-        inv.checkout("../evil", base=r.parent, dest_root=tmp_path / "co")
+        inv.checkout("../evil", base=r.parent, dest_root=store)
 
 
-def test_checkout_clones_from_github_when_there_is_no_local_copy_with_push_disabled(tmp_path):
-    calls = []
-    remote = tmp_path / "remote"
-    remote.mkdir()
-    git(remote, "init", "-q", "-b", "main")
-    (remote / "m.sql").write_text("select 1\n")
-    git(remote, "add", "."); git(remote, "commit", "-qm", "m")
-
-    def fake_run(cmd, **k):
-        calls.append(cmd)
-        if cmd[:3] == ["gh", "repo", "clone"]:
-            return subprocess.run(["git", "clone", "-q", str(remote), cmd[4]], capture_output=True, text=True)
-        return subprocess.run(cmd, **k)
-
-    c = inv.checkout("degreed-dbt", base=tmp_path / "none", dest_root=tmp_path / "co", run=fake_run)
-    assert calls[0][:4] == ["gh", "repo", "clone", "degreed/degreed-dbt"] and "--depth" in calls[0]
-    assert (Path(c["path"]) / "m.sql").exists() and "read-only" in c["source"]
-    push = subprocess.run(["git", "remote", "get-url", "--push", "origin"], cwd=c["path"], capture_output=True, text=True).stdout.strip()
-    assert push == "/dev/null"
-
-    def failing(cmd, **k):
-        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not found")
-
-    with pytest.raises(ValueError, match="gh repo clone"):
-        inv.checkout("nope", base=tmp_path / "none", dest_root=tmp_path / "co2", run=failing)
-
-
-def test_search_org_filters_and_orders_active_first(tmp_path):
-    data = [{"name": "degreed-dbt", "description": "snowflake models", "pushedAt": "2026-11-06T00:00:00Z", "isArchived": False},
-            {"name": "dbt-azuresa", "description": "dbt adapter", "pushedAt": "2020-03-06T00:00:00Z", "isArchived": True},
-            {"name": "unrelated", "description": "", "pushedAt": "2026-01-01T00:00:00Z", "isArchived": False}]
-    run = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(data), stderr="")  # noqa: E731
-    got = inv.search_org("dbt", run=run)
-    assert [g["name"] for g in got] == ["degreed-dbt", "dbt-azuresa"]
-
-
-# ------------------------------------------------------------------ the proposal checker
-
-
-def test_cli_proposal_check_refuses_a_bug_proposal_and_lookup_answers(tmp_path, repo):
-    r, bad = repo
-    env = dict(os.environ, SHIPWRIGHT_HOME=str(tmp_path / "h"))
-    f = tmp_path / "proposal.json"
-    f.write_text(json.dumps({"ticket": "PD-1", "bug": {"what": "x"}}))
-    out = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "proposal", "check", str(f)], capture_output=True, text=True, env=env)
-    assert out.returncode != 0 and "triage skill" in (out.stderr + out.stdout)               # a bug is triaged in markdown; only a change proposal is checked here
-    rel = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "lookup", "release", bad, "--repo", str(r)], capture_output=True, text=True, env=env)
-    assert json.loads(rel.stdout)["first_release_tag"] == "v1.2.33"
-
-
-def test_the_driver_investigate_prompt_is_read_only_autonomous_and_ends_at_a_proposal(tmp_path, monkeypatch):
-    t = drv.investigate_prompt("PD-9")
-    assert "PD-9" in t and "shipwright checkout" in t
-    assert "read-only" in t and "Do not stop to ask the human anything" in t and "--kind proposal" in t and "Never use a token or login" in t
-    assert "proposal" in drv.HEADLESS
-
-
-def test_lookup_commit_lists_the_files_a_revert_would_touch(repo):
-    r, bad = repo
-    c = inv.commit_files(r, bad)
-    assert c["subject"] == "one row at shutdown" and [f["file"] for f in c["files"]] == ["usage.py"] and c["files"][0]["deleted"] == "2"
-    with pytest.raises(ValueError):
-        inv.commit_files(r, "deadbeef")
+def test_checkout_without_a_local_clone_says_to_clone_it_there_and_makes_nothing(tmp_path):
+    with pytest.raises(ValueError, match="no local clone of degreed-dbt"):
+        inv.checkout("degreed-dbt", base=tmp_path / "none", dest_root=tmp_path / "co")
+    assert not (tmp_path / "co").exists()
 
 
 def test_checkout_asof_contains_nothing_later_than_the_date(repo, tmp_path):
@@ -210,21 +149,22 @@ def test_scout_ranks_files_by_rare_terms_and_skips_tests_and_lockfiles(tmp_path)
     files = [f for _, f, _ in out["svc"]["files"]]
     assert files[0] == "usage.py" and "tests/test_usage.py" not in files and "package-lock.json" not in files
     text = sc.brief("see build_usage_payloads and AiUsageMetrics", {"svc": str(r)}, with_routes=False)
-    assert "`usage.py`" in text and "log: " in text and "Checkouts: svc@" in text and len(text) < 9100
+    assert "`usage.py`" in text and "log: " in text and "Read at (origin/main through git, no checkout folder): svc@" in text and len(text) < 9100
 
 
-def test_scout_cli_reads_the_ticket_and_the_checkouts(tmp_path):
+def test_scout_cli_reads_the_ticket_and_the_clones_through_git(tmp_path):
     home = tmp_path / "h"
     (home / "triage" / "pd-9").mkdir(parents=True)
     (home / "triage" / "pd-9" / "ticket.md").write_text("The build_usage_payloads function is wrong\n")
-    d = home / "checkouts" / "svc"
+    d = tmp_path / "repos" / "Degreed"
     d.mkdir(parents=True)
     git(d, "init", "-q", "-b", "main")
     (d / "u.py").write_text("def build_usage_payloads(): pass\n")
     git(d, "add", "."); git(d, "commit", "-qm", "x")
-    r = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "scout", "PD-9", "--out", str(tmp_path / "scout.md")], capture_output=True, text=True, env=dict(os.environ, SHIPWRIGHT_HOME=str(home)))
+    r = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "scout", "PD-9", "--out", str(tmp_path / "scout.md")], capture_output=True, text=True, env=dict(os.environ, SHIPWRIGHT_HOME=str(home), SHIPWRIGHT_REPOS_ROOT=str(tmp_path / "repos")))
     assert r.returncode == 0 and "u.py" in (tmp_path / "scout.md").read_text(), r.stderr
-    bad = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "scout", "PD-1"], capture_output=True, text=True, env=dict(os.environ, SHIPWRIGHT_HOME=str(home)))
+    assert not (home / "checkouts").exists()                                                          # nothing was created
+    bad = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "scout", "PD-1"], capture_output=True, text=True, env=dict(os.environ, SHIPWRIGHT_HOME=str(home), SHIPWRIGHT_REPOS_ROOT=str(tmp_path / "repos")))
     assert bad.returncode == 1
 
 
@@ -301,18 +241,18 @@ def test_match_ranks_by_shared_rare_words_and_needs_two(tmp_path):
 
 def test_capabilities_cli_and_the_scout_brief_list_matching_repo_skills(tmp_path):
     home = tmp_path / "h"
-    co = home / "checkouts"
+    co = tmp_path / "repos"
     co.mkdir(parents=True)
-    r = make_repo(co, "svc", skills=[("webhooks-investigate", "Diagnose inbound webhook delivery signature failures")])
+    r = make_repo(co, "Degreed", skills=[("webhooks-investigate", "Diagnose inbound webhook delivery signature failures")])
     git(r, "init", "-q", "-b", "main"); (r / "a.py").write_text("def handle_webhook_signature(): pass\n"); git(r, "add", "."); git(r, "commit", "-qm", "x")
     ticket = tmp_path / "t.md"
     ticket.write_text("Inbound webhook signature validation fails (handle_webhook_signature)")
-    env = dict(os.environ, SHIPWRIGHT_HOME=str(home))
+    env = dict(os.environ, SHIPWRIGHT_HOME=str(home), SHIPWRIGHT_REPOS_ROOT=str(co))
     out = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "capabilities", "--match", str(ticket)], capture_output=True, text=True, env=env)
     assert out.returncode == 0 and "webhooks-investigate" in out.stdout
-    brief = sc.brief(ticket.read_text(), {"svc": str(r)}, with_routes=False)
+    brief = sc.brief(ticket.read_text(), {"Degreed": str(r)}, with_routes=False)
     assert "Repo skills and agents" in brief and "webhooks-investigate" in brief
-    empty = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "capabilities"], capture_output=True, text=True, env=dict(os.environ, SHIPWRIGHT_HOME=str(tmp_path / "none")))
+    empty = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "capabilities"], capture_output=True, text=True, env=dict(os.environ, SHIPWRIGHT_HOME=str(tmp_path / "none"), SHIPWRIGHT_REPOS_ROOT=str(tmp_path / "none")))
     assert empty.returncode == 1
 
 
@@ -522,3 +462,48 @@ def test_a_ticket_file_stands_in_for_jira(tmp_path, monkeypatch):
     t = drv.investigate_prompt("FEAT-1", ticket_path="/x/ticket.md")
     assert "already saved at /x/ticket.md" in t and "do not run shipwright triage start" in t and "already saved" not in drv.investigate_prompt("FEAT-1")
 
+
+
+def test_gitref_reads_a_clone_at_main_not_at_the_branch_checked_out_and_a_folder_the_same_way(repo, tmp_path):
+    r, bad = repo
+    git(r, "checkout", "-q", "-b", "mine")
+    (r / "only_on_my_branch.py").write_text("secret_branch_term = 1\n")
+    git(r, "add", "-A"); git(r, "commit", "-qm", "my branch")
+    on_main = inv.gitref.Tree(r, ref="refs/heads/main", fetch=False)
+    assert "only_on_my_branch.py" not in on_main.paths() and on_main.grep_files("secret_branch_term") == [] and on_main.read("only_on_my_branch.py") == ""
+    mine = inv.gitref.Tree(r, ref="HEAD", fetch=False)
+    assert mine.grep_files("secret_branch_term") == ["only_on_my_branch.py"]
+    assert mine.read_all(["only_on_my_branch.py", "usage.py"]).keys() == {"only_on_my_branch.py", "usage.py"}
+    disk = inv.gitref.Tree(r, ref=None)
+    assert "only_on_my_branch.py" in disk.paths() and disk.is_dir("") and disk.grep_files("secret_branch_term") == ["only_on_my_branch.py"]
+
+
+def test_the_route_map_reads_through_git_at_main(tmp_path):
+    import routemap
+    r = tmp_path / "svc"
+    r.mkdir()
+    git(r, "init", "-q", "-b", "main")
+    (r / "app").mkdir()
+    (r / "app" / "api.py").write_text("from fastapi import APIRouter\nrouter = APIRouter()\n\n@router.get('/api/ping')\nasync def ping():\n    return 1\n")
+    git(r, "add", "."); git(r, "commit", "-qm", "x")
+    git(r, "checkout", "-q", "-b", "mine")
+    (r / "app" / "mine.py").write_text("from fastapi import APIRouter\nrouter = APIRouter()\n\n@router.get('/api/only-mine')\nasync def m():\n    return 1\n")
+    git(r, "add", "."); git(r, "commit", "-qm", "mine")
+    idx = routemap.build({"svc": inv.gitref.Tree(r, ref="refs/heads/main", fetch=False)})
+    paths = {x["path"] for x in idx["records"]}
+    assert "/api/ping" in paths and "/api/only-mine" not in paths                                       # main, not the checked-out branch
+    assert "/api/only-mine" in {x["path"] for x in routemap.build({"svc": str(r)})["records"]}          # a plain path is still read from disk
+
+
+def test_a_cited_line_is_checked_at_main_not_in_the_clones_working_folder(repo, tmp_path):
+    import checks
+    r, bad = repo
+    git(r, "checkout", "-q", "-b", "mine")
+    (r / "usage.py").write_text("x = 1\n" * 3 + "my_only_line = 2\n")                                  # lines that exist only on the branch the person has out
+    (r / "new_on_mine.py").write_text("y = 1\n")
+    git(r, "add", "-A"); git(r, "commit", "-qm", "mine")
+    on_main = inv.gitref.Tree(r, ref="refs/heads/main", fetch=False)
+    assert checks._check_ref({"repo": "svc", "path": "usage.py", "line": 4}, {"svc": on_main}, "c")[0].endswith("is past the end of the file (2 lines)")
+    assert checks._check_ref({"repo": "svc", "path": "new_on_mine.py", "line": 1}, {"svc": on_main}, "c")[0].endswith("does not exist")
+    assert checks._check_ref({"repo": "svc", "path": "usage.py", "line": 4}, {"svc": str(r)}, "c") == []         # a plain folder is still read from disk
+    assert checks._exists(on_main, "new_on_mine.py") is False and checks._parent_exists(on_main, "new_on_mine.py") is True

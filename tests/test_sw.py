@@ -277,6 +277,22 @@ def test_scope_denies_outside_and_allows_inside(tmp_path):
     assert scope_hook.decide({"cwd": str(tmp_path), "tool_input": {"file_path": "/etc/hosts"}})["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
+def test_a_shell_write_into_the_worktree_is_held_to_the_same_scope_as_an_edit(tmp_path):
+    t = taskstate.new_task("PD-1", "feature", ["src/*"], {})
+    t["research"] = "n/a"
+    t["criteria"] = {"text": "x", "approved_by": "Pat"}
+    taskstate.save(tmp_path, t)
+    bash = lambda c: {"tool_name": "Bash", "cwd": str(tmp_path), "tool_input": {"command": c}}  # noqa: E731
+    assert scope_hook.decide(bash("cat > other/a.py <<'EOF'\nx\nEOF"))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert scope_hook.decide(bash("echo x >> other/b.py"))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert scope_hook.decide(bash("echo x | tee other/c.py"))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert scope_hook.decide(bash("sed -i '' 's/a/b/' other/d.py"))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert scope_hook.decide(bash("cat > src/a.py <<'EOF'\nx\nEOF")) is None                    # inside the scope
+    assert scope_hook.decide(bash("cat > .shipwright/review.md <<'EOF'\nx\nEOF")) is None       # the task's own state
+    assert scope_hook.decide(bash("echo x > /tmp/n.txt")) is None                                  # outside the worktree: notes, scratch
+    assert scope_hook.decide(bash("pytest -q 2>&1 > /dev/null")) is None and scope_hook.decide(bash("git status")) is None
+
+
 def test_no_task_means_silent(tmp_path):
     assert scope_hook.decide({"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / "a")}}) is None
 
@@ -1600,7 +1616,8 @@ def test_the_plugin_ships_the_local_stack_tool_and_keeps_its_state_outside_itsel
     monkeypatch.delenv("SHIPWRIGHT_STACK_ROOT", raising=False)
     plugin = ROOT / "plugins" / "shipwright"
     assert sw.local_stack_dir() == plugin and (plugin / "tools" / "local-stack" / "stack.py").is_file()
-    assert sw.stack_root() == tmp_path / "home" / "local-stack" / "root" and not str(sw.stack_root()).startswith(str(plugin))   # clones and worktrees never go inside the plugin
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(tmp_path / "repos"))
+    assert sw.stack_root() == tmp_path / "repos" / "local-stack" and not str(sw.stack_root()).startswith(str(plugin))   # clones and worktrees never go inside the plugin
     tool = plugin / "tools" / "local-stack" / "stack.py"
     env = dict(os.environ, SHIPWRIGHT_STACK_HOME=str(tmp_path / "state"), SHIPWRIGHT_STACK_ROOT=str(tmp_path / "root"))
     r = subprocess.run([sys.executable, "-I", str(tool), "ls", "--json"], capture_output=True, text=True, env=env)
@@ -1651,7 +1668,9 @@ def test_a_ui_check_that_could_not_be_done_is_listed_as_not_verified_and_does_no
     assert taskstate.unmet(t) == []                                                    # the UX review and the figma check are waived too: there is nothing to look at
     assert "## Not verified" in sw.pr_body(t) and "AC1: no signed-in browser session" in sw.pr_body(t)
     t["verify"] = "api"
-    assert any("unverified" in u for u in taskstate.unmet(t))                        # a backend criterion still has to be checked for real
+    assert taskstate.unmet(t) == []                                                  # a backend check that could not be done, with its reason, is not a block either: the PR lists it as not verified
+    t["criteria_checks"] = {"1": {"result": "unverified", "evidence": "", "env": ""}}
+    assert any("unverified" in u for u in taskstate.unmet(t))                        # but a reason is required
     run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
     run("init", "PD-8", "--kind", "feature", "--verify", "ui")
     (tmp_path / "plan.md").write_text("p")

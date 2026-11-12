@@ -13,7 +13,7 @@ Input: an area in words (the argument), for example `maestro quiz language`.
 ## 1. Pick the sources (cheap, no reading yet)
 - Past fixes with a known answer: `git log --since=12.months --grep=WORD` in the repos, and the merged PRs for the area.
 - Our own runs are sources too: read `$SHIPWRIGHT_HOME/outcomes.jsonl` (written by `swdriver outcome`, one line per run: the person's verdict in their words and the PR's state and human feedback). A run whose verdict is `partly` or `wrong`, or whose PR drew human comments, is the best source: the note is what the person or the reviewers corrected. Use only human comments; bot comments are counted apart on purpose.
-- `shipwright checkout NAME` gives a fresh read-only `origin/main` checkout of each repo involved; read code there.
+- `shipwright checkout NAME` fetches `origin/main` of each repo involved and prints how to read it through git (`git -C CLONE show origin/main:PATH`); read code that way, never from a working folder.
 
 ## 2. Read each fix (spend tokens like money)
 For each chosen fix read only: the commit message(s) (`git show -s --format=%B SHA`), the files it changed (`truth`), and the merged PR's description and review comments (`gh pr list --repo degreed/NAME --search KEY --state merged --json number,title,url`, then `gh pr view N --repo degreed/NAME --comments`; read-only). Skip a fix whose point you cannot state in one sentence.

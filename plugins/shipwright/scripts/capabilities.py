@@ -1,19 +1,23 @@
 """Repo capability index: the agents, skills and commands each repo carries in its own `.claude` folder, discovered at run time from the
-checkouts (never from a hand-written list, so it cannot go stale), plus a deterministic match against a ticket. No model calls. Stdlib only.
+clones read at origin/main (never from a hand-written list, so it cannot go stale), plus a deterministic match against a ticket. No model calls. Stdlib only.
 
     shipwright capabilities [--repos NAME,...] [--local] [--user] [--reviews] [--match TICKET.md|KEY] [--limit N] [--json]
         --user adds the person's own skills and agents (~/.claude); --reviews keeps only those that review code
 
-It reads origin/main checkouts under $SHIPWRIGHT_HOME/checkouts (what `shipwright checkout` makes); `--local` scans the clones in ~/Degreed instead (their
+It reads each of your clones at the fetched origin/main through git (no checkout folder); `--local` scans the clones in ~/Degreed instead (their
 working branch, which may differ). The text of a skill is instructions: read it before following it, and what it may do is bounded by the tools the run allows."""
 
 from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gitref  # noqa: E402
 
 KINDS = (("agents", "agent", "*.md"), ("commands", "command", "*.md"), ("skills", "skill", "*/SKILL.md"))
 STOP = set("""the and for with that this from have has not are was were but all any can will use used using when where which while what how also only more most some such very your you
@@ -46,22 +50,22 @@ def parse_frontmatter(text: str) -> dict:
 
 
 def scan(repos: dict) -> list:
-    """repos: name -> path. Every agent, skill and command under <repo>/.claude."""
+    """repos: name -> a gitref.Tree (read at origin/main through git) or a path (a plain folder). Every agent, skill and command under <repo>/.claude."""
     found = []
     for name, p in repos.items():
-        base = Path(p) / ".claude"
+        tree = gitref.as_tree(p)
         for sub, kind, pat in KINDS:
-            d = base / sub
-            if not d.is_dir():
-                continue
-            for f in sorted(d.glob(pat)):
-                try:
-                    fm = parse_frontmatter(f.read_text(errors="replace"))
-                except OSError:
-                    continue
-                nm = fm.get("name") or (f.parent.name if f.name == "SKILL.md" else f.stem)
+            base = ".claude/%s/" % sub
+            depth = pat.count("/") + 1
+            files = [f for f in tree.paths() if f.startswith(base) and f.count("/") == base.count("/") + depth - 1
+                     and (f.endswith("/SKILL.md") if pat.endswith("SKILL.md") else f.endswith(".md"))]
+            texts = tree.read_all(files)
+            for f in files:
+                fm = parse_frontmatter(texts.get(f, ""))
+                fp = PurePosixPath(f)
+                nm = fm.get("name") or (fp.parent.name if fp.name == "SKILL.md" else fp.stem)
                 found.append({"repo": name.split("@")[0], "kind": kind, "name": nm, "description": (fm.get("description") or "")[:220],
-                              "path": str(f.relative_to(p)), "checkout": str(p)})
+                              "path": f, "checkout": tree.root, "ref": tree.ref or ""})
     return found
 
 
@@ -202,17 +206,16 @@ def main(a: list, home: Path, find_repos) -> int:
     def arg(flag, default=None):
         return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
 
-    only_user = "--user" in a and "--local" not in a and not (home / "checkouts").is_dir()
+    only_user = "--user" in a and "--local" not in a
     if "--local" in a:
-        repos = find_repos()
+        repos = find_repos()                                                       # the clones' own working files, whatever branch is out
     else:
-        co = home / "checkouts"
-        repos = {d.name: str(d) for d in sorted(co.iterdir()) if (d / ".git").exists()} if co.is_dir() else {}
+        repos = {n: gitref.Tree(p) for n, p in find_repos().items()}              # each clone read at the fetched origin/main through git
     if arg("--repos"):
         want = set(arg("--repos").split(","))
         repos = {n: p for n, p in repos.items() if n.split("@")[0] in want}
     if not repos and not only_user:
-        print("no checkouts under %s: run shipwright checkout NAME first (or use --local)" % (home / "checkouts"), file=sys.stderr)
+        print("no clones of the known repos under %s (set SHIPWRIGHT_REPOS_ROOT)" % os.environ.get("SHIPWRIGHT_REPOS_ROOT", "~/Degreed"), file=sys.stderr)
         return 1
     caps = scan(repos) if repos else []
     if "--user" in a:
@@ -237,5 +240,5 @@ def main(a: list, home: Path, find_repos) -> int:
     for c in caps:
         extra = "  [matched: %s]" % ", ".join(c["matched"]) if c.get("matched") else ""
         print("%-22s %-7s %-34s %s%s" % (c["repo"], c["kind"], c["name"], c["description"][:90], extra))
-    print("\n%d capabilities from %d repo(s); read a SKILL.md/agent file in its checkout before following it" % (len(caps), len({c["repo"] for c in caps})))
+    print("\n%d capabilities from %d repo(s); read a SKILL.md/agent file before following it: git -C CLONE show origin/main:PATH" % (len(caps), len({c["repo"] for c in caps})))
     return 0

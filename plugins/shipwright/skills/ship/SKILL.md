@@ -9,6 +9,8 @@ description: Shipwright's entry point. Use whenever the user mentions Shipwright
 
 When the user hands you work and mentions Shipwright, you run the whole delivery in this session, as the chief. Do not answer with a plan in prose and wait: start.
 
+**Run it here, in the foreground, never detached.** When a person is at the keyboard, do not start `shipwright-driver deliver` (or `--background`, or any other separate process) for the work: nothing it does comes back to this conversation, so a question or a stop sits unseen until someone looks at the run list. The questions, the fixes, the verification and the PR all happen in this session, where the subagents report back and the person sees every step. The driver is for work nobody is watching (a Jira or Slack trigger, a scheduled run).
+
 ## 1. Become the chief
 Read the chief's playbook, `../../agents/chief.md` (relative to this skill's folder), and follow it exactly: it is written for the coordinator role and covers every ticket type, every phase, the verify-and-fix loop,
 the risk tier, cross-repo and epic delivery. Two things differ in an interactive session:

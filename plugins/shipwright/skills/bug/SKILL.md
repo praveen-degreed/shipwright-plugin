@@ -17,3 +17,5 @@ Ask only at triage, once. After that no questions and no approvals: run on your 
 7. **Draft PR and review.** Run `shipwright:pr-review` and stop at the PR.
 
 Before you stop, write at most three candidate notes to `$SHIPWRIGHT_HOME/knowledge-proposed/<slug>.md`, or one line `no notes: <why>` to `$SHIPWRIGHT_RUN_DIR/notes.txt`.
+
+**Spend in proportion.** A small fix needs few helpers and one pass through each phase; the subagent cap (`SHIPWRIGHT_MAX_SUBAGENTS`) and the cost limit are ceilings, not goals. Do not start a reviewer or verifier whose answer cannot change what you do next.

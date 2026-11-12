@@ -7,9 +7,14 @@ It is a regex reader like routemap.py: types it cannot find are listed, never gu
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gitref  # noqa: E402
 
 MAX_DEPTH = 3
 PRIMITIVES = {"string", "int", "long", "bool", "decimal", "double", "float", "short", "byte", "char", "object", "dynamic", "datetime", "datetimeoffset", "guid", "timespan",
@@ -50,7 +55,7 @@ def _idents(type_text: str) -> list:
 
 class Contract:
     def __init__(self, net_root: Path, py_root: Path):
-        self.net_root, self.py_root = Path(net_root), Path(py_root)
+        self.net_root, self.py_root = gitref.as_tree(net_root), gitref.as_tree(py_root)
         self._net, self._py = {}, {}
 
     # ------------------------------------------------------------ .NET
@@ -58,8 +63,8 @@ class Contract:
         if name in self._net:
             return self._net[name]
         found = None
-        for f in _grep_files(self.net_root, r"(class|record|struct)[[:space:]]+%s([^A-Za-z0-9_]|$)" % re.escape(name), "*.cs"):
-            text = (self.net_root / f).read_text(errors="replace")
+        for f in self.net_root.grep_regex_files(r"(class|record|struct)[[:space:]]+%s([^A-Za-z0-9_]|$)" % re.escape(name), "*.cs"):
+            text = self.net_root.read(f)
             m = re.search(r"\b(?:class|record|struct)\s+%s\b([^{;]*)([{;])" % re.escape(name), text)
             if not m:
                 continue
@@ -105,7 +110,7 @@ class Contract:
 
     def net_payload_type(self, file: str, line: int):
         """The type of the argument a .NET method sends at a route-constant use: a parameter of the enclosing method that is passed to the call below the use."""
-        lines = (self.net_root / file).read_text(errors="replace").splitlines()
+        lines = self.net_root.read(file).splitlines()
         sig_at = None
         for i in range(min(line, len(lines)) - 1, -1, -1):
             if re.match(r"\s*(?:public|private|protected|internal)\b[^=;]*\(", lines[i]):
@@ -142,8 +147,8 @@ class Contract:
         if name in self._py:
             return self._py[name]
         found = None
-        for f in _grep_files(self.py_root, r"^class[[:space:]]+%s([^A-Za-z0-9_]|$)" % re.escape(name), "*.py"):
-            lines = (self.py_root / f).read_text(errors="replace").splitlines()
+        for f in self.py_root.grep_regex_files(r"^class[[:space:]]+%s([^A-Za-z0-9_]|$)" % re.escape(name), "*.py"):
+            lines = self.py_root.read(f).splitlines()
             for i, ln in enumerate(lines):
                 m = re.match(r"class\s+%s\b\s*(?:\(([^)]*)\))?\s*:" % re.escape(name), ln)
                 if not m:
@@ -194,7 +199,7 @@ class Contract:
 
     def py_body_type(self, file: str, line: int):
         """The request model of a FastAPI route: the first annotated parameter of the function below the decorator that is a class defined in the repo."""
-        text = "\n".join((self.py_root / file).read_text(errors="replace").splitlines()[line - 1:line + 40])
+        text = "\n".join(self.py_root.read(file).splitlines()[line - 1:line + 40])
         m = re.search(r"(?:async\s+)?def\s+\w+\s*\((.*?)\)\s*(?:->[^:]*)?:", text, re.DOTALL)
         if not m:
             return None
