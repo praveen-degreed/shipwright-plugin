@@ -21,7 +21,7 @@ them (fe-workspace: the `browser-session` skill and the `browser-verify` agent) 
 with nothing to see in a browser is reproduced with a read-only request instead. Only when staging cannot show it at all (it needs data or a state staging does not have) fall back to a local main stack:
 `shipwright stack main --ticket KEY`, then `shipwright stack release NAME`.
 
-Check the session first, always, before deciding anything is blocked: take the saved profile (`shipwright profile list`: its url and session name), then
+Staging is always https://staging.degreed.com (the lane that runs the latest main). Check the session first, always, before deciding anything is blocked: take the saved profile (`shipwright profile list`: its url, which is staging.degreed.com, and its session name), then
 `AGENT_BROWSER_SESSION=<session> agent-browser --ignore-https-errors open <url>` and `agent-browser get url`. Only a URL that contains `/account/login` means the session is not signed in:
 report `blocked: the session <name> is not signed in` with that URL and stop for the person to sign in (never type a credential). If the page loads signed in, go on. Never assume a missing session without opening a page.
 
