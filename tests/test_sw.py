@@ -277,6 +277,22 @@ def test_scope_denies_outside_and_allows_inside(tmp_path):
     assert scope_hook.decide({"cwd": str(tmp_path), "tool_input": {"file_path": "/etc/hosts"}})["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
+def test_a_shell_write_into_the_worktree_is_held_to_the_same_scope_as_an_edit(tmp_path):
+    t = taskstate.new_task("PD-1", "feature", ["src/*"], {})
+    t["research"] = "n/a"
+    t["criteria"] = {"text": "x", "approved_by": "Pat"}
+    taskstate.save(tmp_path, t)
+    bash = lambda c: {"tool_name": "Bash", "cwd": str(tmp_path), "tool_input": {"command": c}}  # noqa: E731
+    assert scope_hook.decide(bash("cat > other/a.py <<'EOF'\nx\nEOF"))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert scope_hook.decide(bash("echo x >> other/b.py"))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert scope_hook.decide(bash("echo x | tee other/c.py"))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert scope_hook.decide(bash("sed -i '' 's/a/b/' other/d.py"))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert scope_hook.decide(bash("cat > src/a.py <<'EOF'\nx\nEOF")) is None                    # inside the scope
+    assert scope_hook.decide(bash("cat > .shipwright/review.md <<'EOF'\nx\nEOF")) is None       # the task's own state
+    assert scope_hook.decide(bash("echo x > /tmp/n.txt")) is None                                  # outside the worktree: notes, scratch
+    assert scope_hook.decide(bash("pytest -q 2>&1 > /dev/null")) is None and scope_hook.decide(bash("git status")) is None
+
+
 def test_no_task_means_silent(tmp_path):
     assert scope_hook.decide({"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / "a")}}) is None
 

@@ -59,10 +59,13 @@ export const register: Register = on => {
         ...(focus?.id ? [`${focus.id} ${focus.status}`] : []),
         ...(told && told.exitCode === 0 ? told.stdout.split('\n').filter(Boolean) : []),
       ])
+      const waiting = list.find(one => one.status === 'awaiting_human')
       $.ui.status(
-        live
-          ? `ship ${live.id.slice(-4)} ${live.status} ${live.text.slice(0, 60)}`
-          : undefined,
+        waiting
+          ? `ship ${waiting.id.slice(-4)} WAITING FOR YOU: ${waiting.text.slice(0, 60)}`
+          : live
+            ? `ship ${live.id.slice(-4)} ${live.status} ${live.text.slice(0, 60)}`
+            : 'shipwright: no run is live',
       )
     }
 
@@ -92,9 +95,12 @@ export const register: Register = on => {
         {list.slice(0, room).map(one => (
           <Box flexDirection="column">
             <Text bold={LIVE.includes(one.status)}>
-              {one.id} {one.status}
+              {one.id} {one.status === 'awaiting_human' ? 'WAITING FOR YOU' : one.status}
             </Text>
             <Text dimColor>  {one.text}</Text>
+            {one.status === 'awaiting_human' && (
+              <Text>  read it: shipwright-driver show {one.id}</Text>
+            )}
           </Box>
         ))}
         <Text bold>What it is doing, and what happened</Text>
