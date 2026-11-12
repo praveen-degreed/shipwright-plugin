@@ -1732,3 +1732,32 @@ def test_a_plan_must_name_the_repos_own_agent_or_else_a_shipwright_stack_expert_
     for n in sw.SHIPWRIGHT_EXPERTS:
         text = (base / (n + ".md")).read_text()
         assert text.startswith("---\nname: %s\n" % n) and "Ground yourself first" in text and "Report" in text and "Write" in text.split("tools:", 1)[1].split("\n", 1)[0]
+
+
+def test_a_task_save_writes_a_snapshot_and_status_shows_steps_criteria_gates_reviews_and_decisions(tmp_path, monkeypatch):
+    import json as _json
+    import status as status_mod
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    t = taskstate.new_task("PD-77", "bug", ["src/*"], {"unit": "true"})
+    t["criteria"] = {"text": "AC1: the cap holds\nAC2: others unchanged", "approved_by": "Pat"}
+    t["criteria_checks"] = {"1": {"result": "pass", "criterion": "x"}}
+    t["gates"] = {"unit": {"exit": 0, "cmd": "true"}}
+    t["triage"], t["claim_check"], t["plan_review"] = "p.md", {"verdict": "stands"}, {"verdict": "pass"}
+    taskstate.save(tmp_path, t)
+    snap = _json.loads((tmp_path / "home" / "tasks" / "PD-77" / "state.json").read_text())
+    assert snap["ticket"] == "PD-77" and snap["worktree"] == str(tmp_path)
+    assert [c["result"] for c in snap["criteria"]] == ["pass", "pending"]
+    assert snap["gates"] == [{"name": "unit", "status": "pass"}]
+    states = {s["name"]: s["state"] for s in snap["steps"]}
+    assert states["triage"] == "done" and states["plan"] == "done" and states["verify"] == "now" or states["test first"] == "now"
+    (tmp_path / "home" / "tasks" / "PD-77" / "scratchpad.md").write_text("# s\n- 2026-11-12 decision: cap in the generator\n")
+    shown = status_mod.collect()
+    assert [s["ticket"] for s in shown] == ["PD-77"] and shown[0]["scratchpad"] == ["2026-11-12 decision: cap in the generator"]
+    text = status_mod.render(shown)
+    assert "PD-77" in text and "AC1 ok" in text and "AC2 ..." in text and "gates: unit ok" in text and "decision: cap in the generator" in text
+    t["status"] = "done"
+    taskstate.save(tmp_path, t)
+    old = _json.loads((tmp_path / "home" / "tasks" / "PD-77" / "state.json").read_text())
+    old["updated"] = 1
+    (tmp_path / "home" / "tasks" / "PD-77" / "state.json").write_text(_json.dumps(old))
+    assert status_mod.collect() == [] and len(status_mod.collect(show_all=True)) == 1                  # a finished task fades out after a day and a half

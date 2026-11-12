@@ -1,113 +1,203 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { RunLine } from '../types'                // the contract in types/index.d.ts
+import type { AgentRow, RunLine, TaskView } from '../types'   // the contract in types/index.d.ts
 
 const PANE = 'shipwright-live'
-// Change the tag when a line's fields change: it declines what an earlier
-// version stored, which outlives a reload.
-const runs = atom({ plugin: 'shipwright', key: 'runs' } as const, [], {
-  shape: 'runs-1',
-})
 
-// What the focused run has said and done, newest last.
-const story = atom({ plugin: 'shipwright', key: 'story' } as const, [], {
-  shape: 'story-1',
-})
+// Change a tag when a row's fields change: it declines what an earlier
+// version stored, which outlives a reload.
+const tasks = atom({ plugin: 'shipwright', key: 'tasks' } as const, [], { shape: 'tasks-1' })
+const agents = atom({ plugin: 'shipwright', key: 'agents' } as const, [], { shape: 'agents-1' })
+const runs = atom({ plugin: 'shipwright', key: 'runs' } as const, [], { shape: 'runs-2' })
 
 const LIVE = ['running', 'queued', 'awaiting_human']
+const MARK = { done: '✔', now: '●', todo: '○' } as const
+const RESULT = { pass: '✔', fail: '✖', unverified: '?', pending: '·' } as const
 
-// `shipwright-driver list` prints one line per run: id, state, cost, then the
-// last action or the checkpoint title.
-const parse = (out: string): RunLine[] =>
+// `shipwright-driver list` prints one line per run: id, state, cost, then text.
+const parseRuns = (out: string): RunLine[] =>
   out
     .split('\n')
     .map(line => line.trim())
     .filter(Boolean)
-    .reverse()                                           // the list is oldest first: newest on top
-    .slice(0, 8)
+    .reverse()
+    .slice(0, 4)
     .map(line => {
       const m = line.match(/^(\S+)\s+(\S+)\s+(.*)$/)
-      return m
-        ? { id: m[1], status: m[2], text: m[3] }
-        : { id: '', status: '', text: line }
+      return m ? { id: m[1], status: m[2], text: m[3] } : { id: '', status: '', text: line }
     })
+
+const parseTasks = (out: string): TaskView[] => {
+  try {
+    const list = JSON.parse(out)
+    return Array.isArray(list) ? list.slice(0, 3) : []
+  } catch {
+    return []
+  }
+}
+
+const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n - 1)}…` : text)
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'shipwright-live',
-      description: 'Show what the Shipwright driver runs are doing, live',
+      description: 'Show what the Shipwright delivery is doing, live',
     })
 
     const refresh = async () => {
       // the plugin's own folder, not PATH: a mod's process does not get the plugin's bin on PATH
-      const ran = await $.process.run([`${$.plugin.root}/bin/shipwright-driver`, 'list'])
-      if (ran.exitCode !== 0) {
-        $.ui.status(`shipwright-live: the driver did not run (exit ${ran.exitCode})`)
-        return
-      }
-      const list = parse(ran.stdout)
-      await update($, runs, () => list)
-      const live = list.find(one => LIVE.includes(one.status))
-      // the story of the live run, else of the newest one
-      const focus = live ?? list[0]
-      const told = focus?.id
-        ? await $.process.run([`${$.plugin.root}/bin/shipwright-driver`, 'story', focus.id, '--n', '30'])
-        : undefined
-      await update($, story, () => [
-        ...(focus?.id ? [`${focus.id} ${focus.status}`] : []),
-        ...(told && told.exitCode === 0 ? told.stdout.split('\n').filter(Boolean) : []),
-      ])
-      const waiting = list.find(one => one.status === 'awaiting_human')
+      const bin = `${$.plugin.root}/bin`
+      const status = await $.process.run([`${bin}/shipwright`, 'status', '--json'])
+      const list = status.exitCode === 0 ? parseTasks(status.stdout) : []
+      const driver = await $.process.run([`${bin}/shipwright-driver`, 'list'])
+      const driven = driver.exitCode === 0 ? parseRuns(driver.stdout) : []
+      const loops = await $.agent.list()
+      const working: AgentRow[] = loops
+        .filter(a => a.status === 'running' || a.status === 'waiting')
+        .map(a => ({ id: a.id, type: a.type, description: a.description, status: a.status }))
+
+      await update($, tasks, () => list)
+      await update($, runs, () => driven)
+      await update($, agents, () => working)
+
+      const task = list.find(t => t.status === 'active') ?? list[0]
+      const waiting = driven.find(r => r.status === 'awaiting_human')
+      const done = task ? task.criteria.filter(c => c.result === 'pass').length : 0
       $.ui.status(
         waiting
-          ? `ship ${waiting.id.slice(-4)} WAITING FOR YOU: ${waiting.text.slice(0, 60)}`
-          : live
-            ? `ship ${live.id.slice(-4)} ${live.status} ${live.text.slice(0, 60)}`
-            : 'shipwright: no run is live',
+          ? `ship ${waiting.id.slice(-4)} WAITING FOR YOU: ${clip(waiting.text, 50)}`
+          : task && task.status === 'active'
+            ? `ship ${task.ticket} · ${task.phase} · AC ${done}/${task.criteria.length}` +
+              (working.length ? ` · ${working.length} agent${working.length > 1 ? 's' : ''}` : '')
+            : working.length
+              ? `ship · ${working.length} agent${working.length > 1 ? 's' : ''} working`
+              : 'shipwright: idle',
       )
     }
 
-    $.clock.every(5000, refresh)
+    $.clock.every(4000, refresh)
     void refresh()
 
     return next(e)
   })
 
   on('command.run', { command: 'shipwright-live' }, async $ => {
-    await $.ui.open({ id: PANE, title: 'Shipwright runs' })
+    await $.ui.open({ id: PANE, title: 'Shipwright' })
 
-    return { text: 'Shipwright runs pane opened.' }
+    return { text: 'Shipwright pane opened.' }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text } = $.ui.resolve(e)
-    const list = await read($, runs)
-    const told = await read($, story)
-    const rows = e.viewport?.rows ?? 24
-    const room = Math.max(1, Math.min(list.length, 4))
-    const storyRoom = Math.max(1, rows - room * 2 - 6)
+    const list = await read($, tasks)
+    const working = await read($, agents)
+    const driven = await read($, runs)
+    const wide = Math.max(20, (e.props?.bodyColumns ?? 60) - 2)
+    const rows = e.viewport?.rows ?? 30
+    const task = list.find(t => t.status === 'active') ?? list[0]
 
     return (
-      <Box flexDirection="column">
-        {list.length === 0 && <Text dimColor>No driver runs yet.</Text>}
-        {list.slice(0, room).map(one => (
+      <Box flexDirection="column" paddingX={1} gap={1}>
+        {!task && <Text dimColor>No Shipwright task yet. Give a ticket to /shipwright:ship.</Text>}
+
+        {task && (
           <Box flexDirection="column">
-            <Text bold={LIVE.includes(one.status)}>
-              {one.id} {one.status === 'awaiting_human' ? 'WAITING FOR YOU' : one.status}
+            <Text bold color="claude">
+              ◆ {task.ticket}
+              <Text dimColor>
+                {'  '}
+                {task.kind} · {task.route || 'route ?'}
+                {task.status === 'done' ? ' · done' : ''}
+              </Text>
             </Text>
-            <Text dimColor>  {one.text}</Text>
-            {one.status === 'awaiting_human' && (
-              <Text>  read it: shipwright-driver show {one.id}</Text>
-            )}
+            <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+              {task.steps.map(s => (
+                <Text
+                  color={s.state === 'done' ? 'success' : s.state === 'now' ? 'warning' : 'inactive'}
+                  bold={s.state === 'now'}
+                >
+                  {MARK[s.state]} {s.name}
+                </Text>
+              ))}
+            </Box>
           </Box>
-        ))}
-        <Text bold>What it is doing, and what happened</Text>
-        {told.length === 0 && <Text dimColor>Nothing yet.</Text>}
-        {told.slice(-storyRoom).map(line => (
-          <Text dimColor={!line.startsWith('CHIEF')}>{line}</Text>
-        ))}
+        )}
+
+        {task && task.criteria.length > 0 && (
+          <Box flexDirection="column">
+            <Text bold>Criteria</Text>
+            {task.criteria.map(c => (
+              <Text
+                color={c.result === 'pass' ? 'success' : c.result === 'fail' ? 'error' : undefined}
+                dimColor={c.result === 'pending'}
+              >
+                {RESULT[c.result as keyof typeof RESULT] ?? '·'} AC{c.n} {clip(c.text, wide - 8)}
+              </Text>
+            ))}
+          </Box>
+        )}
+
+        {task && (task.gates.length > 0 || Object.values(task.reviews).some(Boolean)) && (
+          <Box flexDirection="column">
+            {task.gates.length > 0 && (
+              <Text>
+                <Text bold>Gates </Text>
+                {task.gates.map(g => (
+                  <Text color={g.status === 'pass' ? 'success' : g.status === 'fail' ? 'error' : 'inactive'}>
+                    {RESULT[g.status as keyof typeof RESULT]} {g.name}{'  '}
+                  </Text>
+                ))}
+              </Text>
+            )}
+            <Text>
+              <Text bold>Reviews </Text>
+              {Object.entries(task.reviews).map(([k, v]) => (
+                <Text color={v ? 'success' : 'inactive'}>
+                  {v ? '✔' : '○'} {k}{'  '}
+                </Text>
+              ))}
+            </Text>
+          </Box>
+        )}
+
+        <Box flexDirection="column">
+          <Text bold>Agents</Text>
+          {working.length === 0 && <Text dimColor>none running</Text>}
+          {working.slice(0, 6).map(a => (
+            <Text color="warning">
+              ● {a.type}
+              <Text dimColor> {clip(a.description || a.status, wide - a.type.length - 4)}</Text>
+            </Text>
+          ))}
+        </Box>
+
+        {task && task.scratchpad.length > 0 && (
+          <Box flexDirection="column">
+            <Text bold>Decisions</Text>
+            {task.scratchpad.slice(-Math.max(2, Math.min(5, rows - 24))).map(l => (
+              <Text dimColor>· {clip(l.replace(/^\d{4}-\d{2}-\d{2} /, ''), wide - 2)}</Text>
+            ))}
+          </Box>
+        )}
+
+        {task && task.pr && <Text color="success">PR {task.pr}</Text>}
+        {task && task.status === 'active' && task.next && (
+          <Text dimColor>next: {clip(task.next, wide * 2)}</Text>
+        )}
+
+        {driven.some(r => LIVE.includes(r.status)) && (
+          <Box flexDirection="column">
+            <Text bold>Unattended runs</Text>
+            {driven.filter(r => LIVE.includes(r.status)).map(r => (
+              <Text color={r.status === 'awaiting_human' ? 'warning' : undefined}>
+                {r.id.slice(-4)} {r.status === 'awaiting_human' ? 'WAITING FOR YOU' : r.status}
+                <Text dimColor> {clip(r.text, wide - 24)}</Text>
+              </Text>
+            ))}
+          </Box>
+        )}
       </Box>
     )
   })

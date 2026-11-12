@@ -31,6 +31,70 @@ def save(root: Path, data: dict) -> None:
     f = Path(root) / FILE
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(data, indent=2))
+    write_snapshot(root, data)
+
+
+STEPS = ("triage", "plan", "test first", "build", "verify", "review", "pr")
+
+
+def step_states(t: dict) -> list:
+    """(name, state) per step of the delivery, state done | now | todo, for a progress display. Derived from what the task has recorded."""
+    c = (t.get("criteria") or {}).get("text", "")
+    checks = t.get("criteria_checks") or {}
+    gates = t.get("gates") or {}
+    need = t.get("required_gates") or []
+    done = {
+        "triage": bool(t.get("triage")) and bool(t.get("claim_check") or t.get("kind") != "bug"),
+        "plan": bool(c) and bool((t.get("plan_review") or {}).get("verdict")),
+        "test first": bool(t.get("repro_test")) or t.get("kind") != "bug",
+        "build": bool(need) and all((gates.get(g) or {}).get("exit") == 0 for g in need),
+        "verify": bool(checks) and len(checks) >= len(criteria_items(c)) and (t.get("blast_radius") or {}).get("file") is not None,
+        "review": bool((t.get("review") or {}).get("verdict")),
+        "pr": bool(t.get("pr_url")) or t.get("status") == "done",
+    }
+    out, now_set = [], False
+    for n in STEPS:
+        if done[n]:
+            out.append((n, "done"))
+        elif not now_set and t.get("status") == "active":
+            out.append((n, "now"))
+            now_set = True
+        else:
+            out.append((n, "todo"))
+    return out
+
+
+def snapshot(root, t: dict) -> dict:
+    """What a display needs about a task, in one small document (written next to the task folder on every save)."""
+    import time
+    ph, nxt = phase(t)
+    checks = t.get("criteria_checks") or {}
+    items = criteria_items((t.get("criteria") or {}).get("text", ""))
+    gates = t.get("gates") or {}
+    rv = lambda k: (t.get(k) or {}).get("verdict", "")  # noqa: E731
+    return {
+        "ticket": t.get("ticket"), "kind": t.get("kind"), "status": t.get("status"), "phase": ph, "next": nxt[:300],
+        "worktree": str(root), "repo": t.get("playbook") or "", "route": (t.get("route") or {}).get("class", ""),
+        "route_why": ", ".join((t.get("route") or {}).get("reasons") or [])[:120], "updated": int(time.time()),
+        "steps": [{"name": n, "state": st} for n, st in step_states(t)],
+        "criteria": [{"n": i, "text": it[:110], "result": (checks.get(str(i)) or {}).get("result", "pending")} for i, it in enumerate(items, 1)],
+        "gates": [{"name": g, "status": "pass" if (gates.get(g) or {}).get("exit") == 0 else ("fail" if g in gates else "pending")} for g in t.get("required_gates") or []],
+        "reviews": {"claims": (t.get("claim_check") or {}).get("verdict", ""), "plan": rv("plan_review"), "code": rv("review"), "ux": rv("ux_review"),
+                    "blast radius": ("level %s" % t["blast_radius"].get("level")) if (t.get("blast_radius") or {}).get("file") else ""},
+        "pr": t.get("pr_url") or "",
+    }
+
+
+def write_snapshot(root, t: dict) -> None:
+    """Best effort: a display must never break the task."""
+    import os
+    try:
+        home = os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")
+        d = Path(home) / "tasks" / str(t.get("ticket"))
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "state.json").write_text(json.dumps(snapshot(root, t), indent=1))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, verify: str = "") -> dict:
