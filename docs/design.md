@@ -10,6 +10,7 @@ Direction: leverage Claude Code and organize it for Degreed development; do not 
 5. **Irreversible actions are blocked by a hook, not by an instruction:** merge, close, mark ready, auto-merge, force pushes, pushes to a protected branch.
 6. **No dependency outside Degreed's repos.** The local stack tool is copied into the plugin with its credit; borrowed ideas are adapted and credited (`THIRD_PARTY_NOTICES.md`).
 7. **Every decision can be checked later.** Each task keeps a folder (`~/.shipwright/tasks/KEY/`) from the moment the ticket is given to the handoff: an append-only scratchpad of decisions with their reasons, rejected alternatives and evidence, plus the working documents. A run that stops for a person is handed to the person's own session, which reads the questions, asks there, and passes their words on unchanged.
+8. **The repo's experts write the code.** The plan names who writes and reviews the change: the repo's own agent and skills first (its `lifecycle.md` delegates implementation to them), else Shipwright's stack expert (`angular-nx-expert`, `dotnet-expert`, `fastapi-expert`), which grounds itself in the repo's `CLAUDE.md` and standards at run time. A generic helper is the last resort, and a plan without a `Repo experts:` line is refused.
 
 ## Parts
 | Part | What |
