@@ -38,20 +38,18 @@ def home() -> Path:
     return Path(os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright"))
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gitref  # noqa: E402
+
+
 def _run(cmd, cwd=None, run=subprocess.run, timeout=600):
     return run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
 
 
 # ---------------------------------------------------------------- checkouts
 def _fresh_ref(src: Path, run=subprocess.run) -> tuple:
-    """(ref, note): the clone's origin/main after a fetch; a failed fetch is said out loud, never hidden."""
-    note = ""
-    if _run(["git", "remote", "get-url", "origin"], cwd=src, run=run).returncode == 0:
-        f = _run(["git", "fetch", "--quiet", "origin"], cwd=src, run=run, timeout=600)
-        note = "" if f.returncode == 0 else " (the fetch failed: main may be stale)"
-    ref = next((x for x in ("refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "HEAD")
-                if _run(["git", "rev-parse", "--verify", "--quiet", x], cwd=src, run=run).returncode == 0), "HEAD")
-    return ref, note
+    """(ref, note): the clone's origin/main after a fetch of main alone; a failed fetch is said out loud, never hidden."""
+    return gitref.main_ref(src), gitref.fetch_main(src)
 
 
 def checkout(name: str, base: Path = None, dest_root: Path = None, fresh: bool = False, run=subprocess.run, asof: str = "") -> dict:
@@ -62,8 +60,15 @@ def checkout(name: str, base: Path = None, dest_root: Path = None, fresh: bool =
     base = base or Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
     if asof and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", asof):
         raise ValueError("--asof needs a date like 2026-10-01")
-    dest = (dest_root or home() / "checkouts") / (name + ("@" + asof if asof else ""))
     src = base / name
+    if not asof:
+        # no checkout folder: the person's own clone is read through git at the freshly fetched origin/main (their branch and files are not touched)
+        if not (src / ".git").exists():
+            raise ValueError("no local clone of %s under %s: clone it there first (`gh repo clone %s/%s %s`), the work reads and builds in your own clone" % (name, base, ORG, name, src))
+        t = gitref.Tree(src)
+        return {"name": name, "path": str(src), "ref": t.ref, "head": t.head(),
+                "source": "your clone %s, read through git at %s%s (no checkout folder)" % (src, t.ref, t.note)}
+    dest = (dest_root or home() / "checkouts") / (name + "@" + asof)
     if dest.exists() and fresh:
         import shutil
         if (dest / ".git").is_file() and (src / ".git").exists():       # a worktree of the clone: unregister it, then it can be re-made
@@ -163,23 +168,24 @@ def commit_files(repo: Path, commit: str, run=subprocess.run) -> dict:
     return {"commit": h, "date": d, "subject": s[:100], "author": who, "body": body[:1500], "files": files}
 
 
-def suspects(repo: Path, files: list, days: int = 60, terms: list = (), limit: int = 15, run=subprocess.run) -> list:
+def suspects(repo: Path, files: list, days: int = 60, terms: list = (), limit: int = 15, run=subprocess.run, ref: str = "") -> list:
     """Recent changes to the files where the wrong value is produced or shown: most bugs are caused by a recent change, so look here first.
     The window ends at the checkout's HEAD (a rewound checkout ends at its as-of date). Commits whose diff added or removed a term rank higher."""
     import datetime
-    ts = _run(["git", "log", "-1", "--format=%ct"], cwd=repo, run=run).stdout.strip()
+    at = [ref] if ref else []
+    ts = _run(["git", "log", "-1", "--format=%ct"] + at, cwd=repo, run=run).stdout.strip()
     if not ts:
         return []
     since = datetime.datetime.fromtimestamp(int(ts) - days * 86400, datetime.timezone.utc).strftime("%Y-%m-%d")
     found = {}
     for f in files:
-        for line in _run(["git", "log", "--since=%s" % since, "--format=%h|%cs|%an|%s", "--", f], cwd=repo, run=run).stdout.splitlines():
+        for line in _run(["git", "log", "--since=%s" % since, "--format=%h|%cs|%an|%s"] + at + ["--", f], cwd=repo, run=run).stdout.splitlines():
             h, d, a, s = line.split("|", 3)
             c = found.setdefault(h, {"commit": h, "date": d, "author": a, "subject": s[:100], "files": [], "terms": []})
             if f not in c["files"]:
                 c["files"].append(f)
     for t in terms:
-        for h in _run(["git", "log", "--since=%s" % since, "-S", t, "--format=%h", "--"] + list(files), cwd=repo, run=run).stdout.split():
+        for h in _run(["git", "log", "--since=%s" % since, "-S", t, "--format=%h"] + at + ["--"] + list(files), cwd=repo, run=run).stdout.split():
             if h in found and t not in found[h]["terms"]:
                 found[h]["terms"].append(t)
     ranked = sorted(found.values(), key=lambda c: (len(c["terms"]), len(c["files"]), c["date"]), reverse=True)[:limit]
@@ -189,8 +195,8 @@ def suspects(repo: Path, files: list, days: int = 60, terms: list = (), limit: i
     return ranked
 
 
-def history(repo: Path, file: str, since: str = "", limit: int = 15, run=subprocess.run) -> list:
-    cmd = ["git", "log", "--follow", "--format=%h\t%cs\t%s", "-n", str(limit)] + (["--since=%s" % since] if since else []) + ["--", file]
+def history(repo: Path, file: str, since: str = "", limit: int = 15, run=subprocess.run, ref: str = "") -> list:
+    cmd = ["git", "log", "--follow", "--format=%h\t%cs\t%s", "-n", str(limit)] + (["--since=%s" % since] if since else []) + ([ref] if ref else []) + ["--", file]
     return [l.split("\t", 2) for l in _run(cmd, cwd=repo, run=run).stdout.splitlines() if l]
 
 
@@ -382,10 +388,17 @@ def main(a: list, check_ref, find_repos, lint_surfaces=None) -> int:
             print("usage: shipwright checkout NAME [--fresh] | checkout search TERM\nknown repos:\n" + "\n".join("  %-22s %s" % kv for kv in REGISTRY.items()), file=sys.stderr)
             return 1
         c = checkout(a[1], fresh="--fresh" in a, asof=arg("--asof", ""))
-        print("%s  %s  (%s)\n  %s" % (c["name"], c["path"], c["head"], c["source"]))
+        if c.get("ref"):
+            R, P = c["ref"], c["path"]
+            print("%s  %s @ %s  (%s)\n  %s\nRead it with git, never from the folder's files (the folder is your own working copy, on whatever branch you have):\n"
+                  "  git -C %s grep -n TERM %s -- 'path/*.cs'\n  git -C %s show %s:PATH/TO/FILE\n  git -C %s log %s -n 5 -- PATH\n  git -C %s blame %s -- PATH\n  git -C %s ls-tree -r --name-only %s | grep NAME"
+                  % (c["name"], P, R, c["head"], c["source"], P, R, P, R, P, R, P, R, P, R))
+        else:
+            print("%s  %s  (%s)\n  %s" % (c["name"], c["path"], c["head"], c["source"]))
         return 0
     if cmd == "lookup" and len(a) >= 3:
         repo = Path(arg("--repo", "."))
+        ref = arg("--ref") or gitref.main_ref(repo)      # history is read at origin/main, not at whatever branch the clone has out (--ref HEAD to opt out)
         if a[1] == "release":
             print(json.dumps(release_info(repo, a[2]), indent=1))
         elif a[1] == "commit":
@@ -393,16 +406,16 @@ def main(a: list, check_ref, find_repos, lint_surfaces=None) -> int:
             print("%s  %s  %s  (%s)\n%s\n%s" % (c["commit"], c["date"], c["subject"], c["author"], c["body"], "\n".join("  +%s -%s  %s" % (f["added"], f["deleted"], f["file"]) for f in c["files"])))
         elif a[1] == "suspects":
             fl = [x for x in (arg("--files", a[2]) or "").split(",") if x]
-            for c in suspects(repo, fl, int(arg("--days", "60")), [t for t in (arg("--terms", "") or "").split(",") if t]):
+            for c in suspects(repo, fl, int(arg("--days", "60")), [t for t in (arg("--terms", "") or "").split(",") if t], ref=ref):
                 print("%s  %s  %-14s %s%s%s" % (c["commit"], c["date"], c["author"][:14], c["subject"][:70], "  [terms: %s]" % ",".join(c["terms"]) if c["terms"] else "",
                                                   "  [%s]" % c["first_tag"] if c.get("first_tag") else ""))
         elif a[1] == "history":
-            for h, d, s in history(repo, a[2], arg("--since", "")):
+            for h, d, s in history(repo, a[2], arg("--since", ""), ref=ref):
                 print("%s  %s  %s" % (h, d, s[:100]))
         elif a[1] == "before" and len(a) >= 4:
             print(before(repo, a[2], a[3]))
         else:
-            print("usage: shipwright lookup release COMMIT | commit COMMIT | suspects FILE,FILE [--days 60] [--terms a,b] | history FILE [--since DATE] | before COMMIT FILE   [--repo PATH]", file=sys.stderr)
+            print("usage: shipwright lookup release COMMIT | commit COMMIT | suspects FILE,FILE [--days 60] [--terms a,b] | history FILE [--since DATE] | before COMMIT FILE   [--repo PATH] [--ref REF, default origin/main]", file=sys.stderr)
             return 1
         return 0
     if cmd == "proposal" and a[1:2] == ["check"] and len(a) >= 3:
@@ -412,8 +425,6 @@ def main(a: list, check_ref, find_repos, lint_surfaces=None) -> int:
         except (OSError, ValueError) as e:
             raise ValueError("not a readable proposal: %s" % e)
         roots = dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--root" and "=" in x)
-        for d in (home() / "checkouts").glob("*") if (home() / "checkouts").is_dir() else []:
-            roots.setdefault(d.name, str(d))
         for n, pth in find_repos().items():
             roots.setdefault(n, pth)
         if not (isinstance(r, dict) and r.get("kind") == "change"):

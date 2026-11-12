@@ -47,7 +47,7 @@ INVESTIGATE = (
     "Investigate Jira ticket {key} on your own and finish with ONE report: findings and a proposal. For a bug: a bug proposal and a solution proposal. For a feature, a task, or a request to check what is available: a change proposal, "
     "the list of changes a developer would propose first (what already exists, what depends on what, what to change, what to verify). For a bug use the shipwright:triage skill; for anything else the shipwright:investigate skill. "
     "This is autonomous and read-only: change no repo file, make no branch, no worktree, no pull request, and write nothing to Jira, Confluence or Slack. "
-    "Do not stop to ask the human anything. Look things up yourself: `shipwright checkout NAME` gives a read-only worktree of the person's clone at the fetched main (a shallow GitHub clone if there is none; "
+    "Do not stop to ask the human anything. Look things up yourself: `shipwright checkout NAME` fetches main in the person's own clone and prints how to read it through git (`git -C CLONE grep/show/log origin/main ...`; no checkout folder is made; "
     "`shipwright checkout search TERM` finds a repo), `shipwright lookup release|history|before` answers release and history questions, and the route map traces a request across repos. "
     "Only what no lookup can answer (a production database row, a product decision, a log source you cannot reach) goes into the report's open items, with what you tried. "
     "Reading logs or observability is allowed only through a tool the session already has and only read-only; otherwise record it as not_checked with the exact query for a person to run. "

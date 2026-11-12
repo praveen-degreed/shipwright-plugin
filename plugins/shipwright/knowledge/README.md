@@ -12,7 +12,7 @@ updated: 2026-11-09
 The claim in a sentence or two.
 > "exact text from the source" - Degreed:path/to/file.cs
 ```
-- Every quote line must appear word for word in the cited file (`shipwright knowledge check` verifies it against the checkouts).
+- Every quote line must appear word for word in the cited file (`shipwright knowledge check` verifies it against origin/main of your clone, read through git).
 - A note whose cited file changed after `updated` is reported stale: re-read the code, then fix or delete the note.
 - A fact told by a person has no quote: write `told by NAME, DATE` in `sources`.
 - Runs propose notes into `$SHIPWRIGHT_HOME/knowledge-proposed/`; a person accepts them into this folder by PR. Do not write here from a run.

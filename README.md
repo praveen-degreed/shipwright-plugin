@@ -52,7 +52,7 @@ While a leg runs, `status` and `list` show an estimated cost, tool calls and the
 Helpers the workflows call (and you can):
 ```
 shipwright worktree new KEY --repo NAME | list | clean [--yes] | clean --checkouts [--yes]
-shipwright checkout NAME | lookup release|commit|history|suspects|before | scout KEY | trace routes|find
+shipwright checkout NAME (fetches main, prints how to read it through git; no folder) | lookup release|commit|history|suspects|before | scout KEY | trace routes|find
 shipwright stack where|ls|status|use|main|up|down|release ...          # the local stack tool shipped in the plugin
 shipwright profile add|list|use|remove                                  # the saved test user and staging URL (never a secret)
 shipwright task init|triage|approve|repro-test|gates|criteria-check|review|pr|pr-update|done ...
@@ -65,7 +65,7 @@ shipwright task init|triage|approve|repro-test|gates|criteria-check|review|pr|pr
 - **Hooks:** `guard` (blocks merge, close, mark-ready, auto-merge, force pushes and pushes to a protected branch; approving and commenting on reviews are allowed), `scope`, `finish_gate`, `session_start`, `prompt_hint`, `post_task`, and a check after an edit of a knowledge note.
 - **A live view** (`plugins/shipwright/hooks/live.tsx`, a Claude Code mod): a status line that shows the active driver run (id, state, estimated cost, tool calls, last action or checkpoint) and `/shipwright-live`, a side pane listing the runs; the pane lists runs newest first and shows what the live run is doing and has done (`shipwright-driver story`); it reads the driver every 5 seconds. Claude Code asks once whether to turn mods on.
 - **Handover:** a session starts with the list of runs waiting for a person (stopped at a questions or PR checkpoint); it reads them with `shipwright-driver show RUN_ID`, asks you in that session, and passes your words to `shipwright-driver answer`.
-- **Scripts** (`plugins/shipwright/scripts`, standard library only): the CLI `sw.py` and its modules, the task state, the worktree and stack tools, the investigation helpers (checkout, lookup, scout, trace), the checkers.
+- **Scripts** (`plugins/shipwright/scripts`, standard library only): the CLI `sw.py` and its modules, the task state, the worktree and stack tools, the investigation helpers (checkout, lookup, scout and trace, which read your clones at origin/main through git), the checkers.
 - **Knowledge notes** (`plugins/shipwright/knowledge/`): short, sourced notes about how Degreed behaves across repos; a note is a lead to check against the code. Runs only propose notes; a person accepts them.
 - **Playbooks** for fe-workspace, Degreed, degreed-coach-builder and degreed-assistant: gates, the repo's own experts and review skills, and how to check a UI.
 

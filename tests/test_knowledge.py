@@ -138,7 +138,9 @@ def test_a_written_note_with_a_wrong_quote_blocks_with_the_error(tmp_path, monke
     r = repos / "Repo"
     r.mkdir(parents=True)
     (r / "a.py").write_text("x = 1\n")
-    subprocess.run(["git", "init", "-q"], cwd=r, check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=r, check=True)
+    subprocess.run(["git", "add", "."], cwd=r, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], cwd=r, check=True, capture_output=True)   # notes are checked against main, read through git
     monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(repos))
     d = tmp_path / "home" / "knowledge-proposed" / "a"
     d.mkdir(parents=True)

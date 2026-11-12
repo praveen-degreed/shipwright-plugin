@@ -4,7 +4,7 @@
     knowledge.py hook                                              PostToolUse hook: after an edit of a note, check that note (exit 2 sends errors back)
 
 Rules: a note has title, sources and updated in its front matter; each quote line `> "text" - Repo:path` must appear word for word in that file of that repo
-(checked against $SHIPWRIGHT_HOME/checkouts, else the clone under --repos-root, default ~/Degreed); a note is stale when a cited file changed after `updated`.
+(checked against the clone under --repos-root, default ~/Degreed, read at origin/main through git); a note is stale when a cited file changed after `updated`.
 A repo that is not checked out is reported as not verified, never as a pass. A source written `told by NAME, DATE` needs no quote."""
 
 from __future__ import annotations
@@ -17,6 +17,9 @@ import sys
 from pathlib import Path
 
 QUOTE = re.compile(r'^>\s*"(.+?)"\s*[—–-]+\s*([\w.\-]+):(\S+)\s*$', re.M)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gitref  # noqa: E402
+
 NEED = ("title", "sources", "updated")
 
 
@@ -35,11 +38,9 @@ def _front(text: str):
 
 
 def _root(repo: str, repos_root: Path):
-    co = Path(os.environ.get("SHIPWRIGHT_HOME") or Path.home() / ".shipwright") / "checkouts" / repo
-    for p in (co, repos_root / repo):
-        if (p / ".git").exists():
-            return p
-    return None
+    """The person's own clone of the repo, read at origin/main through git (no checkout folder; no fetch here, the check must stay quick and offline)."""
+    p = repos_root / repo
+    return gitref.Tree(p, fetch=False) if (p / ".git").exists() else None
 
 
 def check_note(path: Path, repos_root: Path) -> tuple:
@@ -58,15 +59,14 @@ def check_note(path: Path, repos_root: Path) -> tuple:
         if root is None:
             warns.append("%s: %s is not checked out, quote not verified: \"%s\"" % (path.name, repo, q[:50]))
             continue
-        f = root / rel
-        if not f.is_file():
+        if rel not in set(root.paths()):
             errs.append("%s: quote cites a missing file %s:%s" % (path.name, repo, rel))
-        elif " ".join(q.split()) not in " ".join(f.read_text(errors="replace").split()):
+        elif " ".join(q.split()) not in " ".join(root.read(rel).split()):
             errs.append("%s: QUOTE NOT IN SOURCE -> \"%s\" (%s:%s)" % (path.name, q[:60], repo, rel))
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", updated):
-            r = subprocess.run(["git", "log", "-1", "--format=%cs", "--", rel], cwd=str(root), capture_output=True, text=True)
-            if r.returncode == 0 and r.stdout.strip() > updated:
-                warns.append("%s: stale, %s:%s changed on %s after the note's date %s" % (path.name, repo, rel, r.stdout.strip(), updated))
+            last = (root.log(rel, 1, "%cs") or [""])[0].strip()
+            if last and last > updated:
+                warns.append("%s: stale, %s:%s changed on %s after the note's date %s" % (path.name, repo, rel, last, updated))
     return errs, warns
 
 

@@ -13,7 +13,10 @@ import json
 import os
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gitref  # noqa: E402
 
 SKIP_DIRS = {".git", "node_modules", "bin", "obj", "dist", ".nx", "venv", ".venv", "__pycache__", "tests", "test", "__tests__", "e2e", "coverage", ".angular"}
 METHODS = ("get", "post", "put", "delete", "patch")
@@ -33,21 +36,22 @@ def strip_gateway(n: str) -> str:
     return "/".join(parts[1:]) if parts and parts[0] in GATEWAY_PREFIXES else n
 
 
-def _files(root: Path, exts: tuple, only: tuple = ()):
-    base = [root / d for d in only if (root / d).is_dir()] or [root]
-    for b in base:
-        for dp, dns, fns in os.walk(b):
-            dns[:] = [d for d in dns if d not in SKIP_DIRS and not d.startswith(".")]
-            for fn in fns:
-                if fn.endswith(exts) and not fn.endswith((".spec.ts", ".test.ts", ".d.ts", "Tests.cs", "Test.cs")):
-                    yield Path(dp) / fn
+def _files(root, exts: tuple, only: tuple = ()):
+    """Relative paths (PurePosixPath) of the source files in a repo read through git at origin/main, or in a plain folder."""
+    tree = gitref.as_tree(root)
+    pre = tuple(o.strip("/") + "/" for o in only if tree.is_dir(o)) or ("",)
+    for p in tree.paths():
+        if not p.startswith(pre):
+            continue
+        parts = p.split("/")
+        if any(d in SKIP_DIRS or d.startswith(".") for d in parts[:-1]):
+            continue
+        if parts[-1].endswith(exts) and not parts[-1].endswith((".spec.ts", ".test.ts", ".d.ts", "Tests.cs", "Test.cs")):
+            yield PurePosixPath(p)
 
 
-def _read(p: Path) -> str:
-    try:
-        return p.read_text(errors="replace")
-    except OSError:
-        return ""
+def _texts(root, files: list) -> dict:
+    return gitref.as_tree(root).read_all([str(f) for f in files])
 
 
 def _line(text: str, pos: int) -> int:
@@ -77,13 +81,13 @@ def _rec(repo, kind, path, file, line, **kw) -> dict:
 
 # ---------------------------------------------------------------- Python (FastAPI)
 def py_routes(repo: str, root: Path) -> list:
-    files = {}
-    for f in _files(root, (".py",)):
-        files[f] = _read(f)
-    rel = {f: str(f.relative_to(root)) for f in files}
+    flist = list(_files(root, (".py",)))
+    texts = _texts(root, flist)
+    files = {f: texts[str(f)] for f in flist}
+    rel = {f: str(f) for f in files}
     mods = {}  # dotted module -> file
     for f in files:
-        parts = list(f.relative_to(root).with_suffix("").parts)
+        parts = list(f.with_suffix("").parts)
         if parts and parts[-1] == "__init__":
             parts = parts[:-1]
         for i in range(len(parts)):
@@ -177,11 +181,13 @@ def py_routes(repo: str, root: Path) -> list:
 # ---------------------------------------------------------------- .NET
 def net_routes(repo: str, root: Path) -> list:
     res = []
-    for f in _files(root, (".cs",)):
-        t = _read(f)
+    flist = list(_files(root, (".cs",)))
+    texts = _texts(root, flist)
+    for f in flist:
+        t = texts[str(f)]
         if "Controller" not in t and ".Map" not in t:
             continue
-        rel = str(f.relative_to(root))
+        rel = str(f)
         lines = t.splitlines()
         cls_routes, cls_name, pending = [], "", []
         for i, ln in enumerate(lines, 1):
@@ -220,11 +226,13 @@ def net_consts(repo: str, root: Path) -> tuple:
     """Route constants (name, resolved path) and every place a qualified constant name is used."""
     consts, uses = [], []
     names = []
-    for f in _files(root, (".cs",)):
-        t = _read(f)
+    cs_files = list(_files(root, (".cs",)))
+    cs_texts = _texts(root, cs_files)
+    for f in cs_files:
+        t = cs_texts[str(f)]
         if "static class" not in t:
             continue
-        rel = str(f.relative_to(root))
+        rel = str(f)
         top = {m.group(1): m.group(2) for m in re.finditer(r"\bconst\s+string\s+(\w+)\s*=\s*\"([^\"]*)\"", t)}
         stack = []  # (indent, class name)
         for i, ln in enumerate(t.splitlines(), 1):
@@ -249,11 +257,11 @@ def net_consts(repo: str, root: Path) -> tuple:
         roots = {n.split(".")[0] for n in names}
         rx = re.compile(r"\b(" + "|".join(map(re.escape, sorted(roots))) + r")((?:\.\w+)+)")
         known = set(names)
-        for f in _files(root, (".cs",)):
-            t = _read(f)
+        for f in cs_files:
+            t = cs_texts[str(f)]
             if not any(r in t for r in roots):
                 continue
-            rel = str(f.relative_to(root))
+            rel = str(f)
             for i, ln in enumerate(t.splitlines(), 1):
                 for m in rx.finditer(ln):
                     sym = m.group(1) + m.group(2)
@@ -266,11 +274,13 @@ def net_consts(repo: str, root: Path) -> tuple:
 def fe_calls(repo: str, root: Path) -> list:
     res = []
     call = re.compile(r"\b(\w*)\.(get|post|put|delete|patch)(?:<[^>(]*(?:<[^>]*>)?[^>(]*>)?\(\s*", re.I)
-    for f in _files(root, (".ts",), only=("apps", "libs")):
-        t = _read(f)
+    ts_files = list(_files(root, (".ts",), only=("apps", "libs")))
+    ts_texts = _texts(root, ts_files)
+    for f in ts_files:
+        t = ts_texts[str(f)]
         if not re.search(r"\.(get|post|put|delete|patch)\b", t):
             continue
-        rel = str(f.relative_to(root))
+        rel = str(f)
         strs = {}  # NAME -> '/x'; NAME.KEY -> '/x'
         for m in re.finditer(r"(?:const|readonly|private readonly|static readonly)\s+(\w+)(?:\s*:\s*[^=]+)?\s*=\s*(['\"`])([^'\"`]*)\2", t):
             strs[m.group(1)] = m.group(3)
@@ -310,21 +320,23 @@ def fe_calls(repo: str, root: Path) -> list:
 
 # ---------------------------------------------------------------- index and chains
 def build(repos: dict) -> dict:
-    """repos: name -> path. The kind of each repo is read from its contents."""
+    """repos: name -> a Tree (a repo read through git at origin/main) or a path (a plain folder). The kind of each repo is read from its contents."""
     recs = []
+    shown = {}
     for name, p in repos.items():
-        root = Path(p)
-        if not root.is_dir():
+        root = gitref.as_tree(p)
+        shown[name] = root.root + ("@" + root.ref if root.ref else "")
+        if not Path(root.root).is_dir():
             continue
-        if any(root.rglob("*.csproj")) or (root / "trunk").is_dir():
+        if any(x.endswith(".csproj") for x in root.paths()) or root.is_dir("trunk"):
             recs += net_routes(name, root)
             c, u = net_consts(name, root)
             recs += c + u
-        elif (root / "angular.json").exists() or (root / "nx.json").exists() or (root / "apps").is_dir():
+        elif root.exists("angular.json") or root.exists("nx.json") or root.is_dir("apps"):
             recs += fe_calls(name, root)
         else:
             recs += py_routes(name, root)
-    return {"version": 1, "repos": {k: str(v) for k, v in repos.items()}, "records": recs, "stats": stats(recs)}
+    return {"version": 1, "repos": shown, "records": recs, "stats": stats(recs)}
 
 
 def stats(recs: list) -> dict:
@@ -449,9 +461,14 @@ def main(a: list, find_repos) -> int:
     def arg(flag, default=None):
         return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
 
+    def repos_to_read() -> dict:
+        """--repo NAME=PATH reads that folder as it is; otherwise the person's clones, each read at the fetched origin/main through git (no checkout folder)."""
+        given = dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--repo" and "=" in x)
+        return given or {n: gitref.Tree(p, fetch="--no-fetch" not in a) for n, p in find_repos().items()}
+
     sub = a[1] if len(a) > 1 else ""
     if sub == "routes":
-        repos = dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--repo" and "=" in x) or find_repos()
+        repos = repos_to_read()
         idx = build(repos)
         out = arg("--out")
         if out:
@@ -460,11 +477,8 @@ def main(a: list, find_repos) -> int:
         return 0
     if sub == "find" and len(a) > 2:
         f = arg("--index")
-        if f:
-            idx = json.loads(Path(f).read_text())
-        else:
-            idx = build(dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--repo" and "=" in x) or find_repos())
-        repos = dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--repo" and "=" in x) or find_repos()
+        repos = repos_to_read()
+        idx = json.loads(Path(f).read_text()) if f else build(repos)
         chs = chains(idx, a[2])
         print(render(chs))
         if "--no-payload" not in a:

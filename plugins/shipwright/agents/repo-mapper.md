@@ -27,7 +27,7 @@ Rules:
   set the contract's `lines_read` to the number of lines you read; the checker rejects a `None` when `lines_read` is less than the file's length.
 - Side effects mean: database writes, message publishes (Service Bus, EventHub), cache writes, outbound HTTP, file or process effects, analytics events.
 - Where the area meets another repo (a JSON contract, a route called by the frontend or by coach-builder), record both ends in `cross_repo`:
-  `[{"repo", "text", "cite": {"path","line"}}]`, read from that repo's checkout. If you did not read the other end, say so in `not_read`; do not guess.
+  `[{"repo", "text", "cite": {"path","line"}}]`, read from that repo through git at origin/main (`git -C CLONE show origin/main:PATH`). If you did not read the other end, say so in `not_read`; do not guess.
 - Behaviour that depends on the environment (a flag, an import-time guard, a mount-time condition) goes in an invariant text with the cite of the line that reads it.
 - `not_read`: list what you did not read (files and line ranges). An honest gap is better than a confident guess.
 

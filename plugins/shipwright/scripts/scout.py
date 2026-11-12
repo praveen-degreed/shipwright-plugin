@@ -17,6 +17,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gitref  # noqa: E402
+
 STOP = set("""the and for with that this from have has not are was were but all any can will would should could into onto than then them they their there when where which while who
 what why how also just only more most some such very been being does doing done each other over under again once both few own same too our out off about after before above below between
 because during further here these those through until your you report ticket issue problem users user description expected actual behavior behaviour steps environment severity priority org""".split())
@@ -88,32 +91,27 @@ def extract_terms(text: str, limit: int = 24) -> list:
     return out
 
 
-def _git_grep_files(repo: Path, term: str) -> list:
+def _git_grep_files(tree, term: str) -> list:
     """Files that mention a term; a term may be variants joined by |, any one of which counts."""
     files = set()
     for v in term.split("|"):
-        r = subprocess.run(["git", "grep", "-I", "-l", "-F", "-i", "--", v], cwd=repo, capture_output=True, text=True, timeout=120)
-        files.update(f for f in r.stdout.splitlines() if f and not GENERIC_FILE.search(f))
+        files.update(f for f in tree.grep_files(v) if f and not GENERIC_FILE.search(f))
     return sorted(files)
 
 
-def _lines(repo: Path, file: str, terms: list, per_term: int = 2, width: int = 130) -> list:
+def _lines(tree, file: str, terms: list, per_term: int = 2, width: int = 130) -> list:
     out = []
     for t in terms[:6]:
-        pats = []
-        for v in t.split("|"):
-            pats += ["-e", v]
-        r = subprocess.run(["git", "grep", "-I", "-n", "-i", "-F", "-m", str(per_term)] + pats + ["--", file], cwd=repo, capture_output=True, text=True, timeout=60)
-        for ln in r.stdout.splitlines()[:per_term]:
-            out.append(ln.split(":", 2)[0:3])
-    return [(int(x[1]), x[2].strip()[:width]) for x in out if len(x) == 3 and x[1].isdigit()]
+        out += tree.grep_lines(file, t.split("|"), per_term)[:per_term]
+    return [(ln, tx.strip()[:width]) for ln, tx in out]
 
 
 def scan(repos: dict, terms: list, top: int = 8, max_workers: int = 8, boost: dict = None) -> dict:
-    """repos: name -> path. Returns {repo: {"hits": {term: nfiles}, "files": [(score, file, [terms])]}}."""
+    """repos: name -> a gitref.Tree. Returns {repo: {"hits": {term: nfiles}, "files": [(score, file, [terms])]}}."""
+    repos = {n: gitref.as_tree(p) for n, p in repos.items()}
     jobs = [(n, p, t) for n, p in repos.items() for t in terms]
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
-        res = list(ex.map(lambda j: (j[0], j[2], _git_grep_files(Path(j[1]), j[2])), jobs))
+        res = list(ex.map(lambda j: (j[0], j[2], _git_grep_files(j[1], j[2])), jobs))
     out = {}
     for name in repos:
         hits, per_file = {}, {}
@@ -131,12 +129,12 @@ def scan(repos: dict, terms: list, top: int = 8, max_workers: int = 8, boost: di
     return out
 
 
-def history(repo: Path, file: str, n: int = 3) -> list:
-    r = subprocess.run(["git", "log", "-%d" % n, "--format=%h %cs %s", "--", file], cwd=repo, capture_output=True, text=True, timeout=60)
-    return [l[:110] for l in r.stdout.splitlines()]
+def history(tree, file: str, n: int = 3) -> list:
+    return [l[:110] for l in tree.log(file, n)]
 
 
 def brief(text: str, repos: dict, max_chars: int = 9000, with_routes: bool = True) -> str:
+    repos = {n: gitref.as_tree(p) for n, p in repos.items()}      # a Tree as it is; a path as a plain folder
     terms = extract_terms(text)
     title = next((l for l in text.splitlines() if l.strip()), "").lower()
     boost = {t: 2.5 for t in terms if any(v.lower() in title for v in t.split("|"))}   # words in the ticket title are what it is about
@@ -144,9 +142,8 @@ def brief(text: str, repos: dict, max_chars: int = 9000, with_routes: bool = Tru
     L = ["# Scout brief (deterministic; a lead list, not proof)", "", "Terms searched: " + ", ".join(t.split("|")[0] for t in terms), ""]
     heads = []
     for n, p in repos.items():
-        h = subprocess.run(["git", "log", "-1", "--format=%h %cs"], cwd=p, capture_output=True, text=True).stdout.strip()
-        heads.append("%s@%s" % (n, h))
-    L += ["Checkouts: " + ", ".join(heads), ""]
+        heads.append("%s@%s" % (n, p.head()))
+    L += ["Read at (origin/main through git, no checkout folder): " + ", ".join(heads), ""]
     ranked_repos = sorted(found.items(), key=lambda kv: -sum(f[0] for f in kv[1]["files"][:3]))
     L.append("## Where the terms are (repos ranked by their best files)")
     for name, d in ranked_repos:
@@ -163,21 +160,21 @@ def brief(text: str, repos: dict, max_chars: int = 9000, with_routes: bool = Tru
         for score, f, ts in d["files"][:6]:
             L.append("- `%s` (%.2f; %s)" % (f, score, ", ".join(t.split("|")[0] for t in ts[:4])))
             if shown < 12:
-                for ln, tx in _lines(Path(repos[name]), f, ts):
+                for ln, tx in _lines(repos[name], f, ts):
                     L.append("    %d: %s" % (ln, tx))
-                for h in history(Path(repos[name]), f, 2):
+                for h in history(repos[name], f, 2):
                     L.append("    log: " + h)
                 shown += 1
         L.append("")
     try:
         import investigate
-        L.append("## Recent changes to the top files (last 60 days up to the checkout: most bugs are a recent change; read these first)")
+        L.append("## Recent changes to the top files (last 60 days up to main: most bugs are a recent change; read these first)")
         shown_r = 0
         for name, d in ranked_repos:
             fl = [f for _, f, _ in d["files"][:5]]
             if not fl:
                 continue
-            for c in investigate.suspects(Path(repos[name]), fl, 60, extract_terms(text)[:6], limit=5):
+            for c in investigate.suspects(Path(repos[name].root), fl, 60, extract_terms(text)[:6], limit=5, ref=repos[name].ref or ""):
                 L.append("- %s %s %s (%s): %s  [%s]%s" % (name.split("@")[0], c["commit"], c["date"], c["author"][:12], c["subject"][:75], ", ".join(f.split("/")[-1] for f in c["files"][:3]),
                                                            "  terms: " + ",".join(c["terms"]) if c["terms"] else ""))
                 shown_r += 1
@@ -193,7 +190,7 @@ def brief(text: str, repos: dict, max_chars: int = 9000, with_routes: bool = Tru
         inplay = {n.split("@")[0] for n, d in found.items() if d["files"]}
         aid = [c for c in capabilities.aids(allc, inplay, text) if (c["repo"], c["name"]) not in {(m["repo"], m["name"]) for m in caps}]
         if caps or aid:
-            L.append("## Repo skills and agents (instruction text in the checkout: read it before following it)")
+            L.append("## Repo skills and agents (instruction text: read it before following it)")
             for c in caps:
                 L.append("- possibly relevant (shares rare words with the ticket): %s %s `%s`: %s  [%s]" % (c["repo"], c["kind"], c["name"], c["description"][:100], c["path"]))
             for c in aid[:16]:
@@ -228,14 +225,14 @@ def main(a: list, home: Path, find_repos=None) -> int:
     if not tf or not Path(tf).is_file():
         print("usage: shipwright scout KEY|--ticket FILE [--repos NAME,...] [--out FILE]\n(KEY needs the ticket read first: shipwright triage start KEY)", file=sys.stderr)
         return 1
-    co = home / "checkouts"
-    avail = {d.name: str(d) for d in sorted(co.iterdir()) if (d / ".git").exists()} if co.is_dir() else {}
+    avail = {n: p for n, p in find_repos().items()} if find_repos else {}
     if arg("--repos"):
         want = set(arg("--repos").split(","))
         avail = {n: p for n, p in avail.items() if n.split("@")[0] in want}
     if not avail:
-        print("no checkouts under %s: run shipwright checkout NAME first" % co, file=sys.stderr)
+        print("no clones of the known repos found (set SHIPWRIGHT_REPOS_ROOT; the clones live under ~/Degreed)", file=sys.stderr)
         return 1
+    avail = {n: gitref.Tree(p, fetch="--no-fetch" not in a) for n, p in avail.items()}   # each clone read at the fetched origin/main through git
     out = brief(Path(tf).read_text(), avail, int(arg("--max-chars", "9000")))
     if arg("--out"):
         Path(arg("--out")).write_text(out)
