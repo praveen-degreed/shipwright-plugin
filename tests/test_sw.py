@@ -336,7 +336,7 @@ def test_criteria_check_cli_rules(tmp_path):
     assert run("--ac", "1", "--result", "pass", "--evidence", "nope.png", "--env", "https://stg").returncode == 1
     assert run("--ac", "1", "--result", "pass", "--evidence", "s.png", "--env", "https://www.degreed.com/x").returncode == 1  # never production
     assert run("--ac", "1", "--result", "pass", "--evidence", "s.png", "--env", "http://localhost:4200").returncode == 0
-    assert run("--ac", "2", "--result", "unverified").returncode == 0
+    assert run("--ac", "2", "--result", "unverified", "--reason", "not checked").returncode == 0
     assert "criterion 2 is unverified" in _cli(tmp_path, "task", "show").stdout
     assert _cli(tmp_path, "task", "ux-review", "--verdict", "findings").returncode == 1
     assert _cli(tmp_path, "task", "ux-review", "--verdict", "pass").returncode == 0
@@ -1629,3 +1629,25 @@ def test_a_plain_markdown_triage_proposal_satisfies_the_bug_gate(tmp_path):
     assert run("triage", "proposal.md").returncode == 0
     t = taskstate.find_task(tmp_path)[1]
     assert t["triage"].endswith("proposal.md") and not any("triage proposal" in u for u in taskstate.unmet(t))
+
+
+def test_a_ui_check_that_could_not_be_done_is_listed_as_not_verified_and_does_not_block(tmp_path):
+    t = _ok_task()
+    t["verify"] = "ui"
+    t["surfaces"] = "s.json"
+    t["plan_review"] = {"verdict": "pass"}
+    t["blast_radius"] = {"file": "b.md", "level": 3}
+    t["criteria"]["text"] = "AC1: the banner keeps the server reason"
+    assert any("not been verified in the browser" in u for u in taskstate.unmet(t))
+    t["criteria_checks"] = {"1": {"result": "unverified", "evidence": "no signed-in browser session", "env": ""}}
+    assert taskstate.unmet(t) == []                                                    # the UX review and the figma check are waived too: there is nothing to look at
+    assert "## Not verified" in sw.pr_body(t) and "AC1: no signed-in browser session" in sw.pr_body(t)
+    t["verify"] = "api"
+    assert any("unverified" in u for u in taskstate.unmet(t))                        # a backend criterion still has to be checked for real
+    run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
+    run("init", "PD-8", "--kind", "feature", "--verify", "ui")
+    (tmp_path / "plan.md").write_text("p")
+    run("plan-review", "--file", "plan.md", "--verdict", "pass")
+    run("approve", "--criteria", "AC1: x")
+    assert run("criteria-check", "--ac", "1", "--result", "unverified").returncode == 1   # a reason is required
+    assert run("criteria-check", "--ac", "1", "--result", "unverified", "--reason", "no signed-in browser session").returncode == 0

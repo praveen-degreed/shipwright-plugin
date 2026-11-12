@@ -660,6 +660,10 @@ def _task_cmd(a: list) -> int:
         if result not in ("pass", "fail", "unverified"):
             raise ValueError("--result pass|fail|unverified")
         ev, env_url = _arg(a, "--evidence", ""), _arg(a, "--env", "")
+        if result == "unverified":
+            ev = _arg(a, "--reason", "") or ev
+            if not ev.strip():
+                raise ValueError("unverified needs --reason TEXT: why it could not be checked (for example: no signed-in browser session in a headless run)")
         if result == "pass" and not (ev and ((Path(root) / ev).exists() or Path(ev).exists()) and env_url):
             raise ValueError("a pass needs --evidence FILE that exists (a screenshot or recording) and --env URL it was checked on")
         if "production" in env_url.lower() or re.search(r"(^|//)(www\.)?degreed\.com", env_url):
@@ -750,6 +754,9 @@ def pr_body(t: dict) -> str:
     lines += ["", "## Review", "- independent review: %s" % (t.get("review") or {}).get("verdict", "none")]
     if t.get("repro_test"):
         lines += ["", "## Failing test first", "- %s" % t["repro_test"]]
+    gaps = [(k, v) for k, v in sorted((t.get("criteria_checks") or {}).items()) if (v or {}).get("result") == "unverified"]
+    if gaps:
+        lines += ["", "## Not verified"] + ["- AC%s: %s" % (k, v.get("evidence", "")) for k, v in gaps]
     lines += ["", "🤖 Generated with [Claude Code](https://claude.com/claude-code)"]
     return "\n".join(lines)
 
@@ -764,7 +771,8 @@ def evidence_block(t: dict, sha: str) -> str:
     lines += ["- AC%d: %s" % (n, x) for n, x in enumerate(criteria_items_safe(c.get("text", "")), 1)]
     checks = t.get("criteria_checks") or {}
     if checks:
-        lines += ["", "**Verified end to end**"] + ["- AC%s: %s on %s (%s)" % (k, v.get("result"), v.get("env", ""), v.get("evidence", "")) for k, v in sorted(checks.items())]
+        lines += ["", "**Verified end to end**"] + ["- AC%s: %s on %s (%s)" % (k, v.get("result"), v.get("env", ""), v.get("evidence", "")) for k, v in sorted(checks.items()) if v.get("result") != "unverified"]
+        lines += ["", "**Not verified**"] + ["- AC%s: %s" % (k, v.get("evidence", "")) for k, v in sorted(checks.items()) if v.get("result") == "unverified"] if any(v.get("result") == "unverified" for v in checks.values()) else []
     gates = t.get("gates") or {}
     if gates:
         lines += ["", "**Gates**"] + ["- %s: %s" % (n, "pass" if g.get("exit") == 0 else "FAIL") for n, g in sorted(gates.items())]
