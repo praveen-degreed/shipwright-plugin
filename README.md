@@ -37,6 +37,8 @@ Needs: Python 3.9+ (standard library only); the Jira CLI (`jira`, logged in, `JI
 ## Use
 In a Claude Code session: `/shipwright:ship KEY` routes a bug to the `bug` workflow and a story or task to `feature`.
 
+The work runs in your session, in the foreground, so every question and step is in front of you; the driver below is for runs nobody watches (a Jira or Slack trigger), not for a person at the keyboard.
+
 Unattended:
 ```
 shipwright-driver deliver KEY [--max-budget-usd N] [--max-subagents N] [--background]   # a bug or feature to the draft PR, at most one set of questions
