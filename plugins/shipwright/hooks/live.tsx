@@ -35,9 +35,10 @@ export const register: Register = on => {
     })
 
     const refresh = async () => {
-      const ran = await $.process.run(['shipwright-driver', 'list'])
+      // the plugin's own folder, not PATH: a mod's process does not get the plugin's bin on PATH
+      const ran = await $.process.run([`${$.plugin.root}/bin/shipwright-driver`, 'list'])
       if (ran.exitCode !== 0) {
-        $.ui.status(undefined)
+        $.ui.status(`shipwright-live: the driver did not run (exit ${ran.exitCode})`)
         return
       }
       const list = parse(ran.stdout)
