@@ -1085,6 +1085,7 @@ def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
     (repo / "t.py").write_text("")
     for f in ("plan.md", "blast.md", "shot.txt", "tri.json", "sf.json"):
         (repo / f).write_text("x")
+    (repo / "plan.md").write_text("Repo experts: fastapi-expert follows the repo's CLAUDE.md (the repo has no agent of its own)\n")
     run = lambda *a: _cli(repo, "task", *a)  # noqa: E731
 
     def phase():
@@ -1713,3 +1714,21 @@ def test_a_bug_needs_its_claim_recheck_recorded_and_a_malformed_approve_is_refus
     bad = run("approve", "--criteria", "AC1: x", "--scope", "src/a.py", "src/b.py")                # a space-separated scope used to be dropped silently
     assert bad.returncode == 1 and "unexpected argument" in bad.stderr and "src/b.py" in bad.stderr
     assert run("approve", "--criteria", "AC1: x\nAC2: y", "--scope", "src/a.py,src/b.py").returncode == 0
+
+
+def test_a_plan_must_name_the_repos_own_agent_or_else_a_shipwright_stack_expert_or_say_none_fit():
+    own = {"experts": [{"name": "angular-expert", "kind": "agent"}, {"name": "fe-review", "kind": "skill"}]}
+    assert sw.repo_experts_problem("# Plan\nno experts mentioned", own).startswith("the plan needs a line `Repo experts")
+    assert "angular-expert" in sw.repo_experts_problem("Repo experts: the implementer writes it", own)                       # a line that names none of them
+    assert sw.repo_experts_problem("**Repo experts:** angular-expert writes the code and the spec", own) == ""
+    assert sw.repo_experts_problem("- Repo experts: none fit: a one-line config change, no Angular code", own) == ""
+    assert "shipwright:implementer" not in sw.repo_experts_problem("x", own)
+    bare = {"experts": [{"name": "fe-review", "kind": "skill"}]}                                                                # a repo with no agent of its own
+    msg = sw.repo_experts_problem("no line", bare)
+    assert "dotnet-expert" in msg and "fastapi-expert" in msg and "angular-nx-expert" in msg
+    assert sw.repo_experts_problem("Repo experts: dotnet-expert follows dg-backend-change", bare) == ""
+    assert sw.repo_experts_problem("anything", {}) == ""                                                                         # no playbook known
+    base = ROOT / "plugins" / "shipwright" / "agents"
+    for n in sw.SHIPWRIGHT_EXPERTS:
+        text = (base / (n + ".md")).read_text()
+        assert text.startswith("---\nname: %s\n" % n) and "Ground yourself first" in text and "Report" in text and "Write" in text.split("tools:", 1)[1].split("\n", 1)[0]

@@ -327,6 +327,24 @@ def design_compare(expected: dict, actual: dict, tol_px: float = 1.0, tol_color:
             "missing_components": missing, "summary": {"checked": len(results), "failed": len(failed) + len(missing)}}
 
 
+SHIPWRIGHT_EXPERTS = ("angular-nx-expert", "dotnet-expert", "fastapi-expert")
+
+
+def repo_experts_problem(plan_text: str, playbook: dict) -> str:
+    """A plan must say who writes and reviews the change: the repo's own agent when it has one (its `lifecycle.md` delegates implementation to it), else one of Shipwright's stack experts, or `none fit: why`. "" when it does, or when no playbook is known."""
+    if not playbook:
+        return ""
+    own = [e.get("name") for e in playbook.get("experts") or [] if e.get("kind") == "agent" and e.get("name")]
+    wanted = own or list(SHIPWRIGHT_EXPERTS)
+    line = next((ln for ln in plan_text.splitlines() if re.match(r"\s*[-*#>\s]*\**repo experts?\**\s*:", ln, re.IGNORECASE)), "")
+    if line and (any(a in line for a in wanted) or "none fit" in line.lower()):
+        return ""
+    if own:
+        return ("the plan needs a line `Repo experts: ...` naming which of the repo's own agents (%s) write and review this change, or `none fit: <why>`; "
+                "the repo's rules delegate implementation to them" % ", ".join(own))
+    return ("the plan needs a line `Repo experts: ...` naming the Shipwright expert for this stack (%s) because the repo has no agent of its own, or `none fit: <why>`" % ", ".join(SHIPWRIGHT_EXPERTS))
+
+
 def playbook_for(repo_dir) -> dict:
     """The playbook shipped for the repo a directory belongs to (works from a worktree), or {}."""
     names = []
@@ -642,6 +660,9 @@ def _task_cmd(a: list) -> int:
             raise ValueError("--file must be the plan that was reviewed")
         if v not in ("pass", "findings_addressed"):
             raise ValueError("--verdict pass|findings_addressed (a plan with open blocking findings is not reviewed)")
+        why_not = repo_experts_problem(Path(f).read_text() if Path(f).exists() else (Path(root) / f).read_text(), playbook_for(root) or {})
+        if why_not:
+            raise ValueError(why_not)
         t["plan_review"] = {"file": f, "verdict": v}
     elif sub == "surfaces":
         f = _arg(a, "--file")
