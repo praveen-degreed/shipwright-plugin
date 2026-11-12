@@ -336,8 +336,10 @@ def test_criteria_check_cli_rules(tmp_path):
     assert run("--ac", "1", "--result", "pass", "--evidence", "nope.png", "--env", "https://stg").returncode == 1
     assert run("--ac", "1", "--result", "pass", "--evidence", "s.png", "--env", "https://www.degreed.com/x").returncode == 1  # never production
     assert run("--ac", "1", "--result", "pass", "--evidence", "s.png", "--env", "http://localhost:4200").returncode == 0
-    assert run("--ac", "2", "--result", "unverified").returncode == 0
-    assert "criterion 2 is unverified" in _cli(tmp_path, "task", "show").stdout
+    assert run("--ac", "2", "--result", "fail", "--evidence", "s.png", "--env", "http://localhost:4200").returncode == 0
+    assert "criterion 2 is fail" in _cli(tmp_path, "task", "show").stdout            # a failed check still blocks
+    assert run("--ac", "2", "--result", "unverified", "--reason", "no signed-in browser session").returncode == 0
+    assert "criterion 2 is unverified" not in _cli(tmp_path, "task", "show").stdout  # a check that could not be done, with its reason, is listed in the PR as not verified instead
     assert _cli(tmp_path, "task", "ux-review", "--verdict", "findings").returncode == 1
     assert _cli(tmp_path, "task", "ux-review", "--verdict", "pass").returncode == 0
 
@@ -345,7 +347,7 @@ def test_criteria_check_cli_rules(tmp_path):
 def test_ui_agents_exist_with_the_safety_rules():
     a = ROOT / "plugins" / "shipwright" / "agents"
     v, u = (a / "acceptance-verifier.md").read_text(), (a / "ux-critic.md").read_text()
-    assert "Never run against production" in v and "never sign in" in v.lower() and "criteria-check" in v
+    assert "Never run against production" in v and "never read, type or store" in v.lower() and "criteria-check" in v
     assert "VERDICT: pass" in u and "WCAG" in u and "blocking" in u and "Figma" in u
 
 
@@ -1629,3 +1631,42 @@ def test_a_plain_markdown_triage_proposal_satisfies_the_bug_gate(tmp_path):
     assert run("triage", "proposal.md").returncode == 0
     t = taskstate.find_task(tmp_path)[1]
     assert t["triage"].endswith("proposal.md") and not any("triage proposal" in u for u in taskstate.unmet(t))
+
+
+def test_a_ui_check_that_could_not_be_done_is_listed_as_not_verified_and_does_not_block(tmp_path):
+    t = _ok_task()
+    t["verify"] = "ui"
+    t["surfaces"] = "s.json"
+    t["plan_review"] = {"verdict": "pass"}
+    t["blast_radius"] = {"file": "b.md", "level": 3}
+    t["criteria"]["text"] = "AC1: the banner keeps the server reason"
+    assert any("not been verified in the browser" in u for u in taskstate.unmet(t))
+    t["criteria_checks"] = {"1": {"result": "unverified", "evidence": "no signed-in browser session", "env": ""}}
+    assert taskstate.unmet(t) == []                                                    # the UX review and the figma check are waived too: there is nothing to look at
+    assert "## Not verified" in sw.pr_body(t) and "AC1: no signed-in browser session" in sw.pr_body(t)
+    t["verify"] = "api"
+    assert any("unverified" in u for u in taskstate.unmet(t))                        # a backend criterion still has to be checked for real
+    run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
+    run("init", "PD-8", "--kind", "feature", "--verify", "ui")
+    (tmp_path / "plan.md").write_text("p")
+    run("plan-review", "--file", "plan.md", "--verdict", "pass")
+    run("approve", "--criteria", "AC1: x")
+    assert run("criteria-check", "--ac", "1", "--result", "unverified").returncode == 1   # a reason is required
+    assert run("criteria-check", "--ac", "1", "--result", "unverified", "--reason", "no signed-in browser session").returncode == 0
+
+
+def test_the_pr_body_follows_the_repos_own_template(tmp_path):
+    (tmp_path / ".github").mkdir()
+    (tmp_path / ".github" / "PULL_REQUEST_TEMPLATE.md").write_text(
+        "## Type of change\n\n- [ ] Bug fix (non-breaking)\n- [ ] New feature\n\n## Description\n\n<!-- a few sentences -->\n\n- [PD-xxxxx]\n\n## Quality Checklist\n\n"
+        "- [ ] I have performed a self-review of my own code\n- [ ] I have added tests that prove my fix is effective\n- [ ] My code follows the guidelines\n")
+    tpl = sw.repo_pr_template(tmp_path)
+    assert "Quality Checklist" in tpl
+    t = _ok_task()
+    body = sw.apply_pr_template(tpl, "PD-1", "bug", "### Cause\nthe fill sends the browser id", t)
+    assert "- [x] Bug fix" in body and "- [ ] New feature" in body                                   # only the kind of this ticket is ticked
+    assert "- [PD-1](https://degreedjira.atlassian.net/browse/PD-1)" in body and "### Cause" in body and "[PD-xxxxx]" not in body
+    assert "- [x] I have performed a self-review" in body and "- [x] I have added tests" in body       # backed by a recorded review and test
+    assert "- [ ] My code follows the guidelines" in body                                              # what only the author can attest stays unticked
+    assert body.index("## Type of change") < body.index("## Description") < body.index("## Quality Checklist")
+    assert sw.apply_pr_template("", "PD-1", "bug", "only the write-up") == "only the write-up"      # no template: the write-up stands alone

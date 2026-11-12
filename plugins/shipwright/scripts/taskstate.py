@@ -235,12 +235,15 @@ def ui_unmet(t: dict) -> list:
         c = checks.get(str(n))
         if not c:
             out.append("criterion %d has not been verified %s: %s (shipwright task criteria-check --ac %d ...)" % (n, how, item[:70], n))
+        elif c.get("result") == "unverified" and mode in ("ui", "full-stack") and (c.get("evidence") or "").strip():
+            continue                  # a browser check that could not be done (no signed-in session in a headless run), with its reason: listed as not verified in the PR, not a block
         elif c.get("result") != "pass":
             out.append("criterion %d is %s %s: %s" % (n, c.get("result"), how, item[:70]))
         elif mode in ("api", "full-stack") and not re.match(r"(https?://)?(localhost|127\.0\.0\.1|local)\b", (c.get("env") or "").lower()):
             out.append("criterion %d passed on %r, not on the local stack: a local label alone is not evidence, record the check with the request made against the local stack" % (n, (c.get("env") or "")[:40]))
-    if mode in ("ui", "full-stack") and t.get("figma") and not (t.get("design_check") or {}).get("file"):
+    no_browser = mode in ("ui", "full-stack") and bool(checks) and all((c or {}).get("result") == "unverified" for c in checks.values())
+    if mode in ("ui", "full-stack") and not no_browser and t.get("figma") and not (t.get("design_check") or {}).get("file"):
         out.append("the ticket has a Figma design, and the match has not been verified (figma-verify, then shipwright task design-check)")
-    if mode in ("ui", "full-stack") and (t.get("ux_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+    if mode in ("ui", "full-stack") and not no_browser and (t.get("ux_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         out.append("no UX review recorded (ux-critic agent, then shipwright task ux-review)")
     return out

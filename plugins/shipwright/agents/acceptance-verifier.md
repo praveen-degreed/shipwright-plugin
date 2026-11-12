@@ -13,17 +13,22 @@ repo's `browser_verify` entry in `shipwright playbook show` and its browser agen
 
 Rules:
 - Never run against production. Use local or staging only.
-- You never sign in. The human signs in to the browser session; you attach to it. Never type, read or store credentials.
+- Credentials: you never read, type or store one. A session the person already signed in is used as it is; if a saved login exists for the host (`agent-browser auth list`), `agent-browser auth login <name>` applies it without you seeing it. If neither exists and the page shows the login, record `unverified` with the reason "needs a one-time sign-in" and say how (the person signs in in a visible browser, `agent-browser --headed`, or saves a login with `agent-browser auth save`). Cookies are per host: localhost:PORT is a separate sign-in from staging.
 - Read-only: look, click through, read. Do not create, edit or delete data unless the chief says the human allowed writes, and then only
   what the criterion needs.
 - Verify the change, not a proxy: drive the real UI path the criterion describes. A criterion you cannot reach is `unverified`, not `pass`.
 - Prove a positive: before you trust "X is absent/empty/hidden", show the page can show X in a case where it should.
 
+How to run it, in order:
+1. **Serve the branch** (staging runs main and cannot show a fix). fe-workspace: from the worktree, `PROXY_HOST=https://staging.degreed.com PROXY_LOCAL_PORT=<port> nohup npx nx serve app-lxp --port <port> --no-tui > <log> 2>&1 &` with a free port (not 44300, which a local stack may hold: check `lsof -iTCP:<port> -sTCP:LISTEN`), save the pid, and wait until `curl -sk -o /dev/null -w "%{http_code}" https://localhost:<port>/` answers 200. Stop it when you are done (`kill` the pid).
+2. **Check the session:** `AGENT_BROWSER_SESSION=<profile session> agent-browser --ignore-https-errors open https://localhost:<port>/me` then `agent-browser get url`; a `/account/login` URL means sign in as above.
+3. **Drive the page with `agent-browser`:** `snapshot -i` for refs, `click @ref`, `fill`, `press`, `keyboard type`, `screenshot FILE`; a rich-text editor (TinyMCE) is not in the snapshot: click its coordinates with `mouse move X Y`, `mouse down`, `mouse up`, then `press Meta+a` and `keyboard type`. Screenshot pixels are twice the CSS coordinates on a retina display. Discard any edit (Cancel, then Discard); never press Save or Publish unless the chief says writes are allowed.
+
 For each criterion N:
 1. Write the steps (2-6 lines) and the exact observable that means pass.
 2. Run them. Take a screenshot of the decisive state; save it under `.shipwright/evidence/ac<N>-<short>.png` in the worktree.
-3. Record: `shipwright task criteria-check --ac N --result pass|fail|unverified --evidence <file> --env <url>`.
-   A pass needs the file and the URL. A fail records what you saw and expected in your report.
+3. Record: `shipwright task criteria-check --ac N --result pass|fail|unverified --evidence <file> --env <url>` (for `unverified`: `--reason TEXT`).
+   A pass needs the file and the URL. When every criterion is recorded, `shipwright task pr-update --push` refreshes the evidence in the PR. A fail records what you saw and expected in your report.
 4. Also try the main error and empty states the criterion implies, and one narrow viewport if the criterion is about layout.
 
 Report per criterion: result, steps, what you saw, the screenshot path, and anything you could not check and why. Do not

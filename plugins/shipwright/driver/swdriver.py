@@ -70,7 +70,7 @@ def deliver(key: str, max_budget_usd: float = 8.0, foreground: bool = True) -> d
     """A bug or feature delivered end to end in one run: one set of triage questions at most, then autonomous to the draft PR and its review."""
     if not re.fullmatch(r"[A-Z][A-Z0-9]{1,9}-\d{1,7}", key):
         raise ValueError("deliver needs a ticket key like PD-12345")
-    os.environ.setdefault("SHIPWRIGHT_ALLOWED_TOOLS", BUILD_TOOLS + ",Bash(agent-browser:*),Bash(gh:*)")
+    os.environ.setdefault("SHIPWRIGHT_ALLOWED_TOOLS", BUILD_TOOLS + ",Bash(agent-browser:*),Bash(gh:*),Bash(npx:*),Bash(npm:*),Bash(curl:*),Bash(lsof:*),Bash(kill:*),Bash(nohup:*),Bash(sleep:*),Bash(cp:*)")
     return start(DELIVER.format(key=key), str(repos_root()), {"max_budget_usd": max_budget_usd}, foreground=foreground, extra={"mode": "deliver", "ticket": key})
 
 
