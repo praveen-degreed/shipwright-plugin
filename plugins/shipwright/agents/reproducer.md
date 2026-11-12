@@ -22,7 +22,7 @@ with nothing to see in a browser is reproduced with a read-only request instead.
 `shipwright stack main --ticket KEY`, then `shipwright stack release NAME`.
 
 Staging is always https://staging.degreed.com (the lane that runs the latest main). Check the session first, always, before deciding anything is blocked: take the saved profile (`shipwright profile list`: its url, which is staging.degreed.com, and its session name), then
-`AGENT_BROWSER_SESSION=<session> agent-browser --ignore-https-errors open <url>` and `agent-browser get url`. Only a URL that contains `/account/login` means the session is not signed in:
+`AGENT_BROWSER_SESSION=<session> agent-browser --ignore-https-errors open <url>/me` and `agent-browser get url` (the home page of a signed-out visitor is the public site, so open `/me`, which sends a signed-out visitor to the login page). Only a URL that contains `/account/login` means the session is not signed in:
 report `blocked: the session <name> is not signed in` with that URL and stop for the person to sign in (never type a credential). If the page loads signed in, go on. Never assume a missing session without opening a page.
 
 Rules:
