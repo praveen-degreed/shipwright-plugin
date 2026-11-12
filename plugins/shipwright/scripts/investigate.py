@@ -2,7 +2,7 @@
 final proposal (findings, bug proposal, solution proposal). Stdlib only, no model calls.
 
     shipwright checkout NAME [--asof DATE]    a checkout rewound to a date, for replaying an old ticket (nothing later exists in it)
-    shipwright checkout NAME [--fresh]        a read-only checkout of origin/main under $SHIPWRIGHT_HOME/checkouts (local clone if there is one, else `gh repo clone`)
+    shipwright checkout NAME [--fresh]        a read-only worktree of your own clone at the fetched origin/main under $SHIPWRIGHT_HOME/checkouts (no copy; else a shallow `gh repo clone`)
     shipwright checkout search TERM           repos in the degreed org whose name or description matches (read-only)
     shipwright lookup suspects FILES [--days 60] [--terms a,b]   the recent changes to those files (most bugs are recent changes), terms ranked higher
     shipwright lookup commit COMMIT [--repo PATH]        why and by whom a commit was made, and the files it changed
@@ -31,12 +31,7 @@ REGISTRY = {  # what each known repo is for, so an investigation can pick where 
     "degreed-dbt": "Snowflake dbt models for reports and BI (models/rpt, models/bi)",
     "degreed-data-science": "data science, ETL and infra",
 }
-SOURCES_REQUIRED = ("code", "git history", "release or deploy", "observability logs", "production data", "route trace")
 CODE_REPOS = ("Degreed", "fe-workspace", "degreed-coach-builder", "degreed-assistant")  # every one is considered: read it, or say why not
-DATE_KINDS = ("commit", "release", "deploy", "ticket")
-CONFIDENCE = ("high", "medium", "low")
-LAYERS = ("origin", "upstream", "downstream", "guard", "data")  # where an option changes things relative to where the wrong value/state is produced
-CITE = re.compile(r"[\w./-]+\.\w{1,5}:\d+")
 
 
 def home() -> Path:
@@ -48,18 +43,32 @@ def _run(cmd, cwd=None, run=subprocess.run, timeout=600):
 
 
 # ---------------------------------------------------------------- checkouts
+def _fresh_ref(src: Path, run=subprocess.run) -> tuple:
+    """(ref, note): the clone's origin/main after a fetch; a failed fetch is said out loud, never hidden."""
+    note = ""
+    if _run(["git", "remote", "get-url", "origin"], cwd=src, run=run).returncode == 0:
+        f = _run(["git", "fetch", "--quiet", "origin"], cwd=src, run=run, timeout=600)
+        note = "" if f.returncode == 0 else " (the fetch failed: main may be stale)"
+    ref = next((x for x in ("refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "HEAD")
+                if _run(["git", "rev-parse", "--verify", "--quiet", x], cwd=src, run=run).returncode == 0), "HEAD")
+    return ref, note
+
+
 def checkout(name: str, base: Path = None, dest_root: Path = None, fresh: bool = False, run=subprocess.run, asof: str = "") -> dict:
-    """A read-only checkout of origin/main. The user's own clone is never modified (no fetch, no checkout there)."""
+    """A read-only detached worktree of the person's own clone at the freshly fetched origin/main: no copy of the repo, never stale, shared objects. The fetch only moves
+    remote-tracking refs; the clone's own branch and files are not touched. With no local clone it falls back to a shallow GitHub clone with pushing disabled."""
     if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
         raise ValueError("not a repo name: %r" % name)
     base = base or Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
     if asof and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", asof):
         raise ValueError("--asof needs a date like 2026-10-01")
     dest = (dest_root or home() / "checkouts") / (name + ("@" + asof if asof else ""))
+    src = base / name
     if dest.exists() and fresh:
         import shutil
-        shutil.rmtree(dest)
-    src = base / name
+        if (dest / ".git").is_file() and (src / ".git").exists():       # a worktree of the clone: unregister it, then it can be re-made
+            _run(["git", "-C", str(src), "worktree", "remove", "--force", str(dest)], run=run)
+        shutil.rmtree(dest, ignore_errors=True)
     if not dest.exists() and asof:
         # a replay: only history up to the date is copied (no later commits, branches or tags exist in the checkout to be read)
         if not (src / ".git").exists():
@@ -83,21 +92,21 @@ def checkout(name: str, base: Path = None, dest_root: Path = None, fresh: bool =
     elif not dest.exists():
         dest.parent.mkdir(parents=True, exist_ok=True)
         if (src / ".git").exists():
-            r = _run(["git", "clone", "--local", "--no-checkout", "--quiet", str(src), str(dest)], run=run)
+            ref, note = _fresh_ref(src, run)
+            r = _run(["git", "-C", str(src), "worktree", "add", "--detach", "--quiet", str(dest), ref], run=run, timeout=1800)
             if r.returncode:
-                raise ValueError("could not copy %s: %s" % (src, r.stderr.strip()[:200]))
-            ref = next((x for x in ("refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "HEAD")
-                        if _run(["git", "rev-parse", "--verify", "--quiet", x], cwd=src, run=run).returncode == 0), "HEAD")
-            _run(["git", "fetch", "--quiet", str(src), "%s:refs/heads/investigate-main" % ref], cwd=dest, run=run)
-            _run(["git", "checkout", "--quiet", "investigate-main"], cwd=dest, run=run)
-            _run(["git", "remote", "remove", "origin"], cwd=dest, run=run)
-            source = "local clone %s (its %s; not refreshed from GitHub, pass --fresh to re-copy)" % (src, ref)
+                raise ValueError("could not make a read-only worktree of %s: %s" % (src, r.stderr.strip()[:200]))
+            source = "read-only worktree of your clone %s at %s%s" % (src, ref, note)
         else:
             r = _run(["gh", "repo", "clone", "%s/%s" % (ORG, name), str(dest), "--", "--depth", "1", "-q"], run=run)
             if r.returncode:
                 raise ValueError("no local clone of %s and `gh repo clone %s/%s` failed: %s" % (name, ORG, name, (r.stderr or r.stdout).strip()[:200]))
             _run(["git", "remote", "set-url", "--push", "origin", "/dev/null"], cwd=dest, run=run)
             source = "gh repo clone %s/%s (shallow, read-only, push disabled)" % (ORG, name)
+    elif (dest / ".git").is_file() and (src / ".git").exists():
+        ref, note = _fresh_ref(src, run)                                  # an existing worktree is moved to the latest main, so it is never stale
+        r = _run(["git", "-C", str(dest), "checkout", "--quiet", "--detach", ref], run=run)
+        source = "existing worktree updated to %s%s" % (ref, note) if r.returncode == 0 else "existing worktree (could not move it to %s: %s)" % (ref, r.stderr.strip()[:120])
     else:
         source = "existing checkout"
     sha = _run(["git", "log", "-1", "--format=%h %cs"], cwd=dest, run=run).stdout.strip()
@@ -204,169 +213,6 @@ def _refs(items, where, roots, check_ref) -> list:
             p.append("%s: a reference must be an object with repo, path and line" % where)
             continue
         p += check_ref(r, roots, where)
-    return p
-
-
-LIVE_STATUS = ("alive", "legacy", "unreachable", "unknown")
-
-
-def lint_liveness(bug: dict) -> list:
-    """Code found is not code in use. For the origin and every place the bug is named, say whether it is really reached: statically (who calls it, which route, which
-    screen, which flag) and at run time (traffic in an environment, or why it could not be checked). Legacy or unreachable code needs a note on why the bug still matters."""
-    p, entries = [], bug.get("liveness")
-    if not isinstance(entries, list) or not entries:
-        return ["bug.liveness is missing: for the origin and each place in bug.where, say whether the code is really in use (static: callers, route, screen or flag; runtime: traffic in an "
-                "environment or why it could not be checked): status alive|legacy|unreachable|unknown"]
-    seen = {e.get("path") for e in entries if isinstance(e, dict)}
-    for where in [(bug.get("origin") or {}).get("path")] + [w.get("path") for w in (bug.get("where") or []) if isinstance(w, dict)]:
-        if where and where not in seen:
-            p.append("bug.liveness has no entry for %s: is it really in use?" % where)
-    for i, e in enumerate(entries):
-        if not isinstance(e, dict):
-            p.append("bug.liveness %d must be an object" % i)
-            continue
-        w = "bug.liveness %d (%s)" % (i, e.get("path", "?"))
-        if e.get("status") not in LIVE_STATUS:
-            p.append("%s: status must be %s" % (w, "|".join(LIVE_STATUS)))
-        for k in ("static", "runtime"):
-            if not (e.get(k) or "").strip():
-                p.append("%s: say what you checked in %s (or why it could not be checked)" % (w, k))
-        if e.get("status") in ("legacy", "unreachable") and not (e.get("note") or "").strip():
-            p.append("%s: legacy or unreachable code needs a note on why the bug or the fix still matters" % w)
-    return p
-
-
-def lint_proposal(r: dict, roots: dict, check_ref) -> list:
-    """Everything that stops a proposal from being handed to the human. Empty means it may go."""
-    p = []
-    if not isinstance(r, dict):
-        return ["the proposal must be a JSON object"]
-    for f in ("ticket", "summary"):
-        if not r.get(f):
-            p.append("missing %r" % f)
-    findings = r.get("findings") or []
-    if not findings:
-        p.append("no findings")
-    for i, f in enumerate(findings):
-        hs = f.get("how_sure")
-        if not isinstance(hs, int) or not 1 <= hs <= 5:
-            p.append("finding %d: how_sure must be 1 to 5" % i)
-            continue
-        if not f.get("text"):
-            p.append("finding %d has no text" % i)
-        if hs >= 2 and not f.get("evidence"):
-            p.append("finding %d claims more than 'said so' but cites no evidence" % i)
-        p += _refs(f.get("evidence"), "finding %d" % i, roots, check_ref)
-    # evidence sources: every kind of source named, checked or not, and a reason when not
-    src = {s.get("name"): s for s in r.get("evidence_sources") or [] if isinstance(s, dict)}
-    for need in SOURCES_REQUIRED:
-        s = src.get(need)
-        if not s:
-            p.append("evidence_sources must say whether %r was checked" % need)
-        elif s.get("status") not in ("checked", "not_checked") or not (s.get("note") or "").strip():
-            p.append("evidence source %r needs status checked|not_checked and a note (for not_checked: why, and what was tried)" % need)
-    # dates: commit, release and deploy are different things
-    dates = r.get("dates") or []
-    for d in dates:
-        if d.get("kind") not in DATE_KINDS:
-            p.append("date %r needs kind commit|release|deploy|ticket" % d.get("what"))
-        if d.get("kind") == "deploy" and not (d.get("evidence") or "").strip():
-            p.append("a deploy date needs the evidence it came from (a release note or a deploy record), not a commit or tag date")
-    seen = {c.get("name"): c for c in r.get("repos_considered") or [] if isinstance(c, dict)}
-    for name in CODE_REPOS:
-        c = seen.get(name)
-        if not c:
-            p.append("repos_considered must say whether %s was read (the request often crosses UI, .NET and Python: shipwright trace shows which sides)" % name)
-        elif c.get("status") not in ("read", "not_read") or not (c.get("note") or "").strip():
-            p.append("repos_considered %s needs status read|not_read and a note (for not_read: why it cannot be on this path)" % name)
-    bug = r.get("bug") or {}
-    if not bug.get("what") or not bug.get("cause"):
-        p.append("bug needs 'what' and 'cause'")
-    if bug.get("confidence") not in CONFIDENCE:
-        p.append("bug.confidence must be high, medium or low")
-    if bug.get("confidence") == "high" and not any(isinstance(f.get("how_sure"), int) and f["how_sure"] >= 4 for f in findings):
-        p.append("bug confidence is high but no finding is stronger than 'pointed at the line' plus reasoning (needs 'ran it' or 'reproduced')")
-    if bug.get("cause") and not bug.get("competing_explanations"):
-        p.append("a cause is claimed with no competing explanation considered")
-    p += _refs(bug.get("where"), "bug.where", roots, check_ref)
-    if not bug.get("where"):
-        p.append("bug.where must name where the bug is (repo, path, line)")
-    org = bug.get("origin") or {}
-    if not org.get("path") or not (org.get("why") or "").strip():
-        p.append("bug.origin must name the first place the wrong value or state is produced (repo, path, line, and why it is the first place): the code that calculates it, not where it shows up")
-    else:
-        p += _refs([org], "bug.origin", roots, check_ref)
-    p += lint_liveness(bug)
-    reg = bug.get("regression") or {}
-    if not isinstance(reg.get("is_regression"), bool):
-        p.append("bug.regression.is_regression must be true or false: most bugs are caused by a recent change, so say whether one did (shipwright lookup suspects FILES shows the "
-                 "last 60 days of changes to the origin files; the scout brief lists them too)")
-    elif not reg["is_regression"] and not (reg.get("checked") or "").strip():
-        p.append("not a regression? say what recent history you examined (window and commits) and why none of it explains the bug: bug.regression.checked")
-    if reg.get("is_regression"):
-        if not reg.get("commit") or not (reg.get("previous_behaviour") or "").strip() or not (reg.get("intent") or "").strip():
-            p.append("a regression needs the culprit commit, what the code did before (shipwright lookup before COMMIT FILE) and what that commit was meant to fix: "
-                     "read its message and body (shipwright lookup commit COMMIT), and fix without undoing that intent")
-        has_release = any(d.get("kind") in ("release", "deploy") for d in dates) or (src.get("release or deploy") or {}).get("status") == "not_checked"
-        if not has_release:
-            p.append("a regression needs a release or deploy date, or the release/deploy source marked not_checked with why")
-    # a scan of what else is wrong on the same code path
-    fm = r.get("failure_modes") or []
-    if not fm and not (r.get("failure_scan_note") or "").strip():
-        p.append("no failure-mode scan: list what else can go wrong on this code path (errors, timeouts, lost writes), or say in failure_scan_note what was scanned and found clean")
-    for i, f in enumerate(fm):
-        if f.get("status") not in ("confirmed", "possible", "ruled_out") or not f.get("text"):
-            p.append("failure mode %d needs text and status confirmed|possible|ruled_out" % i)
-        p += _refs(f.get("evidence"), "failure mode %d" % i, roots, check_ref)
-    # the solution: options, not one idea
-    sol = r.get("solution") or {}
-    opts = sol.get("options") or []
-    if len(opts) < 2:
-        p.append("a solution proposal needs at least two options with trade-offs")
-    names = []
-    for i, o in enumerate(opts):
-        for f in ("name", "summary", "trade_offs", "risks", "first_test"):
-            if not (o.get(f) or "").strip():
-                p.append("option %d is missing %r" % (i, f))
-        names.append(o.get("name"))
-        p += _refs(o.get("where"), "option %d" % i, roots, check_ref)
-    if opts and sol.get("recommended") not in names:
-        p.append("solution.recommended must name one of the options")
-    for o in opts:
-        if o.get("layer") not in LAYERS:
-            p.append("option %r needs layer %s: origin = changes the code that produces the wrong value or state; upstream = a producer before it; "
-                     "downstream = a consumer or report compensating; guard = a check, clamp, retry or fallback that hides it; data = correcting stored data" % (o.get("name"), "|".join(LAYERS)))
-    rec0 = next((o for o in opts if o.get("name") == sol.get("recommended")), None)
-    if rec0 and rec0.get("layer") in ("downstream", "guard", "data") and not CITE.search((sol.get("why") or "") + " " + (rec0.get("why_layer") or "")):
-        p.append("the recommended option changes the %s layer, not the origin: fix where the wrong value is produced, unless you cite file:line showing the origin cannot be changed or "
-                 "that the state it would handle is legitimate (put the citation in solution.why or the option's why_layer)" % rec0.get("layer"))
-    for i, o in enumerate(opts):
-        if o.get("name") != sol.get("recommended") and not (o.get("why_not") or "").strip():
-            p.append("option %r is not recommended: say why not (why_not), especially a restore option, so the human can see it was weighed" % o.get("name"))
-    if reg.get("is_regression") and opts:
-        restoring = [o for o in opts if o.get("restores_previous")]
-        if not restoring:
-            p.append("this is a regression: one option must restore the previous behaviour (restores_previous: true), so the human can compare it with a new design")
-        for o in restoring:
-            if not (o.get("reintroduces") or "").strip():
-                p.append("option %r restores the previous behaviour: say in 'reintroduces' how it avoids bringing back what the culprit commit was meant to fix" % o.get("name"))
-            if not re.search(r"\b[0-9a-f]{7,40}\b", o.get("restores") or ""):
-                p.append("option %r says it restores the previous behaviour but its 'restores' text names no commit: say which earlier code it re-applies, by commit "
-                         "(shipwright lookup before COMMIT FILE shows it). Adding a new mechanism is not restoring the old one" % o.get("name"))
-    # burden of proof: do not recommend against putting back known-good behaviour on a hunch
-    if reg.get("is_regression") and opts and sol.get("recommended") in names:
-        rec = next((o for o in opts if o.get("name") == sol.get("recommended")), {})
-        if not rec.get("restores_previous"):
-            for o in opts:
-                if o.get("restores_previous") and not re.search(r"[\w./-]+\.\w{1,5}:\d+", o.get("why_not") or ""):
-                    p.append("this is a regression and you recommend something other than restoring the previous behaviour: the restore option %r must say why not with a "
-                             "specific citation (file:line) of what would break, not a general risk" % o.get("name"))
-    # what is left for the human: only what could not be found, and what was tried
-    for i, q in enumerate(r.get("open_items") or []):
-        if not (q.get("question") or "").strip() or not (q.get("needs") or "").strip():
-            p.append("open item %d needs a question and who or what can answer it" % i)
-        if not q.get("tried"):
-            p.append("open item %d lists nothing that was tried: look it up first (checkout, history, release, logs), ask only what that could not answer" % i)
     return p
 
 
@@ -522,46 +368,6 @@ def render_change(r: dict) -> str:
     return "\n".join(L) + "\n"
 
 
-def render(r: dict) -> str:
-    L = ["# %s: findings, bug proposal and solution proposal" % r.get("ticket"), "", r.get("summary", ""), ""]
-    L += ["## Findings"]
-    sure = {1: "said so", 2: "pointed at the line", 3: "showed it", 4: "ran it", 5: "reproduced"}
-    for f in r.get("findings") or []:
-        ev = ", ".join("%s:%s%s" % (e.get("repo"), e.get("path"), ":%s" % e["line"] if e.get("line") else "") for e in f.get("evidence") or [])
-        L.append("- (%s) %s%s" % (sure.get(f.get("how_sure"), "?"), f.get("text"), " [%s]" % ev if ev else ""))
-    L += ["", "### Evidence sources"] + ["- %s: **%s**, %s" % (s.get("name"), s.get("status"), s.get("note")) for s in r.get("evidence_sources") or []]
-    if r.get("repos_considered"):
-        L += ["", "### Repos considered"] + ["- %s: **%s**, %s" % (c.get("name"), c.get("status"), c.get("note")) for c in r["repos_considered"]]
-    if r.get("dates"):
-        L += ["", "### Dates"] + ["- %s: %s (%s)%s" % (d.get("what"), d.get("date"), d.get("kind"), ", " + d["evidence"] if d.get("evidence") else "") for d in r["dates"]]
-    b = r.get("bug") or {}
-    L += ["", "## Bug proposal", "", "**What:** %s" % b.get("what"), "", "**Cause (%s confidence):** %s" % (b.get("confidence"), b.get("cause"))]
-    L += ["", "**Where:**"] + ["- %s:%s%s %s" % (w.get("repo"), w.get("path"), ":%s" % w["line"] if w.get("line") else "", w.get("role", "")) for w in b.get("where") or []]
-    if b.get("competing_explanations"):
-        L += ["", "**Competing explanations:**"] + ["- %s" % c for c in b["competing_explanations"]]
-    reg = b.get("regression") or {}
-    if reg.get("is_regression"):
-        L += ["", "**Regression** since `%s`. Before: %s" % (reg.get("commit"), reg.get("previous_behaviour"))]
-    if b.get("impact"):
-        L += ["", "**Impact:** %s" % b["impact"]]
-    L += ["", "**Failure modes on the same path:**"] + (["- [%s] %s" % (f.get("status"), f.get("text")) for f in r.get("failure_modes") or []] or ["- " + (r.get("failure_scan_note") or "")])
-    s = r.get("solution") or {}
-    L += ["", "## Solution proposal", "", "Recommended: **%s**. %s" % (s.get("recommended"), s.get("why", ""))]
-    for o in s.get("options") or []:
-        L += ["", "### Option: %s%s" % (o.get("name"), " (restores the previous behaviour: %s)" % o.get("restores", "") if o.get("restores_previous") else ""), o.get("summary", ""),
-              "- Trade-offs: %s" % o.get("trade_offs"), "- Risks: %s" % o.get("risks"), "- First test: %s" % o.get("first_test")]
-        if o.get("why_not"):
-            L.append("- Why not recommended: %s" % o["why_not"])
-        for w in o.get("where") or []:
-            L.append("- Where: %s:%s%s" % (w.get("repo"), w.get("path"), ":%s" % w["line"] if w.get("line") else ""))
-    if s.get("decisions_for_human"):
-        L += ["", "### Decisions for you"] + ["- %s" % d for d in s["decisions_for_human"]]
-    L += ["", "## Open items (could not be found out without a person)"]
-    L += ["- %s (needs: %s; tried: %s)" % (q.get("question"), q.get("needs"), "; ".join(q.get("tried") or [])) for q in r.get("open_items") or []] or ["- none"]
-    return "\n".join(L) + "\n"
-
-
-# ---------------------------------------------------------------- command line
 def main(a: list, check_ref, find_repos, lint_surfaces=None) -> int:
     def arg(flag, default=None):
         return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
@@ -610,15 +416,14 @@ def main(a: list, check_ref, find_repos, lint_surfaces=None) -> int:
             roots.setdefault(d.name, str(d))
         for n, pth in find_repos().items():
             roots.setdefault(n, pth)
-        if isinstance(r, dict) and r.get("kind") == "change":
-            p = lint_change(r, roots, check_ref, lint_surfaces or (lambda *_: []))
-        else:
-            p = lint_proposal(r, roots, check_ref)
+        if not (isinstance(r, dict) and r.get("kind") == "change"):
+            raise ValueError("only a change proposal (kind: change) is checked here: a bug is triaged with the triage skill, which writes plain markdown")
+        p = lint_change(r, roots, check_ref, lint_surfaces or (lambda *_: []))
         if p:
             print("proposal not accepted:\n- " + "\n- ".join(p), file=sys.stderr)
             return 1
         out = f.with_suffix(".md")
-        out.write_text(render_change(r) if r.get("kind") == "change" else render(r))
+        out.write_text(render_change(r))
         print("proposal accepted; written %s" % out)
         return 0
     print("usage: shipwright checkout|lookup|proposal ...", file=sys.stderr)

@@ -303,8 +303,7 @@ def test_ui_task_needs_every_criterion_verified_and_a_ux_review():
     t["surfaces"] = "s.json"
     t["plan_review"] = {"verdict": "pass"}
     t["criteria"]["text"] = "AC1: the chip shows\nAC2: the error is clear"
-    assert taskstate.phase(t)[0] == "access"  # arranged before anything is built
-    t["access"] = {"confirmed_by": "Pat", "env": "http://localhost:4200"}
+    assert not any("access" in x for x in taskstate.unmet(t))   # no access question: the person running it, on their own machine
     assert len([x for x in taskstate.unmet(t) if "browser" in x]) == 2 and any("UX review" in x for x in taskstate.unmet(t))
     assert taskstate.phase(t)[0] == "verify-ui"
     t["criteria_checks"] = {"1": {"result": "pass"}, "2": {"result": "fail"}}
@@ -350,7 +349,7 @@ def test_ui_agents_exist_with_the_safety_rules():
     assert "VERDICT: pass" in u and "WCAG" in u and "blocking" in u and "Figma" in u
 
 
-def test_pr_refuses_until_done_named_and_ticket_titled(tmp_path):
+def test_pr_opens_once_only_the_review_is_open_and_needs_a_person_and_a_ticket_title(tmp_path):
     t = _ok_task()
     calls = []
 
@@ -358,9 +357,12 @@ def test_pr_refuses_until_done_named_and_ticket_titled(tmp_path):
         calls.append(cmd[:3])
         return subprocess.CompletedProcess(cmd, 0, stdout="feat/x\n" if "rev-parse" in cmd else "https://pr/1", stderr="")
 
-    with pytest.raises(ValueError):
-        sw.open_draft_pr(t, tmp_path, "Pat", "PD-1: x", run=fake)  # not done
-    t["status"] = "done"
+    t["gates"] = {"unit": {"exit": 1}}
+    with pytest.raises(ValueError, match="only the review may be open"):
+        sw.open_draft_pr(t, tmp_path, "Pat", "PD-1: x", run=fake)  # a failing gate is not a review: not ready
+    t["gates"] = {"unit": {"exit": 0}}
+    t["review"] = {}
+    assert taskstate.unmet(t)                                                                  # only the review is open, so the PR may open and the review runs on it
     with pytest.raises(ValueError):
         sw.open_draft_pr(t, tmp_path, "", "PD-1: x", run=fake)
     with pytest.raises(ValueError):
@@ -371,7 +373,6 @@ def test_pr_refuses_until_done_named_and_ticket_titled(tmp_path):
 
 def test_pr_refuses_protected_branch(tmp_path):
     t = _ok_task()
-    t["status"] = "done"
     fake = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, stdout="main\n", stderr="")  # noqa: E731
     with pytest.raises(ValueError):
         sw.open_draft_pr(t, tmp_path, "Pat", "PD-1: x", run=fake)
@@ -453,66 +454,6 @@ def test_task_triage_rejects_needs_data_and_wrong_ticket(tmp_path):
     assert run("triage", str(r)).returncode == 1
     r.write_text(json.dumps({"ticket": "PD-9", "verdict": "reproduced"}))
     assert run("triage", str(r)).returncode == 0
-
-
-def _research(tmp_path):
-    (tmp_path / "a.py").write_text("x\n")
-    good = {"ticket": "PD-1", "summary": "s", "current": [{"repo": "r", "path": "a.py", "line": 1, "what": "util"}],
-            "candidates": [
-                {"name": "ours", "kind": "existing", "fit": "f", "risks": "r", "validation": {"method": "code_read", "how_sure": 3}},
-                {"name": "lib", "kind": "open_source", "source": "https://x.dev", "license_or_price": "MIT", "version_or_release": "2.1 (2026-09)",
-                 "fit": "f", "risks": "r", "validation": {"method": "spike", "how_sure": 4}}],
-            "recommendation": {"choice": "lib", "reason": "why", "needs_human_approval": True}, "not_checked": ["perf"]}
-    return good, {"r": tmp_path}
-
-
-def test_research_good_report_passes(tmp_path):
-    good, roots = _research(tmp_path)
-    assert sw.lint_research(good, roots) == []
-
-
-def test_research_rejects_weak_reports(tmp_path):
-    good, roots = _research(tmp_path)
-    import copy
-    for mutate, needle in [
-        (lambda r: r.update(current=[]), "current"),
-        (lambda r: r["current"][0].update(path="nope.py"), "does not exist"),
-        (lambda r: r.update(candidates=r["candidates"][:1]), "at least two"),
-        (lambda r: r["candidates"][1].update(source="http://x"), "https"),
-        (lambda r: r["candidates"][1].pop("license_or_price"), "license"),
-        (lambda r: r["candidates"][1]["validation"].update(method="docs", how_sure=4), "docs alone"),
-        (lambda r: r["recommendation"].update(needs_human_approval=False), "approval"),
-        (lambda r: r["recommendation"].update(choice="zzz"), "name one"),
-        (lambda r: r["candidates"][1].update(kind="paid"), "cost_note"),
-        (lambda r: r.pop("not_checked"), "not checked"),
-        (lambda r: r["candidates"][1].update(notes="/nope/n.md"), "notes file"),
-    ]:
-        r = copy.deepcopy(good)
-        mutate(r)
-        assert any(needle in x for x in sw.lint_research(r, roots)), needle
-
-
-def test_research_is_opt_in(tmp_path):
-    t = taskstate.new_task("PD-1", "feature", [], {})
-    assert taskstate.phase(t)[0] == "plan"  # routine feature: no research
-    assert not any("research" in x for x in taskstate.unmet(t))
-    t = taskstate.new_task("PD-1", "feature", [], {}, research_needed=True)
-    assert taskstate.phase(t)[0] == "research"
-    ev = {"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / "src/a.py")}}
-    taskstate.save(tmp_path, t)
-    assert "research" in scope_hook.decide(ev)["hookSpecificOutput"]["permissionDecisionReason"]
-    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
-    assert run("skip-research").returncode == 1
-    assert run("skip-research", "--by", "Pat", "--reason", "tiny").returncode == 0
-    assert taskstate.phase(taskstate.find_task(tmp_path)[1])[0] == "plan"
-
-
-def test_needs_research_flips_it_on_mid_task(tmp_path):
-    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
-    run("init", "PD-2", "--kind", "feature")
-    assert "phase: plan" in run("show").stdout
-    run("needs-research")
-    assert "phase: research" in run("show").stdout
 
 
 def _cli(tmp_path, *a, env=None):
@@ -622,7 +563,7 @@ def test_task_init_loads_playbook_gates_and_pr_title_rule(tmp_path):
     assert "playbook degreed-assistant" in out.stdout and t["playbook"] == "degreed-assistant"
     assert "test" in t["gate_cmds"] and "test-file" not in t["gate_cmds"]  # a single-file command is not an automatic gate
     t["status"] = "done"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError):                                                                  # the title must start with the ticket key
         sw.open_draft_pr(t, repo, "Pat", "fix the thing", run=lambda c, **k: subprocess.CompletedProcess(c, 0, stdout="feat\n", stderr=""))
     assert "degreed-assistant" in _cli(repo, "playbook", "show").stdout
 
@@ -660,14 +601,10 @@ def test_backend_task_is_verified_with_api_requests_and_needs_no_ux_review():
     t["surfaces"] = "s.json"
     t["plan_review"] = {"verdict": "pass"}
     t["criteria"]["text"] = "AC1: a 101-char topic returns 400"
-    assert taskstate.phase(t)[0] == "access"
-    t["access"] = {"confirmed_by": "Pat", "env": "https://staging"}
-    assert any("tested on the local stack before the PR" in x for x in taskstate.unmet(t))      # a backend change is tested locally; staging alone is not enough
-    t["access"] = {"confirmed_by": "Pat", "env": "local"}
     assert taskstate.phase(t)[0] == "verify-api" and "api-verifier" in taskstate.phase(t)[1]
-    assert not any("UX" in x or "local stack" in x for x in taskstate.unmet(t))
+    assert not any("UX" in x for x in taskstate.unmet(t))
     t["criteria_checks"] = {"1": {"result": "pass", "env": "https://staging"}}
-    assert any("not on the local stack" in x for x in taskstate.unmet(t))   # the access label says local, the check was made elsewhere
+    assert any("not on the local stack" in x for x in taskstate.unmet(t))   # the check must be made on the local stack
     t["criteria_checks"] = {"1": {"result": "pass", "env": "http://localhost:5000"}}
     t["blast_radius"] = {"file": "b.md", "level": 3}
     assert taskstate.unmet(t) == []
@@ -683,19 +620,16 @@ def test_access_is_arranged_by_a_named_human_without_credentials_or_production(t
     assert taskstate.find_task(tmp_path)[1]["access"]["confirmed_by"] == "Pat"
 
 
-def test_edits_are_refused_until_access_is_arranged_and_skip_is_the_humans(tmp_path):
+def test_edits_are_not_held_up_by_an_access_question(tmp_path):
     _cli(tmp_path, "task", "init", "PD-4", "--kind", "feature", "--verify", "api")
     (tmp_path / "plan.md").write_text("plan")
     _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass")
-    _cli(tmp_path, "task", "approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: x")
+    _cli(tmp_path, "task", "approve", "--criteria", "AC1: x")
     root, tt = taskstate.find_task(tmp_path)
     tt["surfaces"] = "s.json"
     taskstate.save(root, tt)
     ev = {"cwd": str(tmp_path), "tool_input": {"file_path": str(tmp_path / "src/a.py")}}
-    assert "access phase" in scope_hook.decide(ev)["hookSpecificOutput"]["permissionDecisionReason"]
-    assert _cli(tmp_path, "task", "skip-verify", "--reason", "x").returncode == 1
-    assert _cli(tmp_path, "task", "skip-verify", "--by", "Pat", "--reason", "copy change").returncode == 0
-    assert scope_hook.decide(ev) is None
+    assert scope_hook.decide(ev) is None                                                          # plan recorded, so the build is not held for an access answer
 
 
 def test_playbooks_set_the_verification_mode_per_repo():
@@ -994,19 +928,17 @@ def test_test_author_exists_and_the_chief_uses_the_repos_own_skills():
 
 # ---- design verification
 def test_design_compare_numbers_colours_tolerance_and_missing():
-    exp = {"components": [{"id": "btn", "props": {"font-size": "14px", "padding-left": "16px", "background-color": "#1a73e8", "font-family": "Inter, sans-serif"}, "max_pixel_diff_pct": 1.0},
+    exp = {"components": [{"id": "btn", "props": {"font-size": "14px", "padding-left": "16px", "background-color": "#1a73e8", "font-family": "Inter, sans-serif"}},
                           {"id": "card", "props": {"border-radius": "8px"}}]}
     act = {"environment": {"url": "http://localhost:4200", "viewport": "1440x900"},
-           "components": [{"id": "btn", "props": {"font-size": "14px", "padding-left": "16.5px", "background-color": "rgb(26, 115, 232)", "font-family": '"Inter", Arial'}, "pixel_diff_pct": 0.4}]}
+           "components": [{"id": "btn", "props": {"font-size": "14px", "padding-left": "16.5px", "background-color": "rgb(26, 115, 232)", "font-family": '"Inter", Arial'}}]}
     rep = sw.design_compare(exp, act, tol_px=1.0)
-    assert rep["summary"] == {"checked": 5, "failed": 1} and rep["missing_components"] == ["card"]  # only the missing component fails
+    assert rep["summary"] == {"checked": 4, "failed": 1} and rep["missing_components"] == ["card"]  # only the missing component fails
     assert sw.design_compare(exp, act, tol_px=0.25)["summary"]["failed"] == 2  # 0.5px off is a mismatch under a tighter tolerance
     act["components"][0]["props"]["background-color"] = "#1a73e9"
     assert any(r["property"] == "background-color" and not r["ok"] for r in sw.design_compare(exp, act)["results"])
     act["components"][0]["props"].pop("font-size")
     assert any(r["property"] == "font-size" and not r["ok"] for r in sw.design_compare(exp, act)["results"])  # no value reported is a failure
-    act["components"][0]["pixel_diff_pct"] = 3.0
-    assert any(r["property"] == "pixel_diff_pct" and not r["ok"] for r in sw.design_compare(exp, act)["results"])
 
 
 def test_color_parsing_forms_agree():
@@ -1117,7 +1049,7 @@ def test_playbooks_list_impact_commands_and_flag_inferred_ones():
     for r in ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant"):
         pb = json.loads((ROOT / "plugins" / "shipwright" / "playbooks" / ("%s.json" % r)).read_text())
         assert pb["impact"] and all("cmd" in i and "inferred" in i for i in pb["impact"]), r
-    assert "pr-update" in (ROOT / "plugins" / "shipwright" / "skills" / "pr-update" / "SKILL.md").read_text()
+    assert "pr-update" in (ROOT / "plugins" / "shipwright" / "skills" / "pr-review" / "SKILL.md").read_text()      # the PR evidence is refreshed as part of the shared PR step
 
 
 def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
@@ -1145,9 +1077,7 @@ def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
     assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: the limit is enforced").returncode == 1  # refused: no plan review yet
     assert run("plan-review", "--file", "plan.md", "--verdict", "pass").returncode == 0
     assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: the limit is enforced", "--scope", "backend/*", "--scope", "t.py").returncode == 0
-    assert phase() == "access"
-    assert run("access", "--by", "Pat", "--env", "http://localhost:8000", "--profile", "local").returncode == 0
-    assert phase() == "test-first"
+    assert phase() == "test-first"                                                              # no access phase in between
     assert run("repro-test", "t.py", "--run", "true").returncode == 1 and phase() == "test-first"  # a passing test proves nothing
     assert run("repro-test", "t.py", "--run", "false").returncode == 0 and phase() == "implement"
     assert run("gates").returncode == 0 and phase() == "verify-api"
@@ -1158,7 +1088,7 @@ def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
     assert run("review", "--verdict", "pass").returncode == 0 and phase() == "finish"
     assert run("done").returncode == 0 and phase() == "handoff"
     t = taskstate.find_task(repo)[1]
-    assert t["status"] == "done" and t["access"]["confirmed_by"] == "Pat" and t["criteria"]["approved_by"] == "Pat"
+    assert t["status"] == "done" and t["criteria"]["approved_by"] == "Pat"
 
 
 def test_task_init_refuses_a_flag_as_the_ticket_key(tmp_path):
@@ -1215,7 +1145,6 @@ def test_small_tier_is_the_humans_call_and_drops_only_the_plan_review(tmp_path):
     assert t["tier"] == "small" and t["tier_set_by"] == "Pat"
     assert not any("plan has not been reviewed" in x for x in taskstate.unmet(t))
     assert any("surface map" in x for x in taskstate.unmet(t)) and any("blast-radius" in x for x in taskstate.unmet(t))  # everything else still applies
-    assert any("access" in x for x in taskstate.unmet(t))
     assert run("tier", "--tier", "standard").returncode == 0  # going back to full verification needs no justification
 
 
@@ -1261,6 +1190,7 @@ def test_other_prompts_do_not_start_a_delivery(tmp_path, monkeypatch):
     assert _hint("run `shipwright task show` and tell me the phase", tmp_path) is None  # a CLI command is not a request
     assert _hint("look at plugins/shipwright/scripts", tmp_path) is None  # a path is not a request
     assert _hint("/shipwright:ship PD-1", tmp_path) is None  # the skill itself is already starting
+    assert _hint("lets fix the shipwright plugin issues", tmp_path) is None  # talking about the plugin is not a request to deliver
 
 
 def test_a_driver_run_never_starts_a_second_delivery(tmp_path, monkeypatch):
@@ -1328,7 +1258,7 @@ def test_playbooks_describe_the_optional_local_stack_provider_without_credential
     base = ROOT / "plugins" / "shipwright" / "playbooks"
     for r in ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant"):
         le = json.loads((base / ("%s.json" % r)).read_text())["local_env"]
-        assert le["provider"] == "local-stack" and le["source"].startswith("https://") and le["needs"] and le["cautions"], r
+        assert le["provider"] == "local-stack" and "source" not in le and le["needs"] and le["cautions"], r   # no reference to a repo outside Degreed
         assert any("shared remote" in c for c in le["cautions"]) and any("cookies are per host" in c for c in le["cautions"])
     pb = {"repo": "r", "base_branch": "main", "gates": [{"name": "g", "cmd": "true", "source": {"path": "README.md", "line": 1}}], "local_env": {"provider": "x"}}
     (ROOT / "README.md").exists()
@@ -1343,7 +1273,10 @@ open(os.environ.get("FAKE_STACK_LOG", "/dev/null"), "a").write(" ".join(a) + "\\
 if a[0] == "up":
     sys.exit(int(os.environ.get("FAKE_STACK_EXIT", "0")))
 if a[:2] == ["ls", "--json"]:
-    print(json.dumps([{"name": "pd-1", "slot": 0, "url": "https://localhost:44300", "running": True, "http": 200, "db": "dev", "layers": {}, "py_url": None, "py": None, "worker": False}]))
+    rows = [{"name": "pd-1", "slot": 0, "url": "https://localhost:44300", "running": True, "http": 200, "db": "dev", "layers": {}, "py_url": None, "py": None, "worker": False}]
+    if "up main-pd-2" in open(os.environ.get("FAKE_STACK_LOG", "/dev/null")).read():      # a stack the plugin started shows up in the next listing
+        rows.append({"name": "main-pd-2", "slot": 1, "url": "https://localhost:44310", "running": True, "http": 200, "db": "dev", "layers": {"dotnet": "main"}, "py_url": None, "py": None, "worker": False})
+    print(json.dumps(rows))
 '''
 
 
@@ -1367,19 +1300,18 @@ def _stack_env(tmp_path, monkeypatch):
     g("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "base")
     g("checkout", "-q", "-b", "fix/PD-1")
     monkeypatch.setenv("SHIPWRIGHT_LOCAL_STACK", str(sd))
+    monkeypatch.setenv("SHIPWRIGHT_STACK_ROOT", str(sd))
     monkeypatch.setenv("FAKE_STACK_LOG", str(tmp_path / "stack.log"))
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
     return sd, work, g
 
 
-def test_stack_up_needs_a_named_human_a_committed_task_and_a_known_layer(tmp_path, monkeypatch):
+def test_stack_up_needs_a_committed_task_and_a_known_layer(tmp_path, monkeypatch):
     sd, work, g = _stack_env(tmp_path, monkeypatch)
     run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ))  # noqa: E731
     run("task", "init", "PD-1", "--kind", "feature")
-    r = run("stack", "up")
-    assert r.returncode == 1 and "--approved-by" in r.stderr  # the shared database and the developer's credentials need a named human
     (work / "a.txt").write_text("changed")
-    r = run("stack", "up", "--approved-by", "Pat")
+    r = run("stack", "up")
     assert r.returncode == 1 and "commit them on the task branch first" in r.stderr and "a.txt" in r.stderr  # uncommitted work would be missed
     assert not (tmp_path / "stack.log").exists()  # nothing was started
     # an unsupported repo (the assistant has no layer)
@@ -1388,7 +1320,7 @@ def test_stack_up_needs_a_named_human_a_committed_task_and_a_known_layer(tmp_pat
     subprocess.run(["git", "init", "-q"], cwd=other)
     subprocess.run(["git", "remote", "add", "origin", "https://github.com/degreed/degreed-assistant.git"], cwd=other)
     subprocess.run([sys.executable, str(SCRIPT), "task", "init", "PD-2", "--kind", "feature"], cwd=other, capture_output=True)
-    r = subprocess.run([sys.executable, str(SCRIPT), "stack", "up", "--approved-by", "Pat"], cwd=other, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(SCRIPT), "stack", "up"], cwd=other, capture_output=True, text=True)
     assert r.returncode == 1 and "has no layer in local-stack" in r.stderr
 
 
@@ -1399,7 +1331,7 @@ def test_stack_up_hands_the_branch_to_the_stack_and_records_the_url_as_the_tasks
     g("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "the change")
     run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ))  # noqa: E731
     run("task", "init", "PD-1", "--kind", "feature")
-    r = run("stack", "up", "--name", "pd-1", "--approved-by", "Pat")
+    r = run("stack", "up", "--name", "pd-1")
     assert r.returncode == 0, r.stderr
     assert "https://localhost:44300" in r.stdout and "shared dev database" in r.stdout
     calls = (tmp_path / "stack.log").read_text().splitlines()
@@ -1408,7 +1340,7 @@ def test_stack_up_hands_the_branch_to_the_stack_and_records_the_url_as_the_tasks
     sha = subprocess.run(["git", "-C", str(prim), "rev-parse", "shipwright/pd-1"], capture_output=True, text=True).stdout.strip()
     assert sha == g("rev-parse", "HEAD").stdout.strip()  # the stack's clone received the task commit as its own local ref
     t = taskstate.find_task(work)[1]
-    assert t["stack"]["url"] == "https://localhost:44300" and t["access"]["confirmed_by"] == "Pat"
+    assert t["stack"]["url"] == "https://localhost:44300" and t["access"]["confirmed_by"]
     assert t["access"]["profile"] == "local-stack:pd-1" and "SHARED remote dev" in t["access"]["note"]
 
 
@@ -1416,9 +1348,9 @@ def test_stack_up_reports_a_failed_start_and_a_degraded_python(tmp_path, monkeyp
     sd, work, g = _stack_env(tmp_path, monkeypatch)
     run = lambda *a, **e: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ, **e))  # noqa: E731
     run("task", "init", "PD-1", "--kind", "feature")
-    r = run("stack", "up", "--name", "pd-1", "--approved-by", "Pat", FAKE_STACK_EXIT="1")
+    r = run("stack", "up", "--name", "pd-1", FAKE_STACK_EXIT="1")
     assert r.returncode == 1 and "stack up failed (exit 1)" in r.stderr and "access" not in (taskstate.find_task(work)[1] or {}).get("stack", {})
-    r = run("stack", "up", "--name", "pd-1", "--approved-by", "Pat", FAKE_STACK_EXIT="2")
+    r = run("stack", "up", "--name", "pd-1", FAKE_STACK_EXIT="2")
     assert r.returncode == 0 and "DEGRADED" in r.stdout  # exit 2 means the stack is up with python degraded: reported, not hidden
 
 
@@ -1427,23 +1359,17 @@ def test_stack_rm_needs_yes_and_a_missing_checkout_is_explained(tmp_path, monkey
     run = lambda *a, **e: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ, **e))  # noqa: E731
     assert run("stack", "rm", "pd-1").returncode == 1
     assert run("stack", "ls").returncode == 0 and "pd-1" in run("stack", "ls").stdout
-    assert run("stack", "where").stdout.strip() == str(sd)
+    w = run("stack", "where").stdout
+    assert "tool: %s" % sd in w and "root (clones and worktrees): %s" % sd in w
     r = run("stack", "ls", SHIPWRIGHT_LOCAL_STACK=str(tmp_path / "nowhere"), HOME=str(tmp_path / "nohome"))
-    assert r.returncode == 1 and "no local-stack checkout found" in r.stderr
+    assert r.returncode == 1 and "no local-stack tool found" in r.stderr
 
 
-def test_coach_builder_playbook_points_at_the_maestro_experience_test_skills_without_running_them():
-    base = ROOT / "plugins" / "shipwright" / "playbooks"
-    cb = json.loads((base / "degreed-coach-builder.json").read_text())["acceptance_tools"]
-    assert {"test-coach-chat", "test-roleplay-e2e", "test-skill-check-in", "test-guided-conversation", "test-forms"} <= {a["name"] for a in cb}
-    assert all(a["source"].startswith("https://") and "not run" in a["source"] and a["needs"] for a in cb)
-    assert json.loads((base / "degreed-assistant.json").read_text())["acceptance_tools"][0]["name"] == "test-degreed-assistant"
-    bad = {"repo": "r", "base_branch": "main", "gates": [{"name": "g", "cmd": "true", "source": {"path": "README.md", "line": 1}}], "acceptance_tools": [{"name": "x"}]}
-    assert any("acceptance_tools 0 needs" in p for p in sw.lint_playbook(bad, ROOT))
+def test_local_verify_reuses_a_running_stack_and_names_no_outside_repo():
     base_dir = ROOT / "plugins" / "shipwright"
     assert "shipwright:local-verify" in (base_dir / "agents" / "chief.md").read_text()  # the details moved into a skill loaded on demand
     lv = (base_dir / "skills" / "local-verify" / "SKILL.md").read_text()
-    assert "acceptance_tools" in lv and "never use a token" in lv and "SHARED" in lv and "shipwright stack up --approved-by" in lv
+    assert "never reads, prints or stores them" in lv and "SHARED" in lv and "shipwright stack use" in lv and "shipwright stack up" in lv and "ai_native" not in lv and "acceptance_tools" not in lv
 
 
 def test_conformance_rules_must_quote_the_cited_line(tmp_path):
@@ -1623,55 +1549,83 @@ def test_the_prompt_hint_ignores_background_notifications_that_quote_commands_an
     assert ph.decide({"prompt": "use shipwright on PD-137738", "cwd": str(tmp_path)})         # a person asking still starts a delivery
 
 
-def test_a_standing_authorization_lets_a_clear_bug_move_on_and_stops_at_every_stop_condition(tmp_path, monkeypatch):
-    import importlib.util
-    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
-    spec = importlib.util.spec_from_file_location("standing", SCRIPT.parent / "standing.py")
-    st = importlib.util.module_from_spec(spec)
-    import sys as _sys
-    _sys.path.insert(0, str(SCRIPT.parent))
-    spec.loader.exec_module(st)
-    assert not st.allows("approve-plan", "bug", "Repo")[0]                                          # nothing given: a person approves
-    with pytest.raises(ValueError):
-        st.set_auth("", "ok", ["bug"])                                                              # a name and their words are required
-    with pytest.raises(ValueError):
-        st.set_auth("alice", "merge it too", ["bug"], actions=["merge"])                           # merging is never an action
-    st.set_auth("alice", "bugs in these repos may go to a draft PR without asking", ["bug"], ["Repo"], ["approve-plan", "draft-pr"])
-    assert st.allows("approve-plan", "bug", "Repo", "standard", 0, "high")[0]
-    assert not st.allows("approve-plan", "feature", "Repo")[0]                                      # not a covered kind
-    assert not st.allows("approve-plan", "bug", "Other")[0]                                         # not a covered repo
-    assert "blocking" in st.allows("approve-plan", "bug", "Repo", "standard", 2)[1]                 # a question only a person can answer
-    assert "high-risk" in st.allows("approve-plan", "bug", "Repo", "high-risk", 0)[1]               # privacy or security signal
-    assert "low confidence" in st.allows("approve-plan", "bug", "Repo", "standard", 0, "low")[1]
-    assert st.who().startswith("alice (standing authorization")
-    assert st.revoke("alice") and not st.allows("approve-plan", "bug", "Repo")[0]
-
-
-def test_task_approve_standing_records_who_and_refuses_when_a_stop_condition_holds(tmp_path, monkeypatch):
-    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
-    env = dict(__import__("os").environ, SHIPWRIGHT_HOME=str(tmp_path / "h"))
-    top = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=tmp_path, capture_output=True, text=True, env=env)  # noqa: E731
-    top("task", "init", "PD-8", "--kind", "bug", "--scope", "src/*", "--gate", "ok=true")
-    t = taskstate.find_task(tmp_path)[1]
-    t["playbook"] = "R"
-    taskstate.save(tmp_path, t)
-    assert top("task", "approve", "--standing", "--blocking", "0", "--criteria", "AC1: x").returncode == 1        # no authorization yet
-    assert "authorization" in top("task", "approve", "--standing", "--blocking", "0", "--criteria", "AC1: x").stderr
-    assert top("authorize", "set", "--by", "alice", "--text", "bugs may be approved without asking", "--classes", "bug", "--repos", "R").returncode == 0
-    assert "--blocking" in top("task", "approve", "--standing", "--criteria", "AC1: x").stderr                    # the plan must say how many questions only a person can answer
-    assert top("task", "approve", "--standing", "--blocking", "1", "--criteria", "AC1: x").returncode == 1        # one blocking question: a person decides
-    r = top("task", "approve", "--standing", "--blocking", "0", "--criteria", "AC1: x")
-    assert r.returncode == 0, r.stderr
-    c = taskstate.find_task(tmp_path)[1]
-    assert c["criteria"]["approved_by"].startswith("alice (standing authorization") and c["approved_via"] == "standing"
-
-
-def test_approve_keeps_the_persons_words_apart_from_the_numbered_criteria(tmp_path):
-    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
+def test_approve_records_the_numbered_criteria_with_the_current_user_and_asks_for_no_words(tmp_path):
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True, env=dict(os.environ, SHIPWRIGHT_USER="Pat"))  # noqa: E731
     run("init", "PD-4", "--kind", "feature", "--scope", "src/*", "--gate", "ok=true")
-    bad = run("approve", "--by", "Pat", "--words", "fix only those required", "--criteria", "fix only those required")
-    assert bad.returncode == 1 and "numbered acceptance criteria" in bad.stderr                    # a sentence of theirs is not criteria
-    assert run("approve", "--by", "Pat", "--criteria", "AC1: x").returncode == 1                    # their words are required too
-    assert run("approve", "--by", "Pat", "--words", "fix only those required", "--criteria", "AC1: the coach fill posts the resolved id\nAC2: the build passes").returncode == 0
+    bad = run("approve", "--criteria", "fix only those required")
+    assert bad.returncode == 1 and "numbered acceptance criteria" in bad.stderr                    # a sentence is not criteria
+    assert run("approve").returncode == 1                                                          # the criteria are still required
+    assert run("approve", "--criteria", "AC1: the coach fill posts the resolved id\nAC2: the build passes").returncode == 0   # no --by, no --words
     c = taskstate.find_task(tmp_path)[1]["criteria"]
-    assert c["words"] == "fix only those required" and c["text"].startswith("AC1:") and c["approved_by"] == "Pat"
+    assert c["text"].startswith("AC1:") and c["approved_by"] == "Pat" and c["words"] == ""
+    assert run("approve", "--words", "narrowed to the coach only", "--criteria", "AC1: coach only").returncode == 0     # optional: what the person said, if they said something
+    assert taskstate.find_task(tmp_path)[1]["criteria"]["words"] == "narrowed to the coach only"
+
+
+def test_stack_use_switches_a_running_stack_to_the_task_branch_and_a_claim_sends_a_second_feature_to_a_new_stack(tmp_path, monkeypatch):
+    sd, work, g = _stack_env(tmp_path, monkeypatch)
+    (work / "b.txt").write_text("feature work")
+    g("add", "-A")
+    g("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "the change")
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ))  # noqa: E731
+    run("task", "init", "PD-1", "--kind", "feature")
+    r = run("stack", "use")
+    assert r.returncode == 0, r.stderr
+    calls = (tmp_path / "stack.log").read_text().splitlines()
+    assert [c for c in calls if c.startswith("up")] == []                       # nothing new was started
+    assert "set pd-1 --py shipwright/pd-1" in calls and not any("--force" in c for c in calls)
+    t = taskstate.find_task(work)[1]
+    assert t["stack"]["reused"] and t["access"]["env"] == "https://localhost:44300" and "claimed by PD-1" in t["access"]["note"]
+    assert run("stack", "use").returncode == 0                                   # the same ticket may use its own claim again
+    claims = tmp_path / "home" / "stack-claims.json"
+    claims.write_text(json.dumps({"pd-1": {"ticket": "PD-9", "by": "Sam", "at": 1}}))
+    r = run("stack", "use")
+    assert r.returncode == 1 and "claimed" in r.stderr and "PD-9" in r.stderr and "stack up" in r.stderr    # a second feature at the same time needs its own stack
+    assert run("stack", "release", "pd-1").returncode == 0
+    assert run("stack", "use").returncode == 0
+    assert taskstate.find_task(work)[1]["access"]["confirmed_by"]                  # the person running it, with no flag
+
+
+def test_the_plugin_ships_the_local_stack_tool_and_keeps_its_state_outside_itself(tmp_path, monkeypatch):
+    monkeypatch.delenv("SHIPWRIGHT_LOCAL_STACK", raising=False)
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("SHIPWRIGHT_STACK_ROOT", raising=False)
+    plugin = ROOT / "plugins" / "shipwright"
+    assert sw.local_stack_dir() == plugin and (plugin / "tools" / "local-stack" / "stack.py").is_file()
+    assert sw.stack_root() == tmp_path / "home" / "local-stack" / "root" and not str(sw.stack_root()).startswith(str(plugin))   # clones and worktrees never go inside the plugin
+    tool = plugin / "tools" / "local-stack" / "stack.py"
+    env = dict(os.environ, SHIPWRIGHT_STACK_HOME=str(tmp_path / "state"), SHIPWRIGHT_STACK_ROOT=str(tmp_path / "root"))
+    r = subprocess.run([sys.executable, "-I", str(tool), "ls", "--json"], capture_output=True, text=True, env=env)
+    assert r.returncode == 0 and json.loads(r.stdout) == []                                # a clean state dir lists nothing and starts nothing
+    text = tool.read_text()
+    assert "ai_native" not in text and "ai-native" not in text and "AI_NATIVE" not in text  # no outside repo named
+
+
+def test_stack_main_reuses_a_free_main_stack_and_a_claim_by_another_ticket_starts_its_own(tmp_path, monkeypatch):
+    sd, work, g = _stack_env(tmp_path, monkeypatch)
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a], cwd=work, capture_output=True, text=True, env=dict(os.environ))  # noqa: E731
+    r = run("stack", "main", "--ticket", "PD-1")
+    assert r.returncode == 0, r.stderr
+    assert "using the running main stack pd-1" in r.stdout and "https://localhost:44300" in r.stdout
+    log = (tmp_path / "stack.log").read_text().splitlines()
+    assert not any(c.startswith("up") or c.startswith("set") for c in log)              # nothing started or switched: no worktree exists yet, main is reproduced as it is
+    claims = json.loads((tmp_path / "home" / "stack-claims.json").read_text())
+    assert claims["pd-1"]["ticket"] == "PD-1"
+    r = run("stack", "main", "--ticket", "PD-2")                  # pd-1 is claimed by PD-1: a second bug gets a stack of its own, all layers main
+    assert r.returncode == 0, r.stderr
+    assert "started a new main stack main-pd-2" in r.stdout
+    assert "up main-pd-2 --db dev" in (tmp_path / "stack.log").read_text().splitlines()
+    assert run("stack", "main", "--ticket", "not a key!").returncode == 1
+
+
+def test_a_plain_markdown_triage_proposal_satisfies_the_bug_gate(tmp_path):
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
+    run("init", "PD-5", "--kind", "bug", "--scope", "src/*", "--gate", "ok=true")
+    assert any("triage proposal" in u for u in taskstate.unmet(taskstate.find_task(tmp_path)[1]))
+    (tmp_path / "empty.md").write_text("  \n")
+    assert run("triage", "empty.md").returncode == 1                                                  # an empty file is not a triage
+    (tmp_path / "proposal.md").write_text("# PD-5: proposal\nCause: the fill sends the browser id (high).\nNext: fix.\n")
+    assert run("triage", "proposal.md", "--verdict", "needs_data").returncode == 1                    # not triaged while data is missing
+    assert run("triage", "proposal.md").returncode == 0
+    t = taskstate.find_task(tmp_path)[1]
+    assert t["triage"].endswith("proposal.md") and not any("triage proposal" in u for u in taskstate.unmet(t))

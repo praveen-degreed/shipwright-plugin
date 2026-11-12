@@ -33,11 +33,11 @@ def save(root: Path, data: dict) -> None:
     f.write_text(json.dumps(data, indent=2))
 
 
-def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, research_needed: bool = False, verify: str = "") -> dict:
+def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, verify: str = "") -> dict:
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,
         "criteria": {"text": "", "approved_by": ""}, "required_gates": sorted(gates), "gate_cmds": gates,
-        "gates": {}, "review": {}, "repro_test": "", "verify": verify or ("ui" if ui else ""), "access": {}, "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "plan_review": {}, "figma": "", "design_check": {}, "tier": "standard", "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "research_needed": research_needed, "route": {},
+        "gates": {}, "review": {}, "repro_test": "", "verify": verify or ("ui" if ui else ""), "access": {}, "criteria_checks": {}, "ux_review": {}, "blast_radius": {}, "surfaces": "", "plan_review": {}, "figma": "", "design_check": {}, "tier": "standard", "triage": "", "research": "", "fix_rounds": {}, "repro_exit": None, "route": {},
     }
 
 
@@ -67,12 +67,10 @@ def unmet(t: dict) -> list:
         return []
     out = []
     if t.get("kind") == "bug" and not t.get("triage"):
-        out.append("a bug needs an accepted triage report (shipwright task triage REPORT.json)")
-    if t.get("research_needed") and not t.get("research"):
-        out.append("a feature needs a research report, or the human's recorded decision to skip (shipwright task research REPORT.json)")
+        out.append("a bug needs a triage proposal (shipwright task triage PROPOSAL.md)")
     c = t.get("criteria") or {}
     if not (c.get("text") and c.get("approved_by")):
-        out.append("the criteria have not been approved by a named person (shipwright task approve)")
+        out.append("the criteria have not been recorded (shipwright task approve --criteria ...)")
     elif routed_small(t) and not safe_scope(t.get("scope") or []):
         out.append("the light route holds only for a test or docs only scope: escalate (shipwright task route --escalate standard --reason TEXT)")
     if t.get("kind") == "bug" and not t.get("repro_test"):
@@ -136,16 +134,12 @@ def phase_block(rel: str, t: dict):
     if rel.startswith(".shipwright/"):
         return None
     if t.get("kind") == "bug" and not t.get("triage"):
-        return "triage phase: a bug is triaged before anything is edited (shipwright task triage REPORT.json)"
-    if verify_mode(t) and not t.get("surfaces") and not (t.get("kind") == "bug" and not t.get("triage")) and not (t.get("research_needed") and not t.get("research")):
+        return "triage phase: a bug is triaged before anything is edited (shipwright task triage PROPOSAL.md)"
+    if verify_mode(t) and not t.get("surfaces") and not (t.get("kind") == "bug" and not t.get("triage")):
         return "surface-map phase: map what the ticket changes (surfaces, work items, open questions) before the plan (shipwright task surfaces)"
-    if t.get("research_needed") and not t.get("research"):
-        return "research phase: a feature looks at what exists and at better options before it is planned (shipwright task research REPORT.json)"
     c = t.get("criteria") or {}
     if not (c.get("text") and c.get("approved_by")):
         return "plan phase: the criteria are not approved yet, so no files may be edited (shipwright task approve)"
-    if verify_mode(t) and not (t.get("access") or {}).get("confirmed_by"):
-        return "access phase: ask the human which environment and test user the verification will use before building (shipwright task access)"
     if t.get("kind") == "bug" and not t.get("repro_test") and not is_test_path(rel):
         return "bug: write and record the failing test first (shipwright task repro-test); only test files may be edited until then"
     return None
@@ -154,24 +148,20 @@ def phase_block(rel: str, t: dict):
 def phase(t: dict) -> tuple:
     """(phase, what to trigger next). The one place that says which skill, agent or command belongs to each level."""
     if t.get("status") == "done":
-        return "handoff", "Summarise for the human. Open a draft PR only if they ask: `shipwright task pr --by NAME --title \"KEY: ...\"`."
+        return "handoff", "Done: the draft PR is open and the repo's review is fixed and pushed (shipwright:pr-review). Give the PR link, what was verified and what was not."
     if t.get("status") != "active":
         return "closed", ""
     c = t.get("criteria") or {}
     if t.get("kind") == "bug" and not t.get("triage"):
         if ((t.get("route") or {}).get("steps") or {}).get("triage") == "light":
-            return "triage", "Light triage (route %s): no rca or claim-verifier. Run the failing test as the ticket describes it and write a short triage.json (verdict, summary, the reproduction with its evidence, confidence medium or low), `shipwright triage check`, then `shipwright task triage REPORT.json`. If it does not reproduce, escalate: `shipwright task route --escalate standard --reason TEXT`." % t["route"].get("class")
-        return "triage", "Use the shipwright:triage skill (agents rca, claim-verifier, reproducer; one batched Q&A with the human), then `shipwright task triage REPORT.json`."
-    if t.get("research_needed") and not t.get("research"):
-        return "research", "Use the shipwright:research skill (researcher agent): what the code already offers, then open-source and paid options, validated; `shipwright research check`, then `shipwright task research REPORT.json`."
+            return "triage", "Light triage (route %s): no claim-verify. Run the failing test as the ticket describes it and write a short triage.json (verdict, summary, the reproduction with its evidence, confidence medium or low), `shipwright triage check`, then `shipwright task triage REPORT.json`. If it does not reproduce, escalate: `shipwright task route --escalate standard --reason TEXT`." % t["route"].get("class")
+        return "triage", "Use the shipwright:triage skill (read main of the local repos, find the cause, recheck every claim, decide fix or reproduce first), then `shipwright task triage PROPOSAL.md`."
     if verify_mode(t) and not t.get("surfaces"):
-        return "surface-map", "Use the shipwright:understand skill (repo knowledge pack) and the shipwright:surface-map skill: which FE, API, DB and test surfaces the ticket changes, existing versus new, work items with dependencies, and open questions answered from code or handed to the human in one batch; `shipwright surface check FILE`, then `shipwright task surfaces --file FILE`."
+        return "surface-map", "Use the shipwright:surface-map skill: which FE, API, DB and test surfaces the ticket changes, existing versus new, work items with dependencies, and open questions answered from code or handed to the human in one batch; `shipwright surface check FILE`, then `shipwright task surfaces --file FILE`."
     if verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed") and not (c.get("text") and c.get("approved_by")):
         return "plan", "Use the shipwright:plan skill and write the plan to a file; spawn the shipwright:plan-reviewer agent (fresh context, sees only the plan and the code it cites); fix its blocking findings; `shipwright task plan-review --file PLAN.md --verdict pass|findings_addressed`. Only then present the plan to the human."
     if not (c.get("text") and c.get("approved_by")):
-        return "plan", "Use the shipwright:plan skill; present the plan and criteria, stop for the human's approval, then `shipwright task approve --by NAME --criteria TEXT --scope GLOB`."
-    if verify_mode(t) and not (t.get("access") or {}).get("confirmed_by"):
-        return "access", "Run the shipwright:local-setup skill first (read-only machine checks, ask only for what is missing). Then ask the human, in one checkpoint (`shipwright checkpoint --kind access`), which environment (local, staging or a PR preview) and which test user the verification will use and whether the browser session is signed in. Never production. Record it with `shipwright task access --by NAME --env URL --profile NAME`."
+        return "plan", "Use the shipwright:plan skill; write the plan and the numbered criteria and record them, then go on (no stop, no approval): `shipwright task approve --criteria TEXT --scope GLOB`."
     if t.get("kind") == "bug" and not t.get("repro_test"):
         return "test-first", "Use the shipwright:implement skill step 2: write the failing test, watch it fail, `shipwright task repro-test PATH`."
     gates = t.get("gates") or {}
@@ -238,12 +228,6 @@ def verify_mode(t: dict) -> str:
 def ui_unmet(t: dict) -> list:
     mode = verify_mode(t)
     out = []
-    if not (t.get("access") or {}).get("confirmed_by"):
-        out.append("verification access has not been arranged with the human (shipwright task access --by NAME --env URL ...)")
-    env = ((t.get("access") or {}).get("env") or "").lower()
-    if mode in ("api", "full-stack") and (t.get("access") or {}).get("confirmed_by") and not re.match(r"(https?://)?(localhost|127\.0\.0\.1|local)\b", env):
-        out.append("a backend change is tested on the local stack before the PR; the verification environment is %r (shipwright:local-setup, then shipwright stack up, then record it with "
-                   "shipwright task access --env local; only the person can waive this: shipwright task skip-verify --by NAME --reason TEXT)" % env[:40])
     how = "in the browser" if mode in ("ui", "full-stack") else "with a real API request"
     items = criteria_items((t.get("criteria") or {}).get("text", ""))
     checks = t.get("criteria_checks") or {}

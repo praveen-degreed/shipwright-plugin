@@ -28,7 +28,6 @@ REPOS = {
     "degreed-assistant": r"degreed-assistant",
     "Degreed": r"\.net\b|\btrunk/|\bbackend monolith\b|Degreed\.Web",
 }
-RESEARCH_WORDS = r"\b(integrat\w+|third[- ]party|library|vendor|build vs buy|new service|sdk|options?|evaluate)\b"
 PATH_RE = re.compile(r"[\w./\\-]+\.(?:py|ts|tsx|js|cs|sql|html|scss|css|md|rst|txt|json|ya?ml)\b")
 TEST_WORDS = r"\b(tests?|specs?|flaky|unit tests?|assertions?|fixtures?)\b"
 DOC_WORDS = r"\b(readme|docs?|documentation|typo|comment|changelog)\b"
@@ -74,9 +73,6 @@ def decide(kind: str, text: str, paths=(), repos=()) -> dict:
     light = cls == "trivial-safe"
     steps = {
         "triage": ("light" if light else "full") if kind == "bug" else "none",
-        "rca": kind == "bug" and not light,
-        "claim_verifier": kind == "bug" and not light,
-        "research": kind == "feature" and bool(re.search(RESEARCH_WORDS, low)) and not light,
         "plan_review": not light,
         "interrogator": cls == "high-risk" or hits["contract"],
         "ux_review": hits["ui"] and not light,
@@ -99,7 +95,6 @@ def escalate(route: dict, to: str, reason: str) -> dict:
     r["class"], r["budget_usd"] = to, BUDGET_USD[to]
     s = dict(route["steps"])
     s.update({"plan_review": True, "review": "full", "verify": "per-playbook", "triage": "full" if s["triage"] != "none" else "none"})
-    s["rca"] = s["claim_verifier"] = s["triage"] == "full"
     s["interrogator"] = to == "high-risk" or s["interrogator"]
     r["steps"], r["tier"] = s, "standard"
     r["reasons"] = list(route["reasons"]) + ["escalated to %s: %s" % (to, reason)]

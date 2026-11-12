@@ -1,8 +1,8 @@
 # Third-party notices
 
-Shipwright adapts ideas and text structure from two open-source projects. Each adaptation is rewritten for Shipwright's
-workflow (our phases, hooks, CLI and playbooks); none is a verbatim copy of a whole skill. Read from the projects' own
-repositories on 2026-11-05; the files were reviewed by hand and contain no executable code.
+Shipwright adapts ideas and text structure from open-source projects (EGM, PStack, Ponytail below). Each adaptation is rewritten for
+Shipwright's workflow (our phases, hooks, CLI and playbooks); none is a verbatim copy of a whole skill, and those files contain no
+executable code. One piece of executable code is copied: the local-stack tool, listed last.
 
 ## Elephant-Goldfish Model (EGM)
 - Source: https://github.com/google/elephant-goldfish-model, commit 0dfb5bf (2026-11-04)
@@ -11,8 +11,10 @@ repositories on 2026-11-05; the files were reviewed by hand and contain no execu
   Zero-Decision Rule from `implementation-readiness-standard.md`, the zoom-out standard from `zoom-out-standard.md`) and
   `skills/drift-check/SKILL.md` (from `skills/egm-drift-report/SKILL.md`), and `skills/understand/SKILL.md` with `agents/repo-mapper.md` (from
   `skills/egm-bootstrap/SKILL.md`: per-area contracts of interface, invariants and side effects, every entry cited, nothing inferred from
-  names, a read-only scout, leaves first).
-- Changes: for bootstrap, packs are scoped to a ticket's areas and stored outside the repo (no README files are written into repositories) and a
+  names, a read-only scout, leaves first), and `skills/feature/SKILL.md` (from `egm-brainstorm`: the drill questions, the lenses, critique first, alternatives with
+  rejection reasons; from `egm-draft`: every file listed, no code, nothing left to decide; from `egm-review` and `egm-review-loop`: fresh-context reviewers, a reviewer that fails did not review,
+  settled findings, two clean rounds or five rounds).
+- Changes: the interactive gates (readiness, per-section approval, resolve choices, handoff) are removed: the agent chooses the simplest fitting option and records it as an assumption, and the review loop runs with no human in it; for bootstrap, packs are scoped to a ticket's areas and stored outside the repo (no README files are written into repositories) and a
   checker verifies each cited symbol on disk; condensed and reworded; tied to Shipwright's plan approval, scope hook and acceptance criteria; the drift check compares
   the approved plan and criteria with the code, and a repo knowledge pack with the code.
 
@@ -22,8 +24,10 @@ repositories on 2026-11-05; the files were reviewed by hand and contain no execu
 - Adapted into: `skills/blast-radius/SKILL.md` (from `skills/blast-radius`: the "how sure are you" ladder and proving the one fact
   by running code), the test-first guardrails in `skills/implement/SKILL.md` (from `skills/tdd`), the proof-by-run rules in
   `agents/interrogator.md` (from `skills/interrogate`), and the principles added to the reviewer and implementer (from
-  `principle-prove-it-works` and `principle-fix-root-causes`).
-- Changes: removed Cursor-specific steps (arena, worktree fan-out, unslop); rewired to Shipwright's task state, CLI and agents.
+  `principle-prove-it-works` and `principle-fix-root-causes`), and `skills/feature/SKILL.md` (from `architect`: design it twice, the caller's usage first, the red flags, the rationale sections; from
+  `interrogate`: a finding survives only when a run proves it; from `show-me-your-work`: the append-only decision log; from `principle-sequence-verifiable-units`, `tdd`, `principle-attack-the-premise`,
+  `principle-subtract-before-you-add` and `in-your-own-words`).
+- Changes: removed Cursor-specific steps (arena, worktree fan-out, unslop, model names, the transcript audit); rewired to Shipwright's task state, CLI and agents; the decision log is kept under `.shipwright/` with no helper script.
 
 ## Ponytail (DietrichGebert/ponytail)
 - Source: https://github.com/DietrichGebert/ponytail, `skills/ponytail/SKILL.md` (read 2026-11-09)
@@ -32,3 +36,9 @@ repositories on 2026-11-05; the files were reviewed by hand and contain no execu
 - Changes: paraphrased and shortened; dropped the always-on hooks, the lite/full/ultra levels and the "question the request" mode (a human decides in Shipwright); tied to Degreed's own rules (Central Package Management, existing projects).
 
 The MIT and Apache-2.0 license texts apply to the adapted portions; see the source repositories for the full texts.
+
+## Local stack tool (copied, with changes)
+- Files: `tools/local-stack/stack.py` and `tools/local-stack/shim/sitecustomize.py`.
+- Source: https://github.com/dfranklin07/ai_native, `tools/local-stack/`, last changed 7d4bdcc (2026-11-05). Author: David Franklin.
+- License: the source's plugin manifest declares MIT; its repository has no separate LICENSE file. The copy keeps that notice here.
+- Changes: the stack root and the state folder come from `SHIPWRIGHT_STACK_ROOT` and `SHIPWRIGHT_STACK_HOME` (defaults under `~/.shipwright/local-stack`) instead of the folder the file sits in; an optional legacy environment file path was replaced. Behaviour is otherwise unchanged. Reviewed before copying: it reads credentials only from the developer's own `.env`, `az` login and App Config, and puts them into child processes, never into output or state.

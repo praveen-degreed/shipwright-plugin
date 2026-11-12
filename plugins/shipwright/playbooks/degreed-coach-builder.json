@@ -434,7 +434,6 @@
  ],
  "local_env": {
   "provider": "local-stack",
-  "source": "https://github.com/dfranklin07/ai_native/pull/42 (.claude/skills/local-stack/SKILL.md, read 2026-11-05, not run)",
   "up": "python3 -I tools/local-stack/stack.py up <task> [--dotnet <ref>] [--fe <ref>] [--py <ref>] [--db dev|staging]",
   "status": "python3 -I tools/local-stack/stack.py ls --json",
   "url": "https://localhost:<44300 + 10*slot> (the .NET LXP serves the built frontend); Python on <8000 + 10*slot>",
@@ -455,70 +454,5 @@
    "voice speech end to end is NOT verified by its author; a text chat turn is"
   ],
   "shipwright_command": "shipwright stack up --approved-by NAME"
- },
- "acceptance_tools": [
-  {
-   "name": "test-coach-chat",
-   "kind": "skill",
-   "use_when": "a change to Coach text chat, its post-processing (summary, feedback, recommendations, inferences) or knowledge-base answers",
-   "needs": "a running stack (see local_env) and a signed-in test learner on a dev or staging org",
-   "source": "https://github.com/dfranklin07/ai_native/tree/main/.claude/skills/test-coach-chat (descriptions read 2026-11-05; not run)"
-  },
-  {
-   "name": "test-coach-voice",
-   "kind": "skill",
-   "use_when": "a change to Coach voice",
-   "needs": "a stack with the LiveKit worker and LiveKit and OpenAI Realtime keys (the stack author notes voice speech is not verified)",
-   "source": "https://github.com/dfranklin07/ai_native/tree/main/.claude/skills/test-coach-voice (descriptions read 2026-11-05; not run)"
-  },
-  {
-   "name": "test-coach-create",
-   "kind": "skill",
-   "use_when": "a change to the coach builder (creating, auto-generating, KB upload, publish)",
-   "needs": "a running stack and a builder user",
-   "source": "https://github.com/dfranklin07/ai_native/tree/main/.claude/skills/test-coach-create (descriptions read 2026-11-05; not run)"
-  },
-  {
-   "name": "test-forms",
-   "kind": "skill",
-   "use_when": "a change to the Forms agent",
-   "needs": "a running stack",
-   "source": "https://github.com/dfranklin07/ai_native/tree/main/.claude/skills/test-forms (descriptions read 2026-11-05; not run)"
-  },
-  {
-   "name": "test-guided-conversation",
-   "kind": "skill",
-   "use_when": "a change to Guided Conversations",
-   "needs": "a running stack and a publishable test experience",
-   "source": "https://github.com/dfranklin07/ai_native/tree/main/.claude/skills/test-guided-conversation (descriptions read 2026-11-05; not run)"
-  },
-  {
-   "name": "test-roleplay-e2e",
-   "kind": "skill",
-   "use_when": "a change to Roleplay (text or voice)",
-   "needs": "a running stack, LiveKit and OpenAI Realtime keys",
-   "source": "https://github.com/dfranklin07/ai_native/tree/main/.claude/skills/test-roleplay-e2e (descriptions read 2026-11-05; not run)"
-  },
-  {
-   "name": "test-skill-check-in",
-   "kind": "skill",
-   "use_when": "a change to Skill Check-In (text or voice)",
-   "needs": "a running stack",
-   "source": "https://github.com/dfranklin07/ai_native/tree/main/.claude/skills/test-skill-check-in (descriptions read 2026-11-05; not run)"
-  },
-  {
-   "name": "test-ask-maestro",
-   "kind": "skill",
-   "use_when": "a change to Ask Maestro (the .NET /api/AskMaestro/* surface and its sub-agents)",
-   "needs": "a running stack",
-   "source": "https://github.com/dfranklin07/ai_native/tree/main/.claude/skills/test-ask-maestro (descriptions read 2026-11-05; not run)"
-  },
-  {
-   "name": "test-multi-persona-voice",
-   "kind": "skill",
-   "use_when": "a change to multi-persona roleplay voice",
-   "needs": "a running stack with the voice worker",
-   "source": "https://github.com/dfranklin07/ai_native/tree/main/.claude/skills/test-multi-persona-voice (descriptions read 2026-11-05; not run)"
-  }
- ]
+ }
 }

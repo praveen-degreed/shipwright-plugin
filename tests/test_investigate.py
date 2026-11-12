@@ -66,15 +66,29 @@ def test_history_and_before_show_what_the_code_did_previously(repo):
         inv.before(r, bad, "other.py")
 
 
-def test_checkout_copies_the_local_clone_read_only_and_never_touches_the_original(repo, tmp_path):
+def test_checkout_is_a_worktree_of_the_local_clone_at_the_freshly_fetched_main_and_never_touches_the_original(repo, tmp_path):
     r, bad = repo
-    before_head = git(r, "rev-parse", "HEAD"); before_status = git(r, "status", "--short")
+    before_head = git(r, "rev-parse", "HEAD"); before_status = git(r, "status", "--short"); before_branch = git(r, "branch", "--show-current")
     c = inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co")
     d = Path(c["path"])
-    assert (d / "usage.py").exists() and "local clone" in c["source"]
-    assert subprocess.run(["git", "remote"], cwd=d, capture_output=True, text=True).stdout.strip() == ""  # nothing to push to
-    assert git(r, "rev-parse", "HEAD") == before_head and git(r, "status", "--short") == before_status
-    assert inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co")["source"] == "existing checkout"
+    assert (d / "usage.py").exists() and "read-only worktree of your clone" in c["source"]
+    assert (d / ".git").is_file()                                                                    # a worktree sharing the clone's objects, not a second copy of the repo
+    assert git(r, "rev-parse", "HEAD") == before_head and git(r, "status", "--short") == before_status and git(r, "branch", "--show-current") == before_branch
+    origin = str(tmp_path / "origin.git")                                                             # a real remote; someone pushes to its main after this checkout was made
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", origin], check=True)
+    git(r, "remote", "add", "origin", origin)
+    git(r, "push", "-q", "origin", "HEAD:refs/heads/main")
+    inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co")                                    # now it follows the real origin/main
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", origin, str(other)], check=True)
+    (other / "newer.py").write_text("x = 1\n")
+    for cmd in (["add", "-A"], ["commit", "-qm", "newer main"], ["push", "-q", "origin", "HEAD:refs/heads/main"]):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *cmd], cwd=other, check=True, capture_output=True)
+    again = inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co")
+    assert "updated" in again["source"] and (d / "newer.py").exists()                                 # the next call moves it to the latest main: never stale
+    assert git(r, "rev-parse", "HEAD") == before_head and not (r / "newer.py").exists()               # the person's own checkout still has not changed
+    fresh = inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co", fresh=True)
+    assert Path(fresh["path"]).is_dir() and (Path(fresh["path"]) / "newer.py").exists()
     with pytest.raises(ValueError):
         inv.checkout("../evil", base=r.parent, dest_root=tmp_path / "co")
 
@@ -116,92 +130,15 @@ def test_search_org_filters_and_orders_active_first(tmp_path):
 
 
 # ------------------------------------------------------------------ the proposal checker
-def good(tmp_path):
-    (tmp_path / "svc").mkdir(exist_ok=True)
-    (tmp_path / "svc" / "usage.py").write_text("a\nb\nc\nd\n")
-    ref = {"repo": "svc", "path": "usage.py", "line": 2}
-    return {
-        "ticket": "PD-1", "summary": "voice minutes are short",
-        "findings": [{"text": "the report spans first to last timestamp", "how_sure": 4, "evidence": [ref]}],
-        "repos_considered": [{"name": n, "status": "read" if n == "svc" else "not_read", "note": "on the path" if n == "svc" else "not on this path: no call crosses to it"} for n in inv.CODE_REPOS],
-        "evidence_sources": [{"name": n, "status": "checked", "note": "read it"} for n in ("code", "git history", "release or deploy", "route trace")] + [
-            {"name": "observability logs", "status": "not_checked", "note": "no log tool in the session; query: [VOICE_USAGE] for org 100"},
-            {"name": "production data", "status": "not_checked", "note": "needs database access; tried: none available"}],
-        "dates": [{"what": "change", "date": "2026-08-31", "kind": "commit"}, {"what": "first release tag", "date": "2026-10-09", "kind": "release"}],
-        "bug": {"what": "usage rows no longer span the call", "cause": "one row at shutdown", "confidence": "medium", "where": [dict(ref, role="writer")],
-                "origin": dict(ref, why="the writer produces one row at shutdown, nothing earlier is wrong"),
-                "liveness": [{"path": "usage.py", "status": "alive", "static": "called by the voice shutdown hook (usage.py:2)", "runtime": "VOICE_USAGE logs seen in production last 7 days"}],
-                "competing_explanations": ["the report sums durations"], "regression": {"is_regression": True, "commit": "abc", "previous_behaviour": "one row per response", "intent": "post the usage once so the startup race cannot lose turns"}},
-        "failure_modes": [{"text": "a failed shutdown post loses the session", "status": "possible", "evidence": [ref]}],
-        "solution": {"options": [{"name": "restore per-turn rows", "summary": "s", "trade_offs": "t", "risks": "r", "first_test": "a 394 s session spans 394 s", "layer": "origin", "restores_previous": True,
-                                  "restores": "re-applies the per-response write from commit 37d513c30", "reintroduces": "register the writer before the session starts so early turns are not missed"},
-                                 {"name": "start anchor row", "summary": "s", "trade_offs": "t", "risks": "r", "first_test": "x", "layer": "origin", "why_not": "adds a new mechanism where an earlier one existed"}],
-                     "recommended": "restore per-turn rows", "why": "w", "decisions_for_human": ["pricing"]},
-        "open_items": [{"question": "rows for org 100", "needs": "someone with data access", "tried": ["no database tool in the session"]}],
-    }
 
 
-def lint(p, tmp_path):
-    return inv.lint_proposal(p, {"svc": str(tmp_path / "svc")}, sw._check_ref)
-
-
-def test_a_complete_proposal_is_accepted_and_renders(tmp_path):
-    p = good(tmp_path)
-    assert lint(p, tmp_path) == []
-    md = inv.render(p)
-    assert "Solution proposal" in md and "restores the previous behaviour" in md and "deploy" not in md.split("### Dates")[1].split("##")[0].lower().replace("evidence", "")
-
-
-@pytest.mark.parametrize("mutate,expect", [
-    (lambda p: p["findings"][0].update(evidence=[{"repo": "svc", "path": "ghost.py", "line": 1}]), "does not exist"),
-    (lambda p: p["findings"][0].pop("evidence"), "cites no evidence"),
-    (lambda p: p["evidence_sources"].pop(), "production data"),
-    (lambda p: p["evidence_sources"].pop(0), "was checked"),
-    (lambda p: p["repos_considered"].pop(), "repos_considered must say whether"),
-    (lambda p: p["repos_considered"][0].update(note=""), "repos_considered"),
-    (lambda p: p["solution"]["options"][1].pop("why_not"), "say why not"),
-    (lambda p: p["evidence_sources"][3].update(note=""), "needs status"),
-    (lambda p: p["dates"].append({"what": "prod", "date": "2026-10-21", "kind": "deploy"}), "deploy date needs the evidence"),
-    (lambda p: p["dates"].append({"what": "x", "date": "2026-10-21", "kind": "production"}), "needs kind"),
-    (lambda p: p["bug"].update(confidence="high") or p["findings"][0].update(how_sure=3), "confidence is high"),
-    (lambda p: p["bug"].pop("competing_explanations"), "no competing explanation"),
-    (lambda p: p["bug"].pop("where"), "bug.where"),
-    (lambda p: p["bug"]["regression"].pop("previous_behaviour"), "what the code did before"),
-    (lambda p: p.pop("failure_modes"), "no failure-mode scan"),
-    (lambda p: p["solution"]["options"].pop(), "at least two options"),
-    (lambda p: p["solution"]["options"][1].update(first_test=""), "missing 'first_test'"),
-    (lambda p: p["solution"].update(recommended="nothing"), "recommended must name"),
-    (lambda p: [o.pop("restores_previous", None) for o in p["solution"]["options"]], "restore the previous behaviour"),
-    (lambda p: p["open_items"][0].update(tried=[]), "lists nothing that was tried"),
-])
-def test_each_coverage_rule_fires(tmp_path, mutate, expect):
-    p = good(tmp_path)
-    mutate(p)
-    assert any(expect in x for x in lint(p, tmp_path)), lint(p, tmp_path)
-
-
-def test_a_regression_may_leave_release_unchecked_only_with_a_reason(tmp_path):
-    p = good(tmp_path)
-    p["dates"] = [d for d in p["dates"] if d["kind"] != "release"]  # a regression with no release date and the source marked checked
-    assert any("release or deploy date" in x for x in lint(p, tmp_path))
-    for s in p["evidence_sources"]:
-        if s["name"] == "release or deploy":
-            s.update(status="not_checked", note="no release record reachable; tried git tags (none contain it)")
-    assert lint(p, tmp_path) == []
-
-
-def test_cli_proposal_check_and_lookup_usage(tmp_path, repo):
+def test_cli_proposal_check_refuses_a_bug_proposal_and_lookup_answers(tmp_path, repo):
     r, bad = repo
     env = dict(os.environ, SHIPWRIGHT_HOME=str(tmp_path / "h"))
-    p = good(tmp_path)
     f = tmp_path / "proposal.json"
-    f.write_text(json.dumps(p))
-    ok = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "proposal", "check", str(f), "--root", "svc=%s" % (tmp_path / "svc")], capture_output=True, text=True, env=env)
-    assert ok.returncode == 0 and (tmp_path / "proposal.md").exists(), ok.stderr
-    p["solution"]["options"].pop()
-    f.write_text(json.dumps(p))
-    bad_run = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "proposal", "check", str(f), "--root", "svc=%s" % (tmp_path / "svc")], capture_output=True, text=True, env=env)
-    assert bad_run.returncode == 1 and "at least two options" in bad_run.stderr
+    f.write_text(json.dumps({"ticket": "PD-1", "bug": {"what": "x"}}))
+    out = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "proposal", "check", str(f)], capture_output=True, text=True, env=env)
+    assert out.returncode != 0 and "triage skill" in (out.stderr + out.stdout)               # a bug is triaged in markdown; only a change proposal is checked here
     rel = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "lookup", "release", bad, "--repo", str(r)], capture_output=True, text=True, env=env)
     assert json.loads(rel.stdout)["first_release_tag"] == "v1.2.33"
 
@@ -211,15 +148,6 @@ def test_the_driver_investigate_prompt_is_read_only_autonomous_and_ends_at_a_pro
     assert "PD-9" in t and "shipwright checkout" in t
     assert "read-only" in t and "Do not stop to ask the human anything" in t and "--kind proposal" in t and "Never use a token or login" in t
     assert "proposal" in drv.HEADLESS
-
-
-def test_a_restore_option_must_name_the_earlier_commit_it_reapplies(tmp_path):
-    p = good(tmp_path)
-    p["solution"]["options"][0]["restores"] = "brings back the old behaviour"
-    p["solution"]["options"][0]["reintroduces"] = "x"
-    assert any("names no commit" in x for x in lint(p, tmp_path))
-    p["solution"]["options"][0]["restores"] = ""
-    assert any("names no commit" in x for x in lint(p, tmp_path))
 
 
 def test_lookup_commit_lists_the_files_a_revert_would_touch(repo):
@@ -322,7 +250,7 @@ def test_cost_report_splits_main_from_subagents_and_flags_waste(tmp_path, monkey
 
 def test_agents_are_turn_capped_and_the_prompt_can_pick_the_sub_model():
     base = ROOT / "plugins" / "shipwright" / "agents"
-    assert "maxTurns: 45" in (base / "rca.md").read_text() and "maxTurns: 25" in (base / "claim-verifier.md").read_text()
+    assert not (base / "rca.md").exists() and not (base / "claim-verifier.md").exists()   # the cause analysis and the recheck are skills now
     assert "model: sonnet" in drv.investigate_prompt("PD-9", sub_model="sonnet") and "model: " not in drv.investigate_prompt("PD-9")
 
 
@@ -408,56 +336,6 @@ def test_generic_ticket_words_do_not_match_and_aids_list_investigation_skills_of
     assert names[0] == "webhooks-investigate"  # ordered by how likely it fits the ticket
     assert "de-dbt-explain-model" in names and "webhooks-investigate" in names and "dg-datadog" in names and "de-gh-pr-ship" not in names and "de-dbt-new-model" not in names
     assert cap.aids(caps, {"other"}) == []
-
-
-def test_recommending_against_a_restore_needs_a_cited_reason(tmp_path):
-    p = good(tmp_path)
-    p["solution"]["recommended"] = "start anchor row"           # not the restoring option
-    p["solution"]["options"][0]["why_not"] = "it undoes deliberate changes and risks double billing"
-    p["solution"]["options"][1].pop("why_not")
-    assert any("specific citation" in x for x in lint(p, tmp_path))
-    p["solution"]["options"][0]["why_not"] = "realtime.py:1331 still posts the summed row, so restoring would bill twice"
-    assert lint(p, tmp_path) == []
-    q = good(tmp_path)                                           # recommending the restore needs no such citation
-    assert lint(q, tmp_path) == []
-
-
-def test_the_origin_is_named_and_fixes_belong_at_it(tmp_path):
-    p = good(tmp_path)
-    p["bug"].pop("origin")
-    assert any("bug.origin must name" in x for x in lint(p, tmp_path))
-    p = good(tmp_path)
-    p["bug"]["origin"]["path"] = "ghost.py"
-    assert any("does not exist" in x for x in lint(p, tmp_path))
-    p = good(tmp_path)
-    p["solution"]["options"][1].pop("layer")
-    assert any("needs layer" in x for x in lint(p, tmp_path))
-    # recommending a downstream compensation needs a cited reason
-    p = good(tmp_path)
-    p["solution"]["options"][1]["layer"] = "downstream"
-    p["solution"]["recommended"] = "start anchor row"
-    p["solution"]["options"][0]["why_not"] = "usage.py:2 still posts the summed row, so restoring would bill twice"
-    p["solution"]["options"][1].pop("why_not")
-    assert any("not the origin" in x for x in lint(p, tmp_path))
-    p["solution"]["why"] = "the origin cannot change: usage.py:3 is generated code"
-    assert lint(p, tmp_path) == []
-
-
-def test_every_bug_states_whether_a_recent_change_caused_it(tmp_path):
-    p = good(tmp_path)
-    p["bug"].pop("regression")
-    assert any("must be true or false" in x for x in lint(p, tmp_path))
-    p = good(tmp_path)
-    p["bug"]["regression"] = {"is_regression": False}
-    assert any("what recent history you examined" in x for x in lint(p, tmp_path)) or any("regression.checked" in x for x in lint(p, tmp_path))
-    p["bug"]["regression"]["checked"] = "last 60 days of usage.py: 3 commits, none touch the write path"
-    assert lint(p, tmp_path) == []
-    p = good(tmp_path)
-    p["bug"]["regression"].pop("intent")
-    assert any("what that commit was meant to fix" in x for x in lint(p, tmp_path))
-    p = good(tmp_path)
-    p["solution"]["options"][0].pop("reintroduces")
-    assert any("reintroduces" in x for x in lint(p, tmp_path))
 
 
 def test_suspects_rank_recent_commits_that_touch_the_files_and_the_terms(repo):
@@ -644,20 +522,3 @@ def test_a_ticket_file_stands_in_for_jira(tmp_path, monkeypatch):
     t = drv.investigate_prompt("FEAT-1", ticket_path="/x/ticket.md")
     assert "already saved at /x/ticket.md" in t and "do not run shipwright triage start" in t and "already saved" not in drv.investigate_prompt("FEAT-1")
 
-
-def test_a_bug_proposal_must_say_the_code_is_really_in_use(tmp_path):
-    p = good(tmp_path)
-    roots = {"svc": str(tmp_path / "svc")}
-    ck = lambda: inv.lint_proposal(p, roots, sw._check_ref)   # noqa: E731
-    assert not any("liveness" in x for x in ck())
-    del p["bug"]["liveness"]
-    assert any("bug.liveness is missing" in x for x in ck())
-    p["bug"]["liveness"] = [{"path": "other.py", "status": "alive", "static": "x", "runtime": "y"}]
-    assert any("no entry for usage.py" in x for x in ck())                                           # the origin must be covered
-    p["bug"]["liveness"] = [{"path": "usage.py", "status": "maybe", "static": "", "runtime": " "}]
-    msgs = " ".join(ck())
-    assert "status must be alive|legacy|unreachable|unknown" in msgs and "in static" in msgs and "in runtime" in msgs
-    p["bug"]["liveness"] = [{"path": "usage.py", "status": "legacy", "static": "the old page redirects away", "runtime": "python-requests only, no browser, none in production"}]
-    assert any("needs a note on why the bug or the fix still matters" in x for x in ck())
-    p["bug"]["liveness"][0]["note"] = "an API client still calls it"
-    assert not any("liveness" in x for x in ck())

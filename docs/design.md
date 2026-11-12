@@ -3,7 +3,7 @@
 Shipwright is a Claude Code plugin plus a thin driver. It takes a ticket (an epic, story, task or bug; one repo or several) to reviewed draft PRs with evidence. The model does the thinking; hooks and
 code enforce the order; a human decides at every checkpoint. Nothing is merged, deployed or pushed to a protected branch, and a PR is a draft a human asks for.
 
-Diagram: `docs/architecture.html`. Research behind the choices: `docs/research/layers.md`. A recorded end-to-end simulation: `docs/e2e-simulation-2026-11-05.md`. Open work: `TODO.md`.
+Research behind the choices: `docs/research/layers.md`. A recorded end-to-end simulation: `docs/e2e-simulation-2026-11-05.md`. Open work: `TODO.md`.
 
 ## Principles
 1. **Layer, don't replace.** Each repo's own CLAUDE.md, skills, agents and reviewers win. Per-repo *playbooks* (gates, experts, rules, conformance checks, each cited to a file and line) point at them.

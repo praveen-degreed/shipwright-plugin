@@ -534,7 +534,6 @@
  ],
  "local_env": {
   "provider": "local-stack",
-  "source": "https://github.com/dfranklin07/ai_native/pull/42 (.claude/skills/local-stack/SKILL.md, read 2026-11-05, not run)",
   "up": "python3 -I tools/local-stack/stack.py up <task> [--dotnet <ref>] [--fe <ref>] [--py <ref>] [--db dev|staging]",
   "status": "python3 -I tools/local-stack/stack.py ls --json",
   "url": "https://localhost:<44300 + 10*slot> (the .NET LXP serves the built frontend); Python on <8000 + 10*slot>",

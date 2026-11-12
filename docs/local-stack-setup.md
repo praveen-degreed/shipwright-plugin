@@ -1,10 +1,10 @@
 # Local full-stack environment (setup notes, verified 2026-11-05)
 
-Shipwright's optional `local_env` provider is the `local-stack` skill from `dfranklin07/ai_native` (PR #42). These are the steps that were actually run to prepare a Mac for it, what each needs, and what only a person can do.
+Shipwright ships its own `local-stack` tool (`plugins/shipwright/tools/local-stack/stack.py`, a copy; see THIRD_PARTY_NOTICES.md) and never searches for another. Two environment variables place its files: `SHIPWRIGHT_STACK_ROOT` (the clones of the three repos and the stack worktrees, default `~/.shipwright/local-stack/root`) and `SHIPWRIGHT_STACK_HOME` (state, logs and the secrets cache, default `~/.shipwright/local-stack`); `SHIPWRIGHT_LOCAL_STACK` can still point at a different copy of the tool. To keep stacks you already started, set the two variables to the folders they use. These are the steps that were actually run to prepare a Mac for it, what each needs, and what only a person can do.
 The tool itself was read, not audited in full; its own verification table says text chat is proven and voice speech is not.
 
 ## What the tool expects
-- `ROOT/Degreed`, `ROOT/fe-workspace` and `ROOT/degreed-coach-builder` **inside** the `ai_native` checkout (the clones are gitignored there). If your clones are siblings elsewhere, clone `ai_native` into its own folder and symlink them in, then add the three names to `.git/info/exclude` (the repo's `.gitignore` patterns have a trailing slash and do not match symlinks).
+- `ROOT/Degreed`, `ROOT/fe-workspace` and `ROOT/degreed-coach-builder` **inside** the stack root. If your clones are siblings elsewhere, symlink them into the stack root, then add the three names to `.git/info/exclude` (the repo's `.gitignore` patterns have a trailing slash and do not match symlinks).
 - A built frontend bundle in the primary Degreed clone (`trunk/Degreed.Web.vNext/scripts/deploy/dgapp/main.js`) for the fast `--fe shared` mode.
 - A shared Python venv at `degreed-coach-builder/venv` that can import uvicorn and fastapi.
 
@@ -17,13 +17,13 @@ The tool itself was read, not audited in full; its own verification table says t
 6. `python3 -I tools/local-stack/stack.py doctor` (hide your own token and Azure login from it while you are only checking the machine: `env -u NODE_AUTH_TOKEN AZURE_CONFIG_DIR=/tmp/no-az ...`).
 
 ## Steps only the developer can do
-- A classic GitHub PAT with `read:packages` and Degreed SSO authorised, in `<ai_native root>/.env` as `NODE_AUTH_TOKEN=` (the NuGet feed restore fails without it).
+- A classic GitHub PAT with `read:packages` and Degreed SSO authorised, in `<local-stack folder>/.env` as `NODE_AUTH_TOKEN=` (the NuGet feed restore fails without it).
 - `az login` (Python reads Azure App Config with your login).
 - `dotnet dev-certs https --trust` (asks for your password; cosmetic, the browser warns otherwise).
 - Azure OpenAI keys in the same `.env` (`AZURE_GPT_5_1_*`, `AZURE_ADA_LARGE_*`) for a chat turn; `LIVEKIT_*` for voice.
 
 ## Using it with Shipwright
-`shipwright stack up --approved-by NAME` (run in the task's worktree) does the hand-off: it refuses unless a named human allows it and the task's work is committed locally, gives the stack's clone the task commit as a local ref (`shipwright/<ticket>`, nothing pushed), runs `stack.py up` with only that repo's layer from the branch, and records the stack URL as the task's access. `stack where|ls|status|down|rm --yes` manage it; set `SHIPWRIGHT_LOCAL_STACK` to the ai_native checkout if it is not in a usual place.
+`shipwright stack up` (run in the task's worktree, as the person running it) does the hand-off: it refuses unless the task's work is committed locally, gives the stack's clone the task commit as a local ref (`shipwright/<ticket>`, nothing pushed), runs `stack.py up` with only that repo's layer from the branch, and records the stack URL as the task's access. `stack where|ls|status|down|rm --yes` manage it; set `SHIPWRIGHT_LOCAL_STACK` to the local-stack folder checkout if it is not in a usual place.
 
 The access phase may offer it (see the repo playbook's `local_env`). The stack uses the SHARED remote Dev or Staging database, so verification is read-only unless the human allows writes; cookies are per host, not per port, so use one browser session per stack;
 a stack checks out refs, so commit the task's work locally (nothing pushed) before `stack.py up <task> --py <branch>`; processes die with the session (`start <name>` brings a stack back).
@@ -38,8 +38,8 @@ Run on this Mac after the developer steps above (valid GitHub token with SSO, `a
 - Python at `http://localhost:8000`: `/docs` and `/openapi.json` return 200 (72 routes); `/health` and `/healthz` return 401 (auth required).
 - Not covered: login, a chat turn, voice (no worker, no `LIVEKIT_*`), and a task branch (both layers were detached `main`).
 - Harmless warnings seen: FastAPI duplicate operation IDs; `requirements.txt` differs from the shared venv's source.
-- Gotcha: a token that is only exported in a shell profile is invisible to an already-running session. Source the profile (or put it in `<ai_native>/.env`) before running `doctor`.
+- Gotcha: a token that is only exported in a shell profile is invisible to an already-running session. Source the profile (or put it in `<local-stack folder>/.env`) before running `doctor`.
 - Stop with `stack.py down sw-check`; remove with `stack.py rm sw-check`.
 
 ## Undo
-`rm -rf ~/.dotnet <ai_native checkout> <coach-builder>/venv`; `colima stop && brew uninstall colima docker`; `docker context use default`.
+`rm -rf ~/.dotnet <local-stack folder> <coach-builder>/venv`; `colima stop && brew uninstall colima docker`; `docker context use default`.

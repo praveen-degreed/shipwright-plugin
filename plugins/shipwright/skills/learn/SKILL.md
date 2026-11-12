@@ -11,7 +11,7 @@ You read what already happened and propose notes. A person accepts them; you nev
 Input: an area in words (the argument), for example `maestro quiz language`.
 
 ## 1. Pick the sources (cheap, no reading yet)
-- Past fixes with a known answer are in `$SHIPWRIGHT_HOME/bench/cases.json` (list of cases: `key`, `repos`, `truth` files changed by the real fix, `subjects`, `commits`). Filter with a short `python3 -c` for cases whose subjects, files or key match the area words; take at most 8, newest first. If the file is missing, use `git log --since=12.months --grep=WORD` in the checkouts.
+- Past fixes with a known answer: `git log --since=12.months --grep=WORD` in the repos, and the merged PRs for the area.
 - Our own runs are sources too: read `$SHIPWRIGHT_HOME/outcomes.jsonl` (written by `swdriver outcome`, one line per run: the person's verdict in their words and the PR's state and human feedback). A run whose verdict is `partly` or `wrong`, or whose PR drew human comments, is the best source: the note is what the person or the reviewers corrected. Use only human comments; bot comments are counted apart on purpose.
 - `shipwright checkout NAME` gives a fresh read-only `origin/main` checkout of each repo involved; read code there.
 

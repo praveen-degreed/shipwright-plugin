@@ -22,24 +22,6 @@ SECRET_PATH = re.compile(
 GIT_INTERNALS = re.compile(r"(^|/)\.git(/|$)")
 PROTECTED_BRANCH = r"(main|master|develop|release/[\w./-]+)"
 
-APPROVE = re.compile(r"\bgh\s+pr\s+review\s+[^;&|]*--approve\b|\bgh\s+api\b[^;&|]*/reviews\b[^;&|]*\bAPPROVE\b")
-
-
-def approval_allowed(command: str, cwd: str) -> bool:
-    """An approving review is allowed only when the person named `approve-review` in their standing authorization (shipwright authorize set --actions approve-review) for this repo."""
-    try:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from standing import allows_review_approval
-        m = re.search(r"(?:-R|--repo)[ =]+(?:[\w.-]+/)?([\w.-]+)", command) or re.search(r"repos/[\w.-]+/([\w.-]+)/pulls/", command)
-        repo = m.group(1) if m else ""
-        if not repo and cwd:
-            url = subprocess.run(["git", "-C", cwd, "remote", "get-url", "origin"], capture_output=True, text=True, timeout=5).stdout.strip()
-            repo = re.sub(r"\.git$", "", url.rstrip("/").rsplit("/", 1)[-1])
-        return bool(repo) and allows_review_approval(repo)
-    except Exception:
-        return False   # any doubt keeps the guard on
-
-
 BASH_RULES: list[tuple[re.Pattern, str]] = [
     (re.compile(r"\bgit\s+push\b[^;&|]*(\s--force\b|\s-f\b|\s--force-with-lease\b|\s\+\w)"), "force pushes are not allowed"),
     (
@@ -47,8 +29,7 @@ BASH_RULES: list[tuple[re.Pattern, str]] = [
         "pushing to a protected branch is not allowed; push a new branch and open a draft PR",
     ),
     (re.compile(r"\bgh\s+pr\s+merge\b"), "merging is a human decision"),
-    (re.compile(r"\bgh\s+pr\s+ready\b"), "marking ready or approving a PR is a human decision"),
-    (APPROVE, "marking ready or approving a PR is a human decision"),
+    (re.compile(r"\bgh\s+pr\s+ready\b"), "marking a PR ready is a human decision"),
     (re.compile(r"\bgh\s+pr\s+(close|merge\b.*--auto)\b|\bgh\s+pr\s+merge\b"), "closing a PR or turning on auto-merge is a human decision"),
     (re.compile(r"\bgh\s+api\b[^;&|]*(/merge\b|auto_merge|--method\s+(DELETE|delete))|markPullRequestReadyForReview|enablePullRequestAutoMerge|mergePullRequest|closePullRequest"), "merging, closing, auto-merging or marking ready through the API is a human decision"),
     (re.compile(r"\b(npm|yarn|pnpm)\s+publish\b|\bdotnet\s+nuget\s+push\b|\btwine\s+upload\b"), "publishing packages is not allowed"),
@@ -87,8 +68,6 @@ def decide(event: dict) -> str | None:
         command = str(args.get("command", ""))
         for rx, why in BASH_RULES:
             if rx.search(command):
-                if rx is APPROVE and approval_allowed(command, str(event.get("cwd") or "")):
-                    continue
                 return why
         if reads_secret(command):
             return "secret files must not be read or sent"
