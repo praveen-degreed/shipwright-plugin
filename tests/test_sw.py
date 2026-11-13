@@ -1065,6 +1065,9 @@ def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
     assert phase() == "blast-radius"
     assert run("blast-radius", "--file", "blast.md", "--level", "4").returncode == 0 and phase() == "review"
     assert run("review", "--verdict", "pass").returncode == 0 and phase() == "finish"
+    refused = run("done")
+    assert refused.returncode == 1 and "no local-stack attempt on record" in (refused.stdout + refused.stderr)   # the repo has a local stack and nothing says it was tried
+    assert run("local-attempt", "--reason", "docker info failed: colima is not running").returncode == 0
     assert run("done").returncode == 0 and phase() == "handoff"
     t = taskstate.find_task(repo)[1]
     assert t["status"] == "done" and t["criteria"]["approved_by"] == "Pat"
@@ -2000,3 +2003,42 @@ def test_the_shipped_playbooks_define_llm_evals_triggered_by_prompt_paths():
         pb = json.loads((base / ("%s.json" % r)).read_text())
         assert pb["llm_evals"] and all(e["triggers"] == ["prompts"] and e["needs_env"] and e["source"]["path"] for e in pb["llm_evals"]), r
         assert sw.llm_evals_for(pb, [pb["ask_classes"]["prompts"][0].replace("*", "x.py")]), r
+
+
+def _local_task(**kw):
+    t = taskstate.new_task("PD-1", "feature", ["*"], {}, False, "api")
+    t["criteria"] = {"text": "AC1: the endpoint returns 200", "approved_by": "x"}
+    t["criteria_checks"] = {"1": {"result": "unverified", "evidence": "no running service"}}
+    t.update(kw)
+    return t
+
+
+def test_a_ui_or_api_task_in_a_repo_with_a_local_stack_needs_an_attempt_on_record():
+    out = taskstate.ui_unmet(_local_task(local_env=True))
+    assert any("no local-stack attempt on record" in x for x in out)
+
+
+def test_an_access_record_or_a_recorded_failed_attempt_clears_it():
+    assert not any("local-stack attempt" in x for x in taskstate.ui_unmet(_local_task(local_env=True, access={"env": "http://localhost:4200"})))
+    assert not any("local-stack attempt" in x for x in taskstate.ui_unmet(_local_task(local_env=True, local_attempt={"reason": "colima not running, docker info failed"})))
+
+
+def test_no_local_env_in_the_playbook_means_no_such_requirement():
+    assert not any("local-stack attempt" in x for x in taskstate.ui_unmet(_local_task()))
+    assert not any("local-stack attempt" in x for x in taskstate.ui_unmet(_local_task(local_env=True, verify="none")))
+
+
+def test_local_attempt_command_records_the_reason_and_refuses_credentials(tmp_path):
+    repo = _git_repo_with_change(tmp_path, {}, {"a.py": "x\n"})
+    run = lambda *a: _cli(repo, "task", *a)  # noqa: E731
+    run("init", "PD-1", "--kind", "feature", "--verify", "api")
+    assert run("local-attempt", "--reason", "docker info failed: colima is not running").returncode == 0
+    assert taskstate.find_task(repo)[1]["local_attempt"]["reason"].startswith("docker info failed")
+    bad = run("local-attempt", "--reason", "token=abc123")
+    assert bad.returncode != 0 and "no credentials" in (bad.stdout + bad.stderr)
+    assert run("local-attempt").returncode != 0
+
+
+def test_a_task_started_in_a_playbook_repo_with_a_local_stack_remembers_it():
+    for r in ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant"):
+        assert json.loads((ROOT / "plugins" / "shipwright" / "playbooks" / ("%s.json" % r)).read_text()).get("local_env"), r

@@ -541,6 +541,7 @@ def _task_cmd(a: list) -> int:
             print(rt.summary(route))
         if pb:
             t["playbook"] = pb["repo"]
+            t["local_env"] = bool(pb.get("local_env"))
             t["pr_title_pattern"] = pb.get("pr_title_pattern", "")
             t["repo_review_skills"] = repo_review_skills(pb, Path.cwd())
         ts.save(Path.cwd(), t)
@@ -669,6 +670,13 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
         if "production" in env_url.lower() or re.search(r"(^|//)(www\.)?degreed\.com", env_url):
             raise ValueError("verification never runs against production")
         t["access"] = {"env": env_url, "profile": _arg(a, "--profile", ""), "session": _arg(a, "--session", ""), "confirmed_by": by, "note": _arg(a, "--note", "")}
+    elif sub == "local-attempt":
+        why = (_arg(a, "--reason", "") or "").strip()
+        if not why:
+            raise ValueError("local-attempt needs --reason TEXT: what you tried to start or reach the local stack and what stopped it (the machine check in shipwright:local-verify). No credential in it.")
+        if any(w in why.lower() for w in SECRET_WORDS) or re.search(r"(password|passwd|token|secret)\s*[=:]", why, re.IGNORECASE):
+            raise ValueError("local-attempt records no credentials: say what failed, never a password or token")
+        t["local_attempt"] = {"reason": why, "at": int(time.time())}
     elif sub == "skip-verify":
         by, why = _arg(a, "--by"), _arg(a, "--reason")
         if not by or not why:

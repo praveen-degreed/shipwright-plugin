@@ -389,6 +389,9 @@ def ui_unmet(t: dict) -> list:
     how = "in the browser" if mode in ("ui", "full-stack") else "with a real API request"
     items = criteria_items((t.get("criteria") or {}).get("text", ""))
     checks = t.get("criteria_checks") or {}
+    if mode and t.get("local_env") and not (t.get("access") or {}).get("env") and not (t.get("local_attempt") or {}).get("reason"):
+        out.append("no local-stack attempt on record: `shipwright stack use` (it records the stack as the task's access) or `shipwright task access --by NAME --env URL`; "
+                   "if the stack cannot start, `shipwright task local-attempt --reason \"what you tried and what stopped it\"`. This is a record, not a question; go on after it")
     for n, item in enumerate(items, 1):
         c = checks.get(str(n))
         if not c:
