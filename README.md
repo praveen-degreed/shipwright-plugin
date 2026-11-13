@@ -53,6 +53,7 @@ shipwright task init|triage|approve|repro-test|gates|criteria-check|default|revi
 
 Ticket text is redacted before the model reads it: `shipwright triage start KEY` replaces email addresses and tokens, strips hidden characters and HTML comments, and keeps the unredacted copy apart in `$SHIPWRIGHT_HOME/triage/<key>/raw/` (mode 0700). Names and other free-text personal data are not detected.
 shipwright task integrity [--allow-weaker-tests --reason TEXT]       # did the change weaken the tests? (also runs inside `task gates`; an override is recorded and listed in the PR body)
+shipwright task handoff --note TEXT | --final                              # --final writes the ending from the task state (outcome, decisions made for you, what needs you, what was verified) to handoff.md
 ```
 `shipwright task pr --title "KEY: ..." --body-file FILE` puts the write-up into the repo's PR template. The local stack: `docs/local-stack-setup.md`.
 

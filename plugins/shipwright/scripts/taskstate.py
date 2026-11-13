@@ -137,6 +137,9 @@ def snapshot(root, t: dict) -> dict:
         "reviews": {"claims": (t.get("claim_check") or {}).get("verdict", ""), "plan": rv("plan_review"), "code": rv("review"), "ux": rv("ux_review"),
                     "blast radius": ("level %s" % t["blast_radius"].get("level")) if (t.get("blast_radius") or {}).get("file") else ""},
         "pr": t.get("pr_url") or "", "defaults": len(t.get("defaults") or []),
+        "human_stops": len(t.get("need_human") or []), "needs_open": len(open_needs(t)),
+        "needs": ["[%s] %s" % (n.get("class", "?"), str(n.get("question", ""))[:100]) for n in open_needs(t)][:5],
+        "unverified": sum(1 for v in checks.values() if (v or {}).get("result") == "unverified"),
     }
 
 

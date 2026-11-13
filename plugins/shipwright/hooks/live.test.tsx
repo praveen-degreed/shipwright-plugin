@@ -35,6 +35,11 @@ const TASK = {
   reviews: { plan: 'pass', code: '' },
   scratchpad: ['2026-11-12 decision: focus the fieldset, not the first radio'],
   pr: '',
+  defaults: 2,
+  human_stops: 2,
+  needs_open: 1,
+  needs: ['[schema] add a nullable column?'],
+  unverified: 1,
   age_s: 5,
 }
 
@@ -67,6 +72,8 @@ test('the pane shows the delivery: steps, criteria, gates, reviews, decisions', 
   expect(await ui.find({ type: 'Text', text: /AC1/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /dotnet-expert/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /focus the fieldset/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /stops for a person 2 \(1 open\)/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /needs you: \[schema\]/ })).toBeTruthy()
   await ui.unmount()
   expect(opens).toBe(1)   // the pane opened by itself when the task was seen, once
 })

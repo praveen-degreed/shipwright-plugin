@@ -13,6 +13,11 @@ export type TaskView = {
   reviews: Record<string, string>
   scratchpad: string[]
   pr: string
+  defaults: number
+  human_stops: number
+  needs_open: number
+  needs: string[]
+  unverified: number
   age_s: number
 }
 

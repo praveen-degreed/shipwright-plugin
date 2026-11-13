@@ -59,6 +59,10 @@ def render(tasks: list) -> str:
         rv = ", ".join("%s %s" % (k, v) for k, v in (s.get("reviews") or {}).items() if v)
         if rv:
             lines.append("  reviews: " + rv)
+        if s.get("defaults") or s.get("human_stops") or s.get("unverified"):
+            lines.append("  decisions made for you: %d  ·  stops for a person: %d (%d open)  ·  unverified criteria: %d" % (s.get("defaults", 0), s.get("human_stops", 0), s.get("needs_open", 0), s.get("unverified", 0)))
+        for n in s.get("needs", []):
+            lines.append("  needs you: " + n)
         if s.get("pr"):
             lines.append("  PR: " + s["pr"])
         for l in s.get("scratchpad", [])[-3:]:

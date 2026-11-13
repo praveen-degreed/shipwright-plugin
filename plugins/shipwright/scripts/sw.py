@@ -599,15 +599,25 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
         return 0
     elif sub == "handoff":
         note = _arg(a, "--note")
-        if not note:
-            raise ValueError("handoff needs --note TEXT")
+        final = "--final" in a
+        if not note and not final:
+            raise ValueError("handoff needs --note TEXT (or --final for the ending: outcome, decisions made for you, what needs you, what was verified)")
         import datetime
 
         f = Path(root) / ".shipwright" / "handoff.md"
         f.parent.mkdir(parents=True, exist_ok=True)
         with f.open("a") as fh:
-            fh.write("- %s [%s] %s\n" % (datetime.date.today().isoformat(), ts.phase(t)[0], note))
-        print("noted")
+            if note:
+                fh.write("- %s [%s] %s\n" % (datetime.date.today().isoformat(), ts.phase(t)[0], note))
+            if final:
+                fh.write(("\n" if f.stat().st_size else "") + final_handoff(t, datetime.date.today().isoformat()) + "\n")
+        if final:
+            keep = home() / "tasks" / str(t.get("ticket"))
+            keep.mkdir(parents=True, exist_ok=True)
+            (keep / "handoff.md").write_text(f.read_text())       # the same text in both places, not two competing files
+            print("final handoff written: %s (copy: %s)" % (f, keep / "handoff.md"))
+        else:
+            print("noted")
         return 0
     elif sub == "mark-ui":
         t["verify"] = "full-stack" if ts.verify_mode(t) == "api" else "ui"
@@ -912,6 +922,30 @@ def decision_line(d: dict) -> str:
     head = "%s%s%s: chose %s" % ("**changes the scope** " if d.get("changes_scope") else "", "[%s] " % d["class"] if d.get("class") else "", d["question"], d["chose"])
     extra = [x for x in ("evidence: %s" % d["evidence"] if d.get("evidence") else "", "reversible: %s" % ("yes" if d["reversible"] else "no") if "reversible" in d else "") if x]
     return "- " + head + ("; " + "; ".join(extra) if extra else "")
+
+
+def final_handoff(t: dict, day: str) -> str:
+    """The ending, rendered from the recorded state in the order the person needs it: outcome, decisions made for them, what needs them, then the checklist of what was verified."""
+    ts = _tk()
+    ph = ts.phase(t)[0]
+    out = ["## Final handoff (%s)" % day, "", "**Outcome:** " + (("draft PR " + t["pr_url"]) if t.get("pr_url") else "no PR yet (phase: %s)%s" % (ph, "; " + "; ".join(ts.unmet(t)[:3]) if ts.unmet(t) else ""))]
+    dflt = sorted(t.get("defaults") or [], key=lambda d: not d.get("changes_scope"))
+    out += ["", "**Decisions made for you**"] + ([decision_line(d) for d in dflt] or ["- none"])
+    checks = t.get("criteria_checks") or {}
+    needs = ["- [%s] %s (meanwhile: %s)" % (n["class"], n["question"], n["default"]) for n in ts.open_needs(t)]
+    needs += ["- AC%s not verified: %s" % (k, v.get("evidence", "") or "no reason recorded") for k, v in sorted(checks.items()) if (v or {}).get("result") == "unverified"]
+    out += ["", "**Needs you**"] + (needs or ["- nothing"])
+    out += ["", "**Verified**"]
+    gates = t.get("gates") or {}
+    out += ["- gates: " + (", ".join("%s %s" % (n, "pass" if g.get("exit") == 0 else "FAIL") for n, g in sorted(gates.items())) or "none run")]
+    ok = [(k, v) for k, v in sorted(checks.items()) if (v or {}).get("result") in ("pass", "fail")]
+    out += ["- criteria: " + (", ".join("AC%s %s on %s" % (k, v["result"], v.get("env", "?")) for k, v in ok) or "none checked end to end")]
+    rv = {k: (t.get(k) or {}).get("verdict", "") for k in ("claim_check", "plan_review", "review", "ux_review")}
+    out += ["- reviews: " + (", ".join("%s %s" % (k.replace("_", " "), v) for k, v in rv.items() if v) or "none recorded")]
+    br = t.get("blast_radius") or {}
+    if br.get("file"):
+        out += ["- blast radius: level %s%s" % (br.get("level"), " (UNPROVEN)" if br.get("unproven") else "")]
+    return "\n".join(out)
 
 
 def pr_body(t: dict) -> str:
