@@ -1,0 +1,33 @@
+{
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": {
+      "denyRead": [
+        "~/.ssh",
+        "~/.aws",
+        "~/.config/gh",
+        "~/.kube",
+        "~/.docker/config.json",
+        "~/.azure"
+      ]
+    },
+    "network": {
+      "allowManagedDomainsOnly": true,
+      "allowedDomains": [
+        "github.com",
+        "api.github.com",
+        "*.githubusercontent.com",
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "staging.degreed.com",
+        "YOUR-JIRA-HOST"
+      ],
+      "deniedDomains": [
+        "uploads.github.com"
+      ]
+    }
+  }
+}

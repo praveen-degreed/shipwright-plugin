@@ -377,5 +377,17 @@
    "voice speech end to end is NOT verified by its author; a text chat turn is"
   ],
   "shipwright_command": "not available: degreed-assistant is only an external URL layer in local-stack"
+ },
+ "ask_classes": {
+  "auth": [
+   "backend/middleware/internal_auth.py"
+  ],
+  "prompts": [
+   "backend/genai/prompts/*",
+   "backend/dg_maestro/*"
+  ],
+  "privacy": [
+   "backend/dg_maestro/trace_log.py"
+  ]
  }
 }

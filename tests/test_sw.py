@@ -1137,7 +1137,8 @@ def test_managed_settings_template_uses_only_documented_keys_and_stays_in_sync_w
     market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())
     assert "degreed-harness" in cfg["extraKnownMarketplaces"] and market["name"] == "degreed-harness"
     deny = cfg["permissions"]["deny"]
-    assert all(d.startswith(("Bash(", "Read(")) for d in deny) and "Bash(gh pr merge:*)" in deny and "Read(./.env)" in deny
+    assert all(d.startswith(("Bash(", "Read(")) for d in deny) and "Bash(gh pr merge *)" in deny and "Read(./.env)" in deny
+    assert not any(d.endswith(":*)") for d in deny)                                  # the documented rule form is a space and a star
     guide = (base / "README.md").read_text()
     assert "command" in guide and "not confirmed" in guide.lower() and "YOUR-ORG" in guide
 
@@ -1733,7 +1734,7 @@ def test_defaults_taken_are_recorded_listed_in_the_pr_body_with_scope_changing_o
     assert run("default", "--question", "x").returncode == 1                                        # a default needs what was chosen
     t = taskstate.find_task(tmp_path)[1]
     body = sw.pr_body(t)
-    assert "Defaults taken" in body and body.index("changes the scope") < body.index("cap the front end too?")
+    assert "Decisions made for you" in body and body.index("changes the scope") < body.index("cap the front end too?")
     assert taskstate.snapshot(tmp_path, t)["defaults"] == 2
 
 
@@ -1816,3 +1817,107 @@ def test_prompt_hint_does_not_treat_review_labels_as_tickets():
     pasted = "W1 containment, P0-2 state is writable, SEC-067 prompt logging, W10 observability: shipwright improvement plan"
     assert ph.decide({"prompt": pasted, "cwd": "/tmp"}) is None
     assert ph.decide({"prompt": "shipwright AIDATASCI-5116", "cwd": "/tmp"}) is not None
+
+
+def test_a_default_carries_class_evidence_and_reversibility(tmp_path):
+    run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
+    run("init", "PD-42", "--kind", "bug")
+    refused = run("default", "--question", "also touch the token check?", "--chose", "no", "--class", "auth")
+    assert refused.returncode == 1 and "--evidence" in refused.stderr                                  # an ask-class default must show what was checked
+    assert run("default", "--question", "x?", "--chose", "y", "--class", "bogus").returncode == 1
+    assert run("default", "--question", "x?", "--chose", "y", "--reversible", "maybe").returncode == 1
+    assert run("default", "--question", "also touch the token check?", "--chose", "no", "--class", "auth",
+               "--evidence", "auth.py:40 only reads the token", "--reversible", "yes").returncode == 0
+    assert run("default", "--question", "name the helper?", "--chose", "build_x").returncode == 0     # an ordinary default needs no evidence
+    body = sw.pr_body(taskstate.find_task(tmp_path)[1])
+    assert "Decisions made for you" in body and "[auth] also touch the token check?: chose no" in body
+    assert "evidence: auth.py:40 only reads the token; reversible: yes" in body
+    assert "name the helper?: chose build_x" in body
+
+
+def test_need_human_is_the_recorded_reason_to_stop_and_the_work_goes_on_the_default(tmp_path):
+    run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
+    run("init", "PD-43", "--kind", "feature")
+    assert run("need-human", "--class", "bogus", "--question", "q", "--default", "d", "--evidence", "e").returncode == 1
+    assert run("need-human", "--class", "auth", "--question", "q", "--default", "d").returncode == 1                         # evidence is required
+    r = run("need-human", "--class", "schema", "--question", "add a nullable column?", "--default", "no, reuse the existing column", "--evidence", "Foo.sql:12 already has Status")
+    assert r.returncode == 0 and "keep working on the default" in r.stdout
+    t = taskstate.find_task(tmp_path)[1]
+    assert [n["status"] for n in taskstate.open_needs(t)] == ["open"] and t["need_human"][0]["class"] == "schema"
+    assert t["defaults"][-1]["chose"] == "no, reuse the existing column" and t["defaults"][-1]["class"] == "schema"          # the default is a recorded decision too
+    body = sw.pr_body(t)
+    assert "Open questions for you" in body and "[schema] add a nullable column?" in body and "Decisions made for you" in body
+    assert run("need-human", "--answer", "9", "--text", "yes").returncode == 1                                                # no such question
+    assert run("need-human", "--answer", "1").returncode == 1                                                                   # the answer text is required
+    assert run("need-human", "--answer", "1", "--text", "yes, add it").returncode == 0
+    t = taskstate.find_task(tmp_path)[1]
+    assert taskstate.open_needs(t) == [] and t["need_human"][0]["answer"] == "yes, add it"
+    assert "Open questions for you" not in sw.pr_body(t)
+    stuck = run("need-human", "--class", "stuck", "--question", "fix rounds used up", "--default", "report and stop", "--evidence", "3 rounds, same failure")
+    assert stuck.returncode == 0 and "class" not in taskstate.find_task(tmp_path)[1]["defaults"][-1]                      # stuck is not an ask-class decision
+
+
+def test_every_playbook_ask_classes_is_well_formed():
+    import json
+    seen = 0
+    for f in sorted((ROOT / "plugins" / "shipwright" / "playbooks").glob("*.json")):
+        classes = json.loads(f.read_text()).get("ask_classes")
+        if classes is None:
+            continue
+        seen += 1
+        assert isinstance(classes, dict) and classes, f.name
+        for cls, globs in classes.items():
+            assert cls in taskstate.ASK_CLASSES, (f.name, cls)
+            assert isinstance(globs, list) and globs and all(isinstance(g, str) and g and not g.startswith("/") for g in globs), (f.name, cls)
+    assert seen == 4                                                                                                         # every repo's playbook names its ask-class paths
+
+
+def test_a_default_cannot_skip_the_evidence_rule_by_leaving_the_class_out(tmp_path):
+    run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
+    run("init", "PD-44", "--kind", "bug")
+    r = run("default", "--question", "also change the token check?", "--chose", "no")
+    assert r.returncode == 1 and "reads like a auth decision" in r.stderr and "--class auth" in r.stderr
+    assert run("default", "--question", "also change the token check?", "--chose", "no", "--evidence", "only the name differs, not auth logic").returncode == 0
+    assert run("default", "--question", "name the helper?", "--chose", "build_x").returncode == 0
+    assert taskstate.ask_class_hint("add a migration for the new column?") == "schema" and taskstate.ask_class_hint("rename a variable") == ""
+
+
+def test_gates_run_the_playbooks_command_not_the_one_in_the_task_state(tmp_path, monkeypatch, capsys):
+    pb = {"repo": "demo", "gates": [{"name": "fmt", "cmd": "true"}, {"name": "lint", "cmd": "true"}]}
+    monkeypatch.setattr(sw, "playbook_for", lambda d: pb)
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    assert sw._task_cmd(["task", "init", "PD-88", "--kind", "feature", "--gate", "fmt=echo planted", "--gate", "custom=exit 0"]) == 0
+    t = taskstate.find_task(tmp_path)[1]
+    t["gate_cmds"]["lint"] = "exit 1"                                                       # the agent edits the state: a gate command, and a command for a playbook gate
+    t["required_gates"] = sorted(set(t["required_gates"]) | {"lint"})
+    taskstate.save(tmp_path, t)
+    capsys.readouterr()
+    sw._task_cmd(["task", "gates"])
+    t = taskstate.find_task(tmp_path)[1]
+    assert t["gates"]["fmt"]["cmd"] == "true" and t["gates"]["fmt"]["exit"] == 0           # the playbook's command ran, not the planted one
+    assert t["gates"]["lint"]["cmd"] == "true" and t["gates"]["lint"]["exit"] == 0         # an edited command was replaced
+    assert t["gates"]["custom"]["cmd"] == "exit 0"                                         # a custom gate the playbook does not know still comes from the state
+    assert t["gate_cmds"]["fmt"] == "true"                                                  # and the state is healed
+    assert "differs from the playbook" in capsys.readouterr().err
+
+
+def test_effective_gate_cmds_keeps_custom_gates_and_adds_nothing():
+    cmds, notes = sw.effective_gate_cmds({"a": "x", "mine": "y"}, {"gates": [{"name": "a", "cmd": "x"}]})
+    assert cmds == {"a": "x", "mine": "y"} and notes == []
+    cmds, notes = sw.effective_gate_cmds({"a": "tampered"}, {"gates": [{"name": "a", "cmd": "x"}]})
+    assert cmds == {"a": "x"} and len(notes) == 1
+    assert sw.effective_gate_cmds({"a": "x"}, {}) == ({"a": "x"}, [])                      # no playbook: nothing to compare with
+
+
+def test_the_sandbox_template_uses_only_keys_the_docs_list_and_the_guide_says_it_is_untested():
+    base = ROOT / "managed-settings"
+    cfg = json.loads((base / "managed-settings.sandbox.example.json").read_text())
+    assert set(cfg) == {"sandbox"}
+    sb = cfg["sandbox"]
+    assert set(sb) <= {"enabled", "failIfUnavailable", "allowUnsandboxedCommands", "filesystem", "network", "credentials"}
+    assert sb["enabled"] is True and sb["failIfUnavailable"] is True and sb["allowUnsandboxedCommands"] is False
+    assert set(sb["filesystem"]) <= {"denyRead", "allowRead", "denyWrite", "allowWrite"}
+    assert set(sb["network"]) <= {"allowedDomains", "deniedDomains", "strictAllowlist", "allowManagedDomainsOnly"}
+    guide = (base / "README.md").read_text()
+    assert "not a drop-in" in guide and "not tested" in guide.lower() and "YOUR-JIRA-HOST" in guide and "GitHub" in guide
