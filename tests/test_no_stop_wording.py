@@ -32,3 +32,9 @@ def test_the_other_workflows_point_at_the_rule():
     for name in ("bug", "feature"):
         t = re.sub(r"\s+", " ", (PLUGIN / "skills" / name / "SKILL.md").read_text())
         assert "Resolve before you ask" in t, name
+
+
+def test_triage_and_bug_keep_raw_log_values_out_of_notes_and_prs():
+    for name in ("triage", "bug"):
+        t = re.sub(r"\s+", " ", (PLUGIN / "skills" / name / "SKILL.md").read_text())
+        assert "other people's data" in t and ("never a raw" in t or "never copy a raw value" in t), name
