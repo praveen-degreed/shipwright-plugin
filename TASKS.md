@@ -39,7 +39,7 @@ Per-task scratchpad and the live pane (#9 to #15); CI, `pyproject.toml` and `shi
 T-01 (CI and doctor) is #22, merged; it differs from the old spec in two places on purpose: Python 3.9 stays the minimum, because that is what the machine and the plugin use, and the Jira CLI is optional in `doctor` because a ticket can be pasted.
 
 ## Blocked on the owner
-- **T-03 leftovers:** remove the Datadog tools from the chief (a person grants them per task)? And keep screenshots readable (the old spec said binary attachments are not read)?
+- **T-03 leftovers:** decided 2026-11-13: the chief keeps its Datadog tools (logs are the evidence for a bug report); instead the triage and bug skills say not to copy raw log values into notes, the proposal or the PR. Still open: whether screenshots and videos stay readable (they do today).
 - **Sandbox (W1/W2):** the plugin's own commands need tokens inside the sandbox (`shipwright triage start` reads `JIRA_API_TOKEN`; `gh pr create` uses the GitHub login). Deny them and the workflow breaks; exclude them and they run with full access.
 - **Repo admin access:** make the `ci` check required on `main`; branch rules; the problems in the other repos' PR gates.
 - **Pod 4:** the `dg-loop` conversation and the bake-off tickets.
