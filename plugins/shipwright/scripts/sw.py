@@ -7,7 +7,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright worktree new KEY --repo NAME | list | clean [--yes]   a worktree from the latest main for the work, and removing the finished ones (merged PR, no changes)
     shipwright stack where|ls|status|up|down|rm       a full local environment through the team's local-stack tool (SHIPWRIGHT_LOCAL_STACK) (needs a named human; shared remote database)
-    shipwright task init [--ui]|triage|approve|repro-test|gates|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui]|triage|approve|repro-test|gates|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|default|need-human|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright pack check|status PACK.json         a cited repo knowledge pack (symbols verified near the cited line); status shows staleness
     shipwright surface check FILE.json            a ticket's surfaces, work items and open questions, citations verified
     shipwright conform [--base REF]               check the branch's added lines against the repo's cited rules (an automatic gate)
@@ -33,6 +33,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import sys
 import urllib.error
 import urllib.request
@@ -643,8 +644,6 @@ def _task_cmd(a: list) -> int:
             raise ValueError("--verdict pass|findings_addressed (open blocking findings mean the review is not done)")
         t["ux_review"] = {"verdict": v, "file": _arg(a, "--file", "")}
     elif sub == "gates":
-        import time
-
         base = "origin/%s" % ((playbook_for(root) or {}).get("base_branch") or "main")
         files = changed_files(root, base) if any("{changed:" in c for c in t.get("gate_cmds", {}).values()) else []
         for name, cmd in t.get("gate_cmds", {}).items():
@@ -674,8 +673,56 @@ def _task_cmd(a: list) -> int:
         q, chose = _arg(a, "--question"), _arg(a, "--chose")
         if not q or not chose:
             raise ValueError("default needs --question TEXT --chose TEXT (what nobody could be asked, and what was assumed); add --changes-scope when the choice adds or drops a repo, a layer or part of the fix")
-        t.setdefault("defaults", []).append({"question": q, "chose": chose, "changes_scope": "--changes-scope" in a})
+        cls, evidence, reversible = _arg(a, "--class", "other"), (_arg(a, "--evidence", "") or "").strip(), _arg(a, "--reversible", "")
+        if cls not in ts.DECISION_CLASSES:
+            raise ValueError("--class is one of: %s" % ", ".join(ts.DECISION_CLASSES))
+        if reversible not in ("", "yes", "no"):
+            raise ValueError("--reversible is yes or no")
+        if cls in ts.ASK_CLASSES and not evidence:
+            raise ValueError("a %s decision needs --evidence TEXT: what you checked first (file:line, a commit, a test run). If the sources cannot settle it, record `shipwright task need-human` instead." % cls)
+        hint = ts.ask_class_hint(q) if cls == "other" else ""
+        if hint and not evidence:
+            raise ValueError("this reads like a %s decision: set --class %s with --evidence TEXT, or keep --class other and give --evidence saying why it is not one" % (hint, hint))
+        entry = {"question": q, "chose": chose, "changes_scope": "--changes-scope" in a}
+        if cls != "other":
+            entry["class"] = cls
+        if evidence:
+            entry["evidence"] = evidence
+        if reversible:
+            entry["reversible"] = reversible == "yes"
+        t.setdefault("defaults", []).append(entry)
         print("recorded: %s -> %s%s" % (q[:60], chose[:60], "  [CHANGES SCOPE: say so first in the report]" if "--changes-scope" in a else ""))
+    elif sub == "need-human":
+        if "--answer" in a:
+            try:
+                n = int(_arg(a, "--answer"))
+            except (TypeError, ValueError):
+                raise ValueError("--answer needs the number of the question (shipwright task show lists them)")
+            text = (_arg(a, "--text", "") or "").strip()
+            entry = next((x for x in t.get("need_human") or [] if x.get("n") == n), None)
+            if not text or entry is None:
+                raise ValueError("need-human --answer N --text TEXT: N must be a recorded question, and the text is the person's answer in their words")
+            entry.update({"status": "answered", "answer": text, "answered_at": int(time.time())})
+            print("need-human %d answered; apply it and check that the default you took still holds" % n)
+        else:
+            cls, q, dflt, evidence = _arg(a, "--class"), _arg(a, "--question"), _arg(a, "--default"), (_arg(a, "--evidence", "") or "").strip()
+            if cls not in ts.NEED_CLASSES:
+                raise ValueError("--class is one of: %s (stuck = the fix rounds are used up; access-unrecoverable only when no route around the access exists)" % ", ".join(ts.NEED_CLASSES))
+            if not q or not dflt or not evidence:
+                raise ValueError("need-human needs --question TEXT, --default TEXT (what you will do meanwhile) and --evidence TEXT (what you checked or tried first)")
+            n = len(t.get("need_human") or []) + 1
+            t.setdefault("need_human", []).append({"n": n, "class": cls, "question": q, "default": dflt, "evidence": evidence, "at": int(time.time()), "status": "open"})
+            decision = {"question": q, "chose": dflt, "changes_scope": False, "evidence": evidence, "need_human": n}
+            if cls in ts.ASK_CLASSES:
+                decision["class"] = cls
+            t.setdefault("defaults", []).append(decision)
+            pb = playbook_for(root)
+            globs = ((pb or {}).get("ask_classes") or {}).get(cls) or []
+            if globs:
+                files = changed_files(root, "origin/%s" % ((pb or {}).get("base_branch") or "main"))
+                if files and not any(ts.in_scope(x, globs) for x in files):
+                    print("note: no changed file is in the %s paths of this repo's playbook (%s); if the code can settle it, take a default instead" % (cls, ", ".join(globs[:3])), file=sys.stderr)
+            print("need-human %d recorded (%s). Write this question once, in one message, and keep working on the default. Apply the answer when it arrives." % (n, cls))
     elif sub == "pr-update":
         print(pr_update(t, root, _arg(a, "--by", "") or current_user(), "--push" in a))
         return 0
@@ -757,6 +804,13 @@ def apply_pr_template(template: str, ticket: str, kind: str, write_up: str, t: d
     return "%s\n\n%s\n\n%s" % (link, write_up.strip(), out)
 
 
+def decision_line(d: dict) -> str:
+    """One decision made for the person: what was chosen, in which class, on what evidence, and whether it can be undone."""
+    head = "%s%s%s: chose %s" % ("**changes the scope** " if d.get("changes_scope") else "", "[%s] " % d["class"] if d.get("class") else "", d["question"], d["chose"])
+    extra = [x for x in ("evidence: %s" % d["evidence"] if d.get("evidence") else "", "reversible: %s" % ("yes" if d["reversible"] else "no") if "reversible" in d else "") if x]
+    return "- " + head + ("; " + "; ".join(extra) if extra else "")
+
+
 def pr_body(t: dict) -> str:
     c = t.get("criteria") or {}
     lines = ["Ticket: %s" % t["ticket"], "", "## Acceptance criteria (approved by %s)" % c.get("approved_by", "?"), c.get("text", ""), "", "## Gates"]
@@ -766,7 +820,10 @@ def pr_body(t: dict) -> str:
         lines += ["", "## Failing test first", "- %s" % t["repro_test"]]
     dflt = sorted(t.get("defaults") or [], key=lambda d: not d.get("changes_scope"))
     if dflt:
-        lines += ["", "## Defaults taken (nobody could be asked; the person should confirm)"] + ["- %s%s: assumed %s" % ("**changes the scope** " if d.get("changes_scope") else "", d["question"], d["chose"]) for d in dflt]
+        lines += ["", "## Decisions made for you (change any of these on the PR)"] + [decision_line(d) for d in dflt]
+    asks = [n for n in (t.get("need_human") or []) if n.get("status") == "open"]
+    if asks:
+        lines += ["", "## Open questions for you (the work went on with the default shown)"] + ["- [%s] %s (meanwhile: %s)" % (n["class"], n["question"], n["default"]) for n in asks]
     gaps = [(k, v) for k, v in sorted((t.get("criteria_checks") or {}).items()) if (v or {}).get("result") == "unverified"]
     if gaps:
         lines += ["", "## Not verified"] + ["- AC%s: %s" % (k, v.get("evidence", "")) for k, v in gaps]
