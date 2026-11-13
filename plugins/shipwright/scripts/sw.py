@@ -508,10 +508,16 @@ def _task_cmd(a: list) -> int:
         ts.save(Path.cwd(), t)
         print("task %s (%s) started in %s; scope %s; gates %s%s; end-to-end verification: %s" % (a[2], kind, Path.cwd(), scope or "any", sorted(gates) or "none", "; playbook %s" % pb["repo"] if pb else "; no playbook for this repo", ts.verify_mode(t) or "not required"))
         return 0
-    root, t = ts.find_task(Path.cwd())
+    root, t = ts.find_task(Path.cwd())                      # raises TaskStateError (a ValueError) when task.json is unreadable: main prints it
     if not t:
         print("no task here: shipwright task init KEY --kind bug|feature", file=sys.stderr)
         return 1
+    with ts.locked(root):                                   # one `shipwright task` command at a time per task
+        root, t = ts.find_task(Path.cwd())                  # read again under the lock: another command may have saved while we waited
+        return _task_body(a, sub, root, t, ts, rt)
+
+
+def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
     ts.refresh_repo_review(t, root)          # the repo's own review skills as they are in this worktree now, not as they were when the task started
     if sub == "approve":
         stray, skip = [], False

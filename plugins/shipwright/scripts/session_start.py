@@ -21,7 +21,10 @@ def lessons() -> str:
 
 
 def decide(event: dict):
-    _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
+    try:
+        _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
+    except taskstate.TaskStateError as e:
+        return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": taskstate.state_warning(e)}}
     if not t or t.get("status") != "active":
         return None
     ph, nxt = taskstate.phase(t)

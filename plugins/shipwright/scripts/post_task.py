@@ -15,7 +15,10 @@ def decide(event: dict):
     cmd = (event.get("tool_input") or {}).get("command") or ""
     if "shipwright" not in cmd or " task " not in cmd + " ":
         return None
-    _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
+    try:
+        _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
+    except taskstate.TaskStateError as e:
+        return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": taskstate.state_warning(e)}}
     if not t:
         return None
     ph, nxt = taskstate.phase(t)

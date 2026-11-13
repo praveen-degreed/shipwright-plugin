@@ -5,33 +5,88 @@ are recorded from real exit codes, never from what a model claims."""
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
+import os
 import re
 import json
+import shutil
 import sys
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # Windows: no file locking; a single writer is assumed there
+    fcntl = None
+
 FILE = Path(".shipwright") / "task.json"
+LOCK = Path(".shipwright") / "task.lock"
+
+
+class TaskStateError(ValueError):
+    """task.json exists but cannot be read. Silence would switch every hook off for that task, so callers must say so."""
+
+
+def state_warning(err: Exception) -> str:
+    return "Shipwright: %s This task is NOT being enforced until the file is fixed." % err
 
 
 def find_task(start) -> tuple:
-    """Walk up from `start`; return (root, data) or (None, None)."""
+    """Walk up from `start`; return (root, data) or (None, None) when there is no task. Raises TaskStateError when task.json exists but is unreadable or not valid JSON."""
     p = Path(start or ".").resolve()
     for d in [p, *p.parents]:
         f = d / FILE
         if f.is_file():
             try:
-                return d, json.loads(f.read_text())
-            except (OSError, ValueError):
-                return None, None
+                data = json.loads(f.read_text())
+            except (OSError, ValueError) as e:
+                bak = f.with_name(f.name + ".bak")
+                raise TaskStateError("the task state %s cannot be read (%s: %s)." % (f, type(e).__name__, str(e)[:80]) +
+                                     ((" The last good copy is %s: restore it with `cp %s %s`." % (bak, bak, f)) if bak.is_file() else " There is no .bak copy."))
+            if not isinstance(data, dict):
+                raise TaskStateError("the task state %s is not a JSON object." % f)
+            return d, data
     return None, None
+
+
+def _atomic_write(f: Path, text: str) -> None:
+    """Write a file so that a crash leaves either the old or the new content, never half of one: a temp file in the same folder, then a rename."""
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name("%s.%d.tmp" % (f.name, os.getpid()))
+    try:
+        tmp.write_text(text)
+        os.replace(tmp, f)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
 
 def save(root: Path, data: dict) -> None:
     f = Path(root) / FILE
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(data, indent=2))
+    if f.is_file():
+        try:
+            json.loads(f.read_text())
+            shutil.copy2(f, f.with_name(f.name + ".bak"))      # keep the last good state; never overwrite it with a bad one
+        except (OSError, ValueError):
+            pass
+    _atomic_write(f, json.dumps(data, indent=2))
     write_snapshot(root, data)
+
+
+@contextlib.contextmanager
+def locked(root):
+    """Hold the task's lock around a load-modify-save so two `shipwright task` commands cannot lose each other's update. Blocks until the lock is free.
+    macOS and Linux (fcntl.flock); on Windows it does nothing."""
+    f = Path(root) / LOCK
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with open(f, "a") as fh:
+        if fcntl:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if fcntl:
+                fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 STEPS = ("triage", "plan", "test first", "build", "verify", "review", "pr")
@@ -92,7 +147,7 @@ def write_snapshot(root, t: dict) -> None:
         home = os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")
         d = Path(home) / "tasks" / str(t.get("ticket"))
         d.mkdir(parents=True, exist_ok=True)
-        (d / "state.json").write_text(json.dumps(snapshot(root, t), indent=1))
+        _atomic_write(d / "state.json", json.dumps(snapshot(root, t), indent=1))
     except Exception:  # noqa: BLE001
         pass
 
