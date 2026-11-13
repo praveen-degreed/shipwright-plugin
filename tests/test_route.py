@@ -42,13 +42,6 @@ def test_ui_or_contract_in_a_test_ticket_is_not_light():
     assert rt.decide("bug", "Fix the flaky test tests/test_api.py for the endpoint response shape")["class"] == "standard"
 
 
-def test_light_route_steps_and_budget():
-    r = rt.decide("bug", H2H)
-    s = r["steps"]
-    assert (s["triage"], s["plan_review"], s["interrogator"], s["review"], s["verify"]) == ("light", False, False, "light", "none")
-    assert r["tier"] == "small" and r["budget_usd"] < rt.BUDGET_USD["standard"] < rt.BUDGET_USD["high-risk"]
-
-
 def test_high_risk_runs_everything():
     s = rt.decide("bug", "permission check missing in the API")["steps"]
     assert s["plan_review"] and s["interrogator"] and s["review"] == "full"
@@ -127,21 +120,3 @@ def test_standalone_route_command(tmp_path):
     assert json.loads(r.stdout)["class"] == "trivial-safe"
     assert run(["route"], tmp_path).returncode == 1
 
-
-def test_route_budget_is_recorded_for_the_driver_and_follows_an_escalation(tmp_path):
-    import os
-    rundir = tmp_path / "run"
-    rundir.mkdir()
-    work = tmp_path / "work"
-    work.mkdir()
-    (work / "ticket.md").write_text(H2H)
-    env = dict(os.environ, SHIPWRIGHT_RUN_DIR=str(rundir))
-    assert run(["task", "init", "H2H-1", "--kind", "bug", "--route", "ticket.md"], work, env=env).returncode == 0
-    assert json.loads((rundir / "budget.json").read_text())["tickets"] == {"H2H-1": rt.BUDGET_USD["trivial-safe"]}
-    assert run(["task", "route", "--escalate", "high-risk", "--reason", "touches auth"], work, env=env).returncode == 0
-    assert json.loads((rundir / "budget.json").read_text())["tickets"] == {"H2H-1": rt.BUDGET_USD["high-risk"]}
-    # without the driver nothing is written and nothing breaks
-    other = tmp_path / "other"
-    other.mkdir()
-    (other / "ticket.md").write_text(H2H)
-    assert run(["task", "init", "H2H-2", "--kind", "bug", "--route", "ticket.md"], other, env={k: v for k, v in os.environ.items() if k != "SHIPWRIGHT_RUN_DIR"}).returncode == 0

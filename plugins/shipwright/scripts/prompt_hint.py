@@ -5,7 +5,7 @@
 - The user asks Shipwright to deliver something (the word "shipwright" plus a ticket key, or "shipwright" plus a request): tell Claude to start the full delivery now through the
   `shipwright:ship` skill, in this session, instead of just answering.
 - A ticket key alone is only a nudge, because the user may just be asking a question about it.
-Driver runs (SHIPWRIGHT_RUN_DIR is set) are already inside a delivery: the hook stays silent for the "start" hints there."""
+"""
 
 from __future__ import annotations
 
@@ -18,6 +18,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import taskstate  # noqa: E402
 
 KEY = re.compile(r"\b[A-Z][A-Z0-9]{1,9}-\d{1,7}\b")
+
+
+def project_prefixes() -> set:
+    """The Jira project prefixes the playbooks' PR-title patterns name (PD, AIDATASCI, DV ...). A label like P0-2 or SEC-067 in pasted text is not a ticket."""
+    out = set()
+    try:
+        import glob
+        import json
+        for f in glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "playbooks", "*.json")):
+            for grp in re.findall(r"\(([A-Z]{2,}(?:\|[A-Z]{2,})*)\)-", json.load(open(f)).get("pr_title_pattern", "")):
+                out |= set(grp.split("|"))
+    except (OSError, ValueError):
+        return set()
+    return out
 MENTION = re.compile(r"(?<![\w/.-])shipwright(?![\w/.-])", re.IGNORECASE)  # the word, not a path or a `shipwright task ...` command
 SYSTEM_EVENT = re.compile(r"\[SYSTEM NOTIFICATION|<task-notification>|<system-reminder>|<agent-message|\[Subagent hand-back\]|Another Claude session sent a message")
 COMMAND = re.compile(r"`?shipwright\s+(task|triage|epic|delivery|playbook|pack|surface|design-compare|conform|lesson|checkpoint|repos|profile)\b", re.IGNORECASE)
@@ -33,13 +47,12 @@ def decide(event: dict):
     if t and t.get("status") == "active":
         ph, nxt = taskstate.phase(t)
         return out("Shipwright %s is in the %s phase. Next: %s" % (t["ticket"], ph, nxt))
-    if os.environ.get("SHIPWRIGHT_RUN_DIR"):
-        return None  # a driver run is already a delivery: do not start another one
     if prompt.lstrip().lower().startswith("/shipwright"):
         return None  # the skill is already being started by the slash command
     if SYSTEM_EVENT.search(prompt):
         return None  # a background-task notification is not the person asking for anything; its text may quote commands and ticket keys
-    keys = list(dict.fromkeys(KEY.findall(prompt)))
+    known = project_prefixes()
+    keys = [k for k in dict.fromkeys(KEY.findall(prompt)) if not known or k.split("-")[0] in known]
     if MENTION.search(COMMAND.sub("", prompt)) and (keys or prompt.lstrip().lower().startswith("shipwright")):   # talking about the plugin in passing is not a request
         what = ", ".join(keys) if keys else "the request in the prompt"
         return out("The user asked Shipwright to deliver %s. Do NOT just answer: invoke the `shipwright:ship` skill now (Skill tool, with the request as args) and run it end to end in this session "

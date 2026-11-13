@@ -15,7 +15,7 @@ Precondition: `shipwright task show` reports approved criteria (until then the h
 5. **End-to-end:** backend: `api-verifier` (real requests, on the local stack); UI: `acceptance-verifier` in a browser, then `figma-verify` when there is a design, then `ux-critic`. Blocking findings come back as fix briefs. Access is arranged with the human before building.
 6. **Blast radius:** `shipwright:blast-radius`, then `shipwright:drift-check`; record with `shipwright task blast-radius`.
 7. **Draft PR and the repo's review:** `shipwright:pr-review`.
-8. **Record what building taught:** at most three candidate notes in `$SHIPWRIGHT_HOME/knowledge-proposed/` (format: step 4c of `investigate`, `knowledge/README.md`) or one line `no notes: <why>` in `$SHIPWRIGHT_RUN_DIR/notes.txt`.
+8. **Record what building taught:** at most three candidate notes in `$SHIPWRIGHT_HOME/knowledge-proposed/` (format: step 4c of `investigate`, `knowledge/README.md`) or one line `no notes: <why>` in the scratchpad.
 9. `shipwright task done`. The Stop hook will not end the session while an active task has unmet items.
 
 The run is done when the PR is open as a draft, the repo's review is run and its findings are fixed and pushed. Marking the PR ready, merging and approving as the author stay with the person; never merge, never push to a protected branch.

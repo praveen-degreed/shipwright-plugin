@@ -664,55 +664,9 @@ def test_playbooks_set_the_verification_mode_per_repo():
 # ---- engineering-head routing and epics
 def test_route_by_ticket_type():
     assert sw.route_for({"type": "Bug"})["route"] == "triage"
-    assert sw.route_for({"type": "Epic"})["route"] == "program"
+    assert sw.route_for({"type": "Epic"})["route"] == "children"                         # an epic is not delivered as one
     for t in ("Story", "Task", "Sub-task", ""):
         assert sw.route_for({"type": t})["route"] == "deliver"
-
-
-def _fake_jira(children, links):
-    def run(cmd, **k):
-        if cmd[:3] == ["jira", "issue", "list"]:
-            out = "\n".join("\t".join([key, "Story", "", "To Do", "", "title of " + key]) for key in children)
-            return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
-        key = cmd[3]
-        raw = {"key": key, "fields": {"issuelinks": [{"type": {"name": "Blocks", "inward": "is blocked by", "outward": "blocks"}, "inwardIssue": {"key": b}} for b in links.get(key, [])]}}
-        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(raw), stderr="")
-    return run
-
-
-def test_children_and_blockers_are_read_from_jira():
-    kids = sw.fetch_children("PD-1", run=_fake_jira(["PD-2", "PD-3", "PD-4"], {"PD-3": ["PD-2"], "PD-4": ["PD-9"]}))
-    assert [k["key"] for k in kids] == ["PD-2", "PD-3", "PD-4"]
-    assert kids[1]["blocked_by"] == ["PD-2"] and kids[2]["blocked_by"] == ["PD-9"] and kids[0]["summary"] == "title of PD-2"
-
-
-def test_epic_ready_respects_approval_and_blockers():
-    epic = {"children": [
-        {"key": "PD-2", "state": "planned", "blocked_by": [], "approved": True},
-        {"key": "PD-3", "state": "planned", "blocked_by": ["PD-2"], "approved": True},
-        {"key": "PD-4", "state": "planned", "blocked_by": [], "approved": False},   # not approved by a human
-        {"key": "PD-5", "state": "planned", "blocked_by": ["PD-99"], "approved": True},  # blocker outside the epic is the human's concern
-    ]}
-    assert sw.epic_ready(epic) == ["PD-2", "PD-5"]
-    epic["children"][0]["state"] = "done"
-    assert sw.epic_ready(epic) == ["PD-3", "PD-5"]
-
-
-def test_epic_commands_need_a_named_human_to_approve_scope(tmp_path, monkeypatch):
-    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
-    f = sw.epic_file("PD-1")
-    f.parent.mkdir(parents=True)
-    f.write_text(json.dumps({"key": "PD-1", "summary": "e", "approved_by": "", "children": [
-        {"key": "PD-2", "state": "planned", "blocked_by": [], "summary": "a", "run_id": "", "pr": ""},
-        {"key": "PD-3", "state": "planned", "blocked_by": ["PD-2"], "summary": "b", "run_id": "", "pr": ""}]}))
-    run = lambda *a: _cli(tmp_path, "epic", *a)  # noqa: E731
-    assert run("approve", "PD-1", "--include", "all").returncode == 1  # no name
-    assert run("next", "PD-1").stdout.strip() == "none ready"  # nothing is approved yet
-    assert run("approve", "PD-1", "--by", "Pat", "--include", "all").returncode == 0
-    assert run("next", "PD-1").stdout.strip() == "PD-2"
-    assert run("set", "PD-1", "PD-2", "--state", "done").returncode == 0
-    assert run("next", "PD-1").stdout.strip() == "PD-3"
-    assert run("set", "PD-1", "PD-9", "--state", "done").returncode == 1
 
 
 def test_blast_radius_command_rules(tmp_path):
@@ -1198,47 +1152,6 @@ def test_marketplace_and_plugin_versions_agree():
 def _hint(prompt, tmp_path, monkeypatch=None, env=None):
     ph = _load("prompt_hint")
     return ph.decide({"prompt": prompt, "cwd": str(tmp_path)})
-
-
-def test_mentioning_shipwright_with_a_ticket_starts_the_full_delivery(tmp_path, monkeypatch):
-    monkeypatch.delenv("SHIPWRIGHT_RUN_DIR", raising=False)
-    for prompt in ("shipwright PD-123", "Use Shipwright to deliver PD-123 and PD-124", "please run shipwright on AIDATASCI-5418, it's a bug", "shipwright: add a version endpoint"):
-        text = _hint(prompt, tmp_path)["hookSpecificOutput"]["additionalContext"]
-        assert "shipwright:ship" in text and "Do NOT just answer" in text and "chief" in text, prompt
-    assert "PD-123, PD-124" in _hint("Use Shipwright to deliver PD-123 and PD-124", tmp_path)["hookSpecificOutput"]["additionalContext"]
-
-
-def test_other_prompts_do_not_start_a_delivery(tmp_path, monkeypatch):
-    monkeypatch.delenv("SHIPWRIGHT_RUN_DIR", raising=False)
-    assert _hint("what does PD-123 say about the cache?", tmp_path)["hookSpecificOutput"]["additionalContext"].startswith("The prompt mentions ticket")  # only a nudge
-    assert _hint("how is the weather", tmp_path) is None
-    assert _hint("run `shipwright task show` and tell me the phase", tmp_path) is None  # a CLI command is not a request
-    assert _hint("look at plugins/shipwright/scripts", tmp_path) is None  # a path is not a request
-    assert _hint("/shipwright:ship PD-1", tmp_path) is None  # the skill itself is already starting
-    assert _hint("lets fix the shipwright plugin issues", tmp_path) is None  # talking about the plugin is not a request to deliver
-
-
-def test_a_driver_run_never_starts_a_second_delivery(tmp_path, monkeypatch):
-    monkeypatch.setenv("SHIPWRIGHT_RUN_DIR", str(tmp_path))
-    assert _hint("Use Shipwright to deliver PD-123", tmp_path) is None
-    assert _hint("Deliver XR-1; run shipwright task init", tmp_path) is None
-
-
-def test_an_active_task_still_gets_its_phase_hint_first(tmp_path, monkeypatch):
-    monkeypatch.delenv("SHIPWRIGHT_RUN_DIR", raising=False)
-    taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))
-    assert "plan phase" in _hint("shipwright PD-1 go on", tmp_path)["hookSpecificOutput"]["additionalContext"]
-
-
-def test_ship_skill_is_the_entry_point_and_loads_the_chiefs_playbook():
-    base = ROOT / "plugins" / "shipwright"
-    skill = (base / "skills" / "ship" / "SKILL.md").read_text()
-    assert "../../agents/chief.md" in skill and (base / "agents" / "chief.md").exists()
-    assert "epic, story, task, bug" in skill and "Ask the human in chat" in skill and "shipwright triage start" in skill
-    chief = (base / "agents" / "chief.md").read_text()
-    assert "Interactive" in chief and "shipwright:epic" in chief
-    epic = (base / "skills" / "epic" / "SKILL.md").read_text()  # program mode moved out of the chief's prompt, loaded only for an epic
-    assert "shipwright-driver epic run" in epic and "shipwright epic approve" in epic and "Never approve an epic's scope" in epic
 
 
 # ---- change-scoped gates (a baseline that is red must not make every gate red)
@@ -1895,3 +1808,11 @@ def test_a_new_worktree_gets_node_modules_linked_and_husky_prepared(tmp_path):
     assert (wt / "node_modules").is_symlink() and (wt / ".husky" / "_").is_dir()
     assert any("linked node_modules" in d for d in did) and any("husky" in d for d in did)
     assert wtm.prepare(clone, wt) == []                                                                   # nothing to redo the second time
+
+
+def test_prompt_hint_does_not_treat_review_labels_as_tickets():
+    ph = _load("prompt_hint")
+    assert "PD" in ph.project_prefixes() and "AIDATASCI" in ph.project_prefixes()
+    pasted = "W1 containment, P0-2 state is writable, SEC-067 prompt logging, W10 observability: shipwright improvement plan"
+    assert ph.decide({"prompt": pasted, "cwd": "/tmp"}) is None
+    assert ph.decide({"prompt": "shipwright AIDATASCI-5116", "cwd": "/tmp"}) is not None

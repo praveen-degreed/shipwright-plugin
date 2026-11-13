@@ -12,7 +12,6 @@ from __future__ import annotations
 import math
 import os
 import re
-import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path

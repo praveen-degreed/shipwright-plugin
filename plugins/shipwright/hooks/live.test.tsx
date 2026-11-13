@@ -52,7 +52,7 @@ test('the pane shows the delivery: steps, criteria, gates, reviews, decisions', 
     value: {
       exitCode: 0,
       stderr: '',
-      stdout: JSON.stringify(e.argv.includes('status') ? [TASK] : []),
+      stdout: JSON.stringify([TASK]),
     },
   }))
   on('agent.list', () => ({

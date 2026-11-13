@@ -194,7 +194,7 @@ def route_for(ticket: dict) -> dict:
     if kind in ("bug", "defect"):
         return {"route": "triage", "why": "a bug: find and verify the cause first, then fix"}
     if kind == "epic":
-        return {"route": "program", "why": "an epic: read its children, check they are ready, order them, deliver each as its own task"}
+        return {"route": "children", "why": "an epic is not delivered as one: ask which child tickets to take (its Jira links) and deliver them one at a time through the normal flow"}
     return {"route": "deliver", "why": "a %s: plan, build, verify, hand off (decompose it first if it is too big for one delivery)" % (kind or "task")}
 
 

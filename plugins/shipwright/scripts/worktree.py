@@ -3,14 +3,12 @@
     shipwright worktree new KEY --repo NAME [--branch B]   fetch origin, then a worktree on a new branch cut from origin/main (default branch shipwright/KEY)
     shipwright worktree list [--repo NAME]                 the worktrees under the worktree root, with branch, PR state and whether they have changes
     shipwright worktree clean [--repo NAME] [--yes]        show the finished ones (PR merged, or closed and pushed; no uncommitted changes); --yes removes them and their local branches
-    shipwright worktree clean --checkouts [--yes]          the read-only investigation worktrees under $SHIPWRIGHT_HOME/checkouts (they are made again on demand)
 
 The person's own clones are under $SHIPWRIGHT_REPOS_ROOT (default ~/Degreed); worktrees go under $SHIPWRIGHT_WORKTREE_ROOT (default <repos root>/worktrees).
 Only worktrees under that root are ever listed or removed, never a clone, never one with uncommitted changes."""
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
@@ -136,26 +134,6 @@ def clean(repo: str = "", yes: bool = False, run=subprocess.run) -> list:
     return done
 
 
-def clean_checkouts(yes: bool = False, run=subprocess.run) -> list:
-    home = Path(os.environ.get("SHIPWRIGHT_HOME") or Path.home() / ".shipwright") / "checkouts"
-    out = []
-    for d in sorted(home.iterdir()) if home.is_dir() else []:
-        if not d.is_dir() or d.is_symlink():
-            continue
-        action = "would remove"
-        if yes:
-            if (d / ".git").is_file():                                           # a worktree of the person's clone: unregister it first
-                common = _git(d, "rev-parse", "--git-common-dir", run=run).stdout.strip()
-                if common:
-                    _git(Path(common).resolve().parent, "worktree", "remove", "--force", str(d), run=run)
-            if d.exists():
-                import shutil
-                shutil.rmtree(d, ignore_errors=True)
-            action = "removed"
-        out.append({"path": str(d), "action": action})
-    return out
-
-
 def main(a: list) -> int:
     def arg(flag, default=""):
         return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
@@ -172,13 +150,6 @@ def main(a: list) -> int:
             if not rows:
                 print("no worktrees under %s" % worktree_root())
             return 0
-        if sub == "clean" and "--checkouts" in a:
-            rows = clean_checkouts("--yes" in a)
-            for r in rows:
-                print("%s  %s" % (r["action"], r["path"].replace(str(Path.home()), "~")))
-            if not rows:
-                print("no investigation worktrees")
-            return 0
         if sub == "clean":
             rows = clean(arg("--repo"), "--yes" in a)
             for r in rows:
@@ -191,7 +162,7 @@ def main(a: list) -> int:
     except ValueError as e:
         print(str(e), file=sys.stderr)
         return 1
-    print("usage: shipwright worktree new KEY --repo NAME [--branch B] | list [--repo NAME] | clean [--repo NAME] [--yes] | clean --checkouts [--yes]", file=sys.stderr)
+    print("usage: shipwright worktree new KEY --repo NAME [--branch B] | list [--repo NAME] | clean [--repo NAME] [--yes]", file=sys.stderr)
     return 1
 
 

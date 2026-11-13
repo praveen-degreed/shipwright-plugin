@@ -12,7 +12,7 @@ Input: the ticket and the triage report if any, read against main of the local r
    file in an existing folder. This is the exists-versus-new analysis: if the thing is already there, say so and cite it instead of re-building it.
    Cross-repo changes (an API shape the frontend or coach-builder consumes) list both ends.
 2. **Work items.** Group surfaces into work items (`id`, `title`, `surfaces`, `depends_on`): producers (API, database) before consumers (UI, agents); tests belong with the
-   item they prove. No cycles. A story or task is usually one to three items; an epic child is one.
+   item they prove. No cycles. A story or task is usually one to three items.
 3. **Open questions.** Write down every question the work raises. Answer each from the code first (`answer` plus `cite`). Only what the code cannot answer
    (product intent, data you cannot see, a decision that is the human's) gets `ask_human: true`, and all of those go to the human in one checkpoint.
    The file's exact shape (`shipwright surface check` rejects anything else with a message):
