@@ -97,6 +97,34 @@ def write_snapshot(root, t: dict) -> None:
         pass
 
 
+# Decisions the person keeps: hard to undo, or something the code cannot make safe. Everything else is resolved by looking, then by a recorded default.
+ASK_CLASSES = ("auth", "schema", "prompts", "privacy", "prod", "deploy", "merge", "product")
+DECISION_CLASSES = ASK_CLASSES + ("other",)
+NEED_CLASSES = ASK_CLASSES + ("stuck", "access-unrecoverable")
+# Words that mark a question as belonging to an ask-class. A default for such a question cannot skip the evidence rule by leaving the class out.
+ASK_HINTS = {
+    "auth": r"\b(auth\w*|permissions?|tokens?|login|oauth|rbac|credentials?|sso)\b",
+    "schema": r"\b(schema|migrations?|columns?|stored procs?|sql)\b",
+    "prompts": r"\b(prompts?|guardrails?|system message|persona)\b",
+    "privacy": r"\b(pii|personal data|privacy|consent|gdpr|retention|learner data)\b",
+    "prod": r"\bproduction\b",
+    "deploy": r"\bdeploy\w*\b",
+    "merge": r"\bmerge\b",
+}
+
+
+def ask_class_hint(text: str) -> str:
+    """The ask-class a question's wording points at, or ''."""
+    import re
+    low = (text or "").lower()
+    return next((c for c, rx in ASK_HINTS.items() if re.search(rx, low)), "")
+
+
+def open_needs(t: dict) -> list:
+    """Questions the person must answer that are still open (recorded with `shipwright task need-human`)."""
+    return [n for n in (t.get("need_human") or []) if n.get("status") == "open"]
+
+
 def new_task(key: str, kind: str, scope: list, gates: dict, ui: bool = False, verify: str = "") -> dict:
     return {
         "ticket": key, "kind": kind, "status": "active", "scope": scope,

@@ -1733,7 +1733,7 @@ def test_defaults_taken_are_recorded_listed_in_the_pr_body_with_scope_changing_o
     assert run("default", "--question", "x").returncode == 1                                        # a default needs what was chosen
     t = taskstate.find_task(tmp_path)[1]
     body = sw.pr_body(t)
-    assert "Defaults taken" in body and body.index("changes the scope") < body.index("cap the front end too?")
+    assert "Decisions made for you" in body and body.index("changes the scope") < body.index("cap the front end too?")
     assert taskstate.snapshot(tmp_path, t)["defaults"] == 2
 
 
@@ -1816,3 +1816,66 @@ def test_prompt_hint_does_not_treat_review_labels_as_tickets():
     pasted = "W1 containment, P0-2 state is writable, SEC-067 prompt logging, W10 observability: shipwright improvement plan"
     assert ph.decide({"prompt": pasted, "cwd": "/tmp"}) is None
     assert ph.decide({"prompt": "shipwright AIDATASCI-5116", "cwd": "/tmp"}) is not None
+
+
+def test_a_default_carries_class_evidence_and_reversibility(tmp_path):
+    run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
+    run("init", "PD-42", "--kind", "bug")
+    refused = run("default", "--question", "also touch the token check?", "--chose", "no", "--class", "auth")
+    assert refused.returncode == 1 and "--evidence" in refused.stderr                                  # an ask-class default must show what was checked
+    assert run("default", "--question", "x?", "--chose", "y", "--class", "bogus").returncode == 1
+    assert run("default", "--question", "x?", "--chose", "y", "--reversible", "maybe").returncode == 1
+    assert run("default", "--question", "also touch the token check?", "--chose", "no", "--class", "auth",
+               "--evidence", "auth.py:40 only reads the token", "--reversible", "yes").returncode == 0
+    assert run("default", "--question", "name the helper?", "--chose", "build_x").returncode == 0     # an ordinary default needs no evidence
+    body = sw.pr_body(taskstate.find_task(tmp_path)[1])
+    assert "Decisions made for you" in body and "[auth] also touch the token check?: chose no" in body
+    assert "evidence: auth.py:40 only reads the token; reversible: yes" in body
+    assert "name the helper?: chose build_x" in body
+
+
+def test_need_human_is_the_recorded_reason_to_stop_and_the_work_goes_on_the_default(tmp_path):
+    run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
+    run("init", "PD-43", "--kind", "feature")
+    assert run("need-human", "--class", "bogus", "--question", "q", "--default", "d", "--evidence", "e").returncode == 1
+    assert run("need-human", "--class", "auth", "--question", "q", "--default", "d").returncode == 1                         # evidence is required
+    r = run("need-human", "--class", "schema", "--question", "add a nullable column?", "--default", "no, reuse the existing column", "--evidence", "Foo.sql:12 already has Status")
+    assert r.returncode == 0 and "keep working on the default" in r.stdout
+    t = taskstate.find_task(tmp_path)[1]
+    assert [n["status"] for n in taskstate.open_needs(t)] == ["open"] and t["need_human"][0]["class"] == "schema"
+    assert t["defaults"][-1]["chose"] == "no, reuse the existing column" and t["defaults"][-1]["class"] == "schema"          # the default is a recorded decision too
+    body = sw.pr_body(t)
+    assert "Open questions for you" in body and "[schema] add a nullable column?" in body and "Decisions made for you" in body
+    assert run("need-human", "--answer", "9", "--text", "yes").returncode == 1                                                # no such question
+    assert run("need-human", "--answer", "1").returncode == 1                                                                   # the answer text is required
+    assert run("need-human", "--answer", "1", "--text", "yes, add it").returncode == 0
+    t = taskstate.find_task(tmp_path)[1]
+    assert taskstate.open_needs(t) == [] and t["need_human"][0]["answer"] == "yes, add it"
+    assert "Open questions for you" not in sw.pr_body(t)
+    stuck = run("need-human", "--class", "stuck", "--question", "fix rounds used up", "--default", "report and stop", "--evidence", "3 rounds, same failure")
+    assert stuck.returncode == 0 and "class" not in taskstate.find_task(tmp_path)[1]["defaults"][-1]                      # stuck is not an ask-class decision
+
+
+def test_every_playbook_ask_classes_is_well_formed():
+    import json
+    seen = 0
+    for f in sorted((ROOT / "plugins" / "shipwright" / "playbooks").glob("*.json")):
+        classes = json.loads(f.read_text()).get("ask_classes")
+        if classes is None:
+            continue
+        seen += 1
+        assert isinstance(classes, dict) and classes, f.name
+        for cls, globs in classes.items():
+            assert cls in taskstate.ASK_CLASSES, (f.name, cls)
+            assert isinstance(globs, list) and globs and all(isinstance(g, str) and g and not g.startswith("/") for g in globs), (f.name, cls)
+    assert seen == 4                                                                                                         # every repo's playbook names its ask-class paths
+
+
+def test_a_default_cannot_skip_the_evidence_rule_by_leaving_the_class_out(tmp_path):
+    run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
+    run("init", "PD-44", "--kind", "bug")
+    r = run("default", "--question", "also change the token check?", "--chose", "no")
+    assert r.returncode == 1 and "reads like a auth decision" in r.stderr and "--class auth" in r.stderr
+    assert run("default", "--question", "also change the token check?", "--chose", "no", "--evidence", "only the name differs, not auth logic").returncode == 0
+    assert run("default", "--question", "name the helper?", "--chose", "build_x").returncode == 0
+    assert taskstate.ask_class_hint("add a migration for the new column?") == "schema" and taskstate.ask_class_hint("rename a variable") == ""
