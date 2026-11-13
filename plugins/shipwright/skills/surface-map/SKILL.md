@@ -14,7 +14,7 @@ Input: the ticket and the triage report if any, read against main of the local r
 2. **Work items.** Group surfaces into work items (`id`, `title`, `surfaces`, `depends_on`): producers (API, database) before consumers (UI, agents); tests belong with the
    item they prove. No cycles. A story or task is usually one to three items.
 3. **Open questions.** Write down every question the work raises. Answer each from the code first (`answer` plus `cite`). Only what the code cannot answer
-   (product intent, data you cannot see, a decision that is the human's) gets `ask_human: true`, and all of those go to the human in one checkpoint.
+   (product intent, data you cannot see, a decision that is the human's) gets `ask_human: true`, and each of those takes a recorded default (`shipwright task default`), or `shipwright task need-human` when it is an ask-class decision.
    The file's exact shape (`shipwright surface check` rejects anything else with a message):
    ```json
    {"ticket": "KEY", "summary": "...",

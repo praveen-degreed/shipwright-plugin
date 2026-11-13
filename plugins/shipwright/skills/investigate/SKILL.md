@@ -5,7 +5,7 @@ description: Investigate a feature, task or check request autonomously and read-
 
 # Investigate and propose
 
-You orchestrate. Read-only: change no repo file, make no branch or PR, write nothing to Jira, Confluence or Slack. Do not stop to ask the human mid-way; the only checkpoint is the final proposal.
+You orchestrate. Read-only: change no repo file, make no branch or PR, write nothing to Jira, Confluence or Slack. Do not stop to ask the human mid-way; it ends at the final proposal.
 
 ## What to produce
 Bugs are not handled here (use `shipwright:triage`). A **feature or task** ends in a **change proposal**: what a developer would propose first, before any code (section 4). A request to **check what is available** ("does X exist", "what do we have for Y", an audit) is also a change proposal, with verdict `inventory_only` or `already_delivered`. For a feature or task, do the dependency work first: what already exists, what calls it and what it depends on, across every repo on the path.

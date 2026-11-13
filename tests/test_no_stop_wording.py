@@ -44,3 +44,25 @@ def test_triage_and_bug_keep_raw_log_values_out_of_notes_and_prs():
     for name in ("triage", "bug"):
         t = re.sub(r"\s+", " ", (PLUGIN / "skills" / name / "SKILL.md").read_text())
         assert "other people's data" in t and ("never a raw" in t or "never copy a raw value" in t), name
+
+
+STALE = ["The driver stops", "Never approve a child's plan", "stops for the human at checkpoints", "ask which child tickets", "approvals only in a named human's own words",
+         "Access is arranged with the human", "ask the human to widen", "go to the human in one checkpoint", "the only checkpoint is"]
+
+
+def test_leftover_driver_and_approval_wording_is_gone():
+    hits = [(f.name, s) for f, t in texts().items() for s in STALE if s.lower() in t.lower()]
+    for f in (PLUGIN / "scripts" / "scope.py", PLUGIN / "skills" / "plan" / "SKILL.md"):
+        hits += [(f.name, s) for s in STALE if s.lower() in re.sub(r"\s+", " ", f.read_text()).lower()]
+    assert sorted(set(hits)) == []
+
+
+def test_epics_take_a_recorded_default_not_a_question():
+    for rel in (("skills", "ship", "SKILL.md"), ("agents", "chief.md")):
+        t = re.sub(r"\s+", " ", PLUGIN.joinpath(*rel).read_text())
+        assert "all open children" in t and "--changes-scope" in t, rel
+
+
+def test_the_plan_names_privacy_security_and_regression_checks_for_ask_class_scope():
+    t = re.sub(r"\s+", " ", (PLUGIN / "skills" / "plan" / "SKILL.md").read_text())
+    assert "Impact checks" in t and "privacy:" in t and "security:" in t and "regression:" in t and "ask_classes" in t
