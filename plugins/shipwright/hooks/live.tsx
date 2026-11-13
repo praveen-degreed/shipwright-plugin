@@ -7,7 +7,7 @@ const PANE = 'shipwright-live'
 
 // Change a tag when a row's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const tasks = atom({ plugin: 'shipwright', key: 'tasks' } as const, [], { shape: 'tasks-1' })
+const tasks = atom({ plugin: 'shipwright', key: 'tasks' } as const, [], { shape: 'tasks-2' })
 const agents = atom({ plugin: 'shipwright', key: 'agents' } as const, [], { shape: 'agents-1' })
 // Tasks whose pane was opened for the person already: a task opens it once, and closing it stays closed.
 const opened = atom({ plugin: 'shipwright', key: 'opened' } as const, [], { shape: 'opened-1' })
@@ -170,6 +170,12 @@ export const register: Register = on => {
           </Box>
         )}
 
+        {task && (task.defaults > 0 || task.human_stops > 0 || task.unverified > 0) && (
+          <Text dimColor>
+            decisions made for you {task.defaults} · stops for a person {task.human_stops} ({task.needs_open} open) · unverified {task.unverified}
+          </Text>
+        )}
+        {task && task.needs.map(n => <Text color="warning">needs you: {clip(n, wide - 11)}</Text>)}
         {task && task.pr && <Text color="success">PR {task.pr}</Text>}
         {task && task.status === 'active' && task.next && (
           <Text dimColor>next: {clip(task.next, wide * 2)}</Text>
