@@ -46,6 +46,7 @@ from ticket import (MAX_COMMENTS, USEFUL_FIELD, SECTION_HEADS, MAX_FIELD_CHARS, 
 from checks import (_safe_rel, _check_ref, lint_report, KINDS, PLAYBOOK_LISTS, lint_playbook, playbook_warnings, _symbol_near, lint_pack, pack_status, SURFACE_LAYERS, lint_surfaces)  # noqa: E402,F401
 import capabilities  # noqa: E402
 import integrity  # noqa: E402
+import redact  # noqa: E402
 from capabilities import repo_review_skills, review_skills_config, review_skills_set  # noqa: E402,F401
 from profiles import (ProfileError, _profiles_path, _read_profiles, _write_profiles, add_profile, list_profiles, use_profile, remove_profile)  # noqa: E402,F401
 
@@ -1407,6 +1408,14 @@ def main(argv: list) -> int:
             out = Path(_arg(a, "--out") or home() / "triage" / ticket["key"].lower())
             out.mkdir(parents=True, exist_ok=True)
             download_attachments(ticket, out)
+            raw = out / "raw"                                  # the unredacted copy: nothing the model reads points here
+            raw.mkdir(parents=True, exist_ok=True, mode=0o700)
+            (raw / "ticket.json").write_text(json.dumps(ticket, indent=2))
+            (raw / "ticket.json").chmod(0o600)
+            for att in ticket["attachments"]:
+                if att.get("saved"):
+                    att["redaction"] = redact.redact_file(Path(att["saved"]), raw / "attachments")
+            ticket = redact.ticket(ticket)                     # everything the model reads comes from the redacted copy
             (out / "ticket.json").write_text(json.dumps(ticket, indent=2))
             (out / "ticket.md").write_text(render_ticket_md(ticket))
             print("%s: %s" % (ticket["key"], ticket["summary"]))
