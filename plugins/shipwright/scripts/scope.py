@@ -68,7 +68,7 @@ def decide(event: dict):
     elif taskstate.in_scope(rel, t["scope"]):
         return None
     else:
-        reason = "%s is outside the approved scope %s; ask the human to widen it" % (rel, t["scope"])
+        reason = "%s is outside the approved scope %s; if the file is really needed, record why with `shipwright task default --changes-scope` and re-run `shipwright task approve` with the same criteria and the wider --scope" % (rel, t["scope"])
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "Shipwright scope: " + reason}}
 
 
