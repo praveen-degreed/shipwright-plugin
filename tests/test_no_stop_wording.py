@@ -39,3 +39,8 @@ def test_bug_triage_looks_for_the_recorded_failure_in_datadog_by_default():
     assert "4a. **Find the recorded failure" in t and "`dg-datadog`" in t and "read-only" in t
     assert "this is not a stop and not a question" in t and "Never guess a customer region" in t
     assert "only when the prompt says it is permitted" not in t
+
+def test_triage_and_bug_keep_raw_log_values_out_of_notes_and_prs():
+    for name in ("triage", "bug"):
+        t = re.sub(r"\s+", " ", (PLUGIN / "skills" / name / "SKILL.md").read_text())
+        assert "other people's data" in t and ("never a raw" in t or "never copy a raw value" in t), name
