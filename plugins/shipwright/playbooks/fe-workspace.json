@@ -18,7 +18,7 @@
   },
   {
    "name": "lint-affected",
-   "cmd": "nx affected -t lint --base=origin/main",
+   "cmd": "npx nx affected -t lint --base=origin/main",
    "cwd": ".",
    "what": "Lint only the Nx projects the change touches (a11y template rules and module boundaries), not the whole workspace",
    "affected_only": false,
@@ -30,7 +30,7 @@
   },
   {
    "name": "build-affected",
-   "cmd": "nx affected -t build --base=origin/main",
+   "cmd": "npx nx affected -t build --base=origin/main",
    "cwd": ".",
    "what": "The one build the repo allows, at the very end: builds only the affected projects. Run `shipwright task gates` once the change is done, not after every edit",
    "affected_only": false,
@@ -53,7 +53,7 @@
   },
   {
    "name": "lint-project",
-   "cmd": "nx lint <project-name>",
+   "cmd": "npx nx lint <project-name>",
    "cwd": ".",
    "what": "Lint only the Nx projects you touched (includes a11y template rules and @nx/enforce-module-boundaries)",
    "affected_only": true,

@@ -346,6 +346,9 @@ def gate_env(root) -> dict:
     node = node_bin_for(root)                       # a JavaScript repo runs on the Node it pins, not the shell's default
     if node:
         env["PATH"] = node + os.pathsep + env.get("PATH", "")
+    local_bin = Path(root) / "node_modules" / ".bin"  # like an npm script: the repo's own nx, jest and eslint, not "command not found" (exit 127)
+    if local_bin.is_dir():
+        env["PATH"] = str(local_bin) + os.pathsep + env.get("PATH", "")
     return env
 
 
