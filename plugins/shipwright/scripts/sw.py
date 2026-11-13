@@ -331,6 +331,40 @@ def design_compare(expected: dict, actual: dict, tol_px: float = 1.0, tol_color:
 SHIPWRIGHT_EXPERTS = ("angular-nx-expert", "dotnet-expert", "fastapi-expert")
 
 
+def browser_check(profile: str = "", host: str = "", run=subprocess.run) -> dict:
+    """Is the browser session signed in? Opens the saved profile's URL (or --host) with agent-browser and looks at where it lands: only a /account/login URL means signed out.
+    Never signs in and never reads a credential; says what the person must do."""
+    rows = list_profiles()
+    p = next((r for r in rows if r["name"] == profile), None) or next((r for r in rows if r.get("default")), None) or (rows[0] if rows else None)
+    url = (host or (p or {}).get("url") or "").rstrip("/")
+    session = (p or {}).get("session") or "shipwright"
+    if not url:
+        return {"signed_in": False, "text": "no profile and no --host: shipwright profile add NAME --url https://staging.degreed.com --user NAME --session SESSION"}
+    base = ["agent-browser", "--session", session, "--ignore-https-errors"]
+    try:
+        run(base + ["open", url + "/me"], capture_output=True, text=True, timeout=90)
+        landed = run(base + ["get", "url"], capture_output=True, text=True, timeout=30).stdout.strip().splitlines()[-1:] or [""]
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"signed_in": False, "text": "could not run agent-browser (%s): install it, or record every browser criterion unverified" % type(e).__name__}
+    if "/account/login" in landed[0] or not landed[0]:
+        return {"signed_in": False, "text": "SIGNED OUT on %s (session %s). Ask the person once, at triage: sign in in the browser window (`agent-browser --session %s --headed open %s/account/login`). "
+                                           "Never sign in for them; if they cannot, record the browser criteria unverified with that reason." % (url, session, session, url)}
+    return {"signed_in": True, "text": "signed in on %s (session %s), landed on %s" % (url, session, landed[0])}
+
+
+def gate_env(root) -> dict:
+    """The environment gates run in: a Python repo's own venv (in the worktree or in the person's clone) first on PATH, so a bare `pytest` is the repo's and not "command not found" (exit 127)."""
+    env = dict(os.environ)
+    repo = (playbook_for(root) or {}).get("repo") or ""
+    base = Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
+    for c in (Path(root) / "venv", Path(root) / ".venv", base / repo / "venv", base / repo / ".venv"):
+        if repo and (c / "bin" / "python").exists():
+            env["PATH"] = str(c / "bin") + os.pathsep + env.get("PATH", "")
+            env["VIRTUAL_ENV"] = str(c)
+            break
+    return env
+
+
 def repo_experts_problem(plan_text: str, playbook: dict) -> str:
     """A plan must say who writes and reviews the change: the repo's own agent when it has one (its `lifecycle.md` delegates implementation to it), else one of Shipwright's stack experts, or `none fit: why`. "" when it does, or when no playbook is known."""
     if not playbook:
@@ -514,9 +548,9 @@ def _task_cmd(a: list) -> int:
             elif not x.startswith("--"):
                 stray.append(x)
         if stray:
-            raise ValueError("unexpected argument(s) %s: --criteria takes ONE quoted text (AC lines separated by newlines) and --scope ONE comma-separated list; a value with spaces must be quoted"
+            raise ValueError("unexpected argument(s) %s: --criteria takes a quoted text (AC lines separated by newlines; repeat the flag for more) and --scope a comma-separated list; a value with spaces must be quoted"
                              % ", ".join(repr(x)[:30] for x in stray[:4]))
-        text = _arg(a, "--criteria")
+        text = "\n".join(x for i, x in enumerate(a) if i and a[i - 1] == "--criteria")      # a repeated --criteria adds a criterion, none is dropped
         by = _arg(a, "--by") or current_user()                                  # no ceremony: the person running it, recorded; --words is optional (what they said, if they narrowed the plan)
         words = _arg(a, "--words", "")
         if not text:
@@ -725,7 +759,7 @@ def _task_cmd(a: list) -> int:
                 t["gates"][name] = {"cmd": cmd, "exit": 0, "at": int(time.time()), "tail": "skipped: " + why, "skipped": True}
                 print("%s: pass (skipped: %s)" % (name, why))
                 continue
-            r = subprocess.run(real, shell=True, cwd=root, capture_output=True, text=True)
+            r = subprocess.run(real, shell=True, cwd=root, capture_output=True, text=True, env=gate_env(root))
             t["gates"][name] = {"cmd": real, "exit": r.returncode, "at": int(time.time()), "tail": (r.stdout + r.stderr)[-400:]}
             print("%s: %s" % (name, "pass" if r.returncode == 0 else "FAIL (exit %d)" % r.returncode))
     elif sub == "review":
@@ -742,6 +776,12 @@ def _task_cmd(a: list) -> int:
             elif known and rr not in known:
                 raise ValueError("--repo-review must be one of %s (or none with --repo-review-why)" % ", ".join(known))
             t["review"]["repo_review"] = {"skill": rr, "why": why}
+    elif sub == "default":
+        q, chose = _arg(a, "--question"), _arg(a, "--chose")
+        if not q or not chose:
+            raise ValueError("default needs --question TEXT --chose TEXT (what nobody could be asked, and what was assumed); add --changes-scope when the choice adds or drops a repo, a layer or part of the fix")
+        t.setdefault("defaults", []).append({"question": q, "chose": chose, "changes_scope": "--changes-scope" in a})
+        print("recorded: %s -> %s%s" % (q[:60], chose[:60], "  [CHANGES SCOPE: say so first in the report]" if "--changes-scope" in a else ""))
     elif sub == "pr-update":
         print(pr_update(t, root, _arg(a, "--by", "") or current_user(), "--push" in a))
         return 0
@@ -830,6 +870,9 @@ def pr_body(t: dict) -> str:
     lines += ["", "## Review", "- independent review: %s" % (t.get("review") or {}).get("verdict", "none")]
     if t.get("repro_test"):
         lines += ["", "## Failing test first", "- %s" % t["repro_test"]]
+    dflt = sorted(t.get("defaults") or [], key=lambda d: not d.get("changes_scope"))
+    if dflt:
+        lines += ["", "## Defaults taken (nobody could be asked; the person should confirm)"] + ["- %s%s: assumed %s" % ("**changes the scope** " if d.get("changes_scope") else "", d["question"], d["chose"]) for d in dflt]
     gaps = [(k, v) for k, v in sorted((t.get("criteria_checks") or {}).items()) if (v or {}).get("result") == "unverified"]
     if gaps:
         lines += ["", "## Not verified"] + ["- AC%s: %s" % (k, v.get("evidence", "")) for k, v in gaps]
@@ -847,7 +890,10 @@ def evidence_block(t: dict, sha: str) -> str:
     lines += ["- AC%d: %s" % (n, x) for n, x in enumerate(criteria_items_safe(c.get("text", "")), 1)]
     checks = t.get("criteria_checks") or {}
     if checks:
-        lines += ["", "**Verified end to end**"] + ["- AC%s: %s on %s (%s)" % (k, v.get("result"), v.get("env", ""), v.get("evidence", "")) for k, v in sorted(checks.items()) if v.get("result") != "unverified"]
+        unit = lambda v: str(v.get("env", "")).lower().startswith("unit")  # noqa: E731
+        lines += ["", "**Verified end to end**"] + ["- AC%s: %s on %s (%s)" % (k, v.get("result"), v.get("env", ""), v.get("evidence", "")) for k, v in sorted(checks.items()) if v.get("result") != "unverified" and not unit(v)]
+        if any(unit(v) and v.get("result") != "unverified" for v in checks.values()):
+            lines += ["", "**Verified by unit tests only (no live request was possible)**"] + ["- AC%s: %s (%s)" % (k, v.get("result"), v.get("evidence", "")) for k, v in sorted(checks.items()) if unit(v) and v.get("result") != "unverified"]
         lines += ["", "**Not verified**"] + ["- AC%s: %s" % (k, v.get("evidence", "")) for k, v in sorted(checks.items()) if v.get("result") == "unverified"] if any(v.get("result") == "unverified" for v in checks.values()) else []
     gates = t.get("gates") or {}
     if gates:
@@ -1359,6 +1405,10 @@ def main(argv: list) -> int:
             add_profile(a[2], _arg(a, "--url", ""), _arg(a, "--user", ""), _arg(a, "--org", ""), _arg(a, "--session", ""), _arg(a, "--note", ""), "--default" in a)
             print("saved profile %s" % a[2])
             return 0
+        if a[:2] == ["browser", "check"]:
+            res = browser_check(_arg(a, "--profile", ""), _arg(a, "--host", ""))
+            print(res["text"])
+            return 0 if res["signed_in"] else 1
         if a[:2] == ["profile", "list"]:
             rows = list_profiles()
             if not rows:

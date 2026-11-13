@@ -79,12 +79,36 @@ def subagent_budget() -> str | None:
     return None
 
 
+OTHER_TASK = re.compile(r"\.shipwright/(?:tasks|investigations)/([A-Za-z0-9][A-Za-z0-9._-]*)")
+
+
+def other_task_folder(event: dict) -> str | None:
+    """Inside a task's worktree, another ticket's notes are off limits: one task's conclusions must not leak into another's (a plan reviewer once read the original run's files)."""
+    cwd = event.get("cwd") or os.getcwd()
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import taskstate
+        _root, t = taskstate.find_task(cwd)
+    except Exception:  # noqa: BLE001
+        return None
+    if not t or t.get("status") != "active":
+        return None
+    args = event.get("tool_input") or {}
+    text = " ".join(str(args.get(k, "")) for k in ("command", "file_path", "path", "pattern", "notebook_path"))
+    mine = str(t.get("ticket", "")).lower()
+    other = next((m for m in OTHER_TASK.findall(text) if m.lower() != mine), None)
+    return ("this task is %s: another task's folder (%s) must not be read, it would carry its conclusions into this work" % (t.get("ticket"), other)) if other else None
+
+
 def decide(event: dict) -> str | None:
     """A reason to block this tool call, or None to let it through."""
     tool = event.get("tool_name", "")
     args = event.get("tool_input") or {}
     if tool == "Agent":
         return subagent_budget()
+    fenced = other_task_folder(event) if tool in ("Bash", "Read", "Grep", "Glob") else None
+    if fenced:
+        return fenced
     if tool == "Bash":
         command = str(args.get("command", ""))
         for rx, why in BASH_RULES:

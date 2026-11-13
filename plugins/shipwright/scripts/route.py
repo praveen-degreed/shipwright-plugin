@@ -16,7 +16,7 @@ BUDGET_USD = {"trivial-safe": 0.75, "standard": 4.0, "high-risk": 8.0}  # initia
 TRIGGERS = {
     "sql": r"\b(sql|migrations?|stored proc\w*|schema|dbup|ef core|entity framework)\b|\.sql\b",
     "security": r"\b(auth\w*|permissions?|rbac|security|secrets?|tokens?|credentials?|passwords?|pii|gdpr|encrypt\w*|vulnerab\w*|sso|oauth|cve)\b",
-    "data": r"\b(production|prod data|backfill|data fix|purge|delete[sd]? (?:all|data|records))\b",
+    "data": r"\b(prod(?:uction)? (?:data|database|db|records)|backfill|data fix|purge|delete[sd]? (?:all|data|records))\b",   # the word "production" alone names an environment, not a change to data
     "infra": r"\b(deploy\w*|pipelines?|terraform|helm|kubernetes|infra\w*|github actions)\b",
     "contract": r"\b(api contract|breaking change|endpoints?|graphql|openapi|webhooks?|public api|response shape|dto)\b",
     "ui": r"\b(ui|angular|components?|templates?|css|scss|figma|screens?|pages?|buttons?|modal|layout|a11y|accessib\w*|responsive)\b",

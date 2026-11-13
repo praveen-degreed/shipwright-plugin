@@ -15,6 +15,14 @@ Input: the ticket and the triage report if any, read against main of the local r
    item they prove. No cycles. A story or task is usually one to three items; an epic child is one.
 3. **Open questions.** Write down every question the work raises. Answer each from the code first (`answer` plus `cite`). Only what the code cannot answer
    (product intent, data you cannot see, a decision that is the human's) gets `ask_human: true`, and all of those go to the human in one checkpoint.
+   The file's exact shape (`shipwright surface check` rejects anything else with a message):
+   ```json
+   {"ticket": "KEY", "summary": "...",
+    "surfaces": [{"layer": "fe", "repo": "fe-workspace", "path": "apps/x/y.ts", "change": "modify", "why": "...", "cite": {"path": "apps/x/y.ts", "line": 26}}],
+    "work_items": [{"id": "W1", "title": "...", "surfaces": [0, 1], "depends_on": []}],
+    "open_questions": [{"question": "...", "answer": "...", "repo": "fe-workspace", "cite": {"path": "apps/x/y.ts", "line": 29}, "ask_human": false}]}
+   ```
+   A work item refers to its surfaces by their position (0, 1, ...), not by path. A `cite` is an object with a `path` and a `line` (the repo comes from its surface or question); a `create` surface has no `cite`.
 4. **Check and record:**
    - write `$SHIPWRIGHT_HOME/surfaces/<ticket>.json` (default `~/.shipwright`) (`ticket`, `summary`, `surfaces`, `work_items`, `open_questions`);
    - `shipwright surface check <file>` must accept it (paths and citations verified on disk);

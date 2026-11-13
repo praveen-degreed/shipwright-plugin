@@ -22,3 +22,5 @@ Rules:
 
 Report: files changed, commands run with their exit codes, anything you could not do or are unsure of. Do not claim the task is
 done; the chief verifies.
+
+**Stay inside your task.** Read only what your brief names: the task's own folder (`~/.shipwright/tasks/<KEY>/`), the worktree and the repo's files. Never open another ticket's folder under `~/.shipwright/tasks` or `~/.shipwright/investigations`, another task's worktree, or another PR's diff: that carries one task's conclusions into another and spoils the review.
