@@ -1750,7 +1750,7 @@ def test_browser_check_says_signed_out_and_never_signs_in(tmp_path, monkeypatch)
         return subprocess.CompletedProcess(cmd, 0, stdout="https://staging.example/account/login?ReturnUrl=/me\n" if cmd[-2:] == ["get", "url"] else "", stderr="")
 
     out = sw.browser_check(run=fake)
-    assert out["signed_in"] is False and "SIGNED OUT" in out["text"] and "Never sign in" in out["text"] and "--headed" in out["text"]
+    assert out["signed_in"] is False and "SIGNED OUT" in out["text"] and "Never sign in" in out["text"] and "shipwright browser login" in out["text"]
     ok = sw.browser_check(run=lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, stdout="https://staging.example/me/home\n" if cmd[-2:] == ["get", "url"] else "", stderr=""))
     assert ok["signed_in"] is True
     assert all(c[0] == "agent-browser" and "fill" not in c and "type" not in c for c in calls)         # it only opens a page and reads the URL
@@ -1767,7 +1767,7 @@ def test_browser_check_over_several_hosts_reports_each_one(monkeypatch):
 
     out = sw.browser_check(run=fake, hosts=["https://staging.example", "https://localhost:44350"])
     assert out["signed_in"] is False and out["results"] == {"https://staging.example": True, "https://localhost:44350": False}
-    assert "SIGNED OUT on https://localhost:44350" in out["text"] and "Not a stop" in out["text"] and "Never sign in" in out["text"] and "--headed" in out["text"]
+    assert "SIGNED OUT on https://localhost:44350" in out["text"] and "Not a stop" in out["text"] and "Never sign in" in out["text"] and "shipwright browser login" in out["text"]
     assert sw._args(["--host", "a", "x", "--host", "b", "--host"], "--host") == ["a", "b"]
 
 
@@ -2202,3 +2202,70 @@ def test_fe_workspace_nx_gates_use_npx_so_they_run_without_the_local_bin_on_the_
     gates = {g["name"]: g["cmd"] for g in pb["gates"]}
     for name in ("lint-affected", "build-affected", "lint-project"):
         assert gates[name].startswith("npx nx "), name
+
+
+class _Runner:
+    def __init__(self, landed="https://staging.degreed.com/me"):
+        self.calls, self.landed = [], landed
+
+    def __call__(self, cmd, **kw):
+        self.calls.append(cmd)
+
+        class R:
+            returncode = 0
+            stderr = ""
+        r = R()
+        r.stdout = self.landed if "get" in cmd else ""
+        return r
+
+
+def test_the_signed_in_check_uses_the_saved_login_with_restore():
+    run = _Runner()
+    ok, _ = sw._check_one("https://staging.degreed.com", "stg", run)
+    assert ok and all(c[:5] == ["agent-browser", "--session", "stg", "--restore", "stg"] for c in run.calls)
+
+
+def test_browser_login_opens_the_login_page_headed_with_restore_and_types_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    run = _Runner()
+    res = sw.browser_login(host="https://staging.degreed.com", run=run)
+    assert res["ok"] and "TEST user" in res["text"] and "--done" in res["text"] and "stores no password" in res["text"]
+    opened = run.calls[0]
+    assert "--headed" in opened and "--restore" in opened and opened[-1] == "https://staging.degreed.com/account/login"
+    assert not any(w in " ".join(" ".join(c) for c in run.calls) for w in ("fill", "type", "auth save", "password"))
+
+
+def test_browser_login_refuses_production_and_needs_a_host(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    run = _Runner()
+    for bad in ("https://degreed.com", "https://www.degreed.com", "https://production.example.com"):
+        res = sw.browser_login(host=bad, run=run)
+        assert not res["ok"] and "production" in res["text"]
+    assert run.calls == [] and not sw.browser_login(run=run)["ok"]
+
+
+def test_browser_login_done_checks_the_session_saves_and_locks_the_files(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
+    home = tmp_path / "ab"
+    (home / "sessions").mkdir(parents=True)
+    (home / "sessions" / "s.json").write_text("{}")
+    (home / "sessions").chmod(0o755)
+    (home / "sessions" / "s.json").chmod(0o644)
+    run = _Runner()
+    res = sw.browser_login(host="https://staging.degreed.com", done=True, run=run, home=home)
+    assert res["ok"] and "1 file(s) locked" in res["text"] and run.calls[-1][-1] == "close"
+    assert (home / "sessions").stat().st_mode & 0o777 == 0o700 and (home / "sessions" / "s.json").stat().st_mode & 0o777 == 0o600
+
+
+def test_browser_login_done_while_signed_out_saves_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
+    run = _Runner(landed="https://staging.degreed.com/account/login")
+    res = sw.browser_login(host="https://staging.degreed.com", done=True, run=run, home=tmp_path / "ab")
+    assert not res["ok"] and "SIGNED OUT" in res["text"] and not any(c[-1] == "close" for c in run.calls)
+
+
+def test_the_browser_agents_start_agent_browser_with_the_restore_key():
+    base = ROOT / "plugins" / "shipwright" / "agents"
+    for name in ("reproducer.md", "acceptance-verifier.md"):
+        t = (base / name).read_text()
+        assert "AGENT_BROWSER_RESTORE=" in t, name

@@ -12,6 +12,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright surface check FILE.json            a ticket's surfaces, work items and open questions, citations verified
     shipwright conform [--base REF]               check the branch's added lines against the repo's cited rules (an automatic gate)
     shipwright design-compare --expected F --actual B   Figma values against browser-computed values within a stated tolerance
+    shipwright browser plan|check|login [--done]   sign-in preflight; `login` saves a staging TEST user's session once (no password stored)
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
@@ -233,7 +234,7 @@ SHIPWRIGHT_EXPERTS = ("angular-nx-expert", "dotnet-expert", "fastapi-expert")
 
 def _check_one(url: str, session: str, run) -> tuple:
     """(signed_in, text) for one origin: opens /me and looks at where it lands; only a /account/login URL means signed out."""
-    base = ["agent-browser", "--session", session, "--ignore-https-errors"]
+    base = ["agent-browser", "--session", session, "--restore", session, "--ignore-https-errors"]   # --restore: a login saved by `browser login` is used
     try:
         run(base + ["open", url + "/me"], capture_output=True, text=True, timeout=90)
         landed = run(base + ["get", "url"], capture_output=True, text=True, timeout=30).stdout.strip().splitlines()[-1:] or [""]
@@ -241,7 +242,7 @@ def _check_one(url: str, session: str, run) -> tuple:
         return False, "could not run agent-browser (%s): install it, or record every browser criterion unverified" % type(e).__name__
     if "/account/login" in landed[0] or not landed[0]:
         return False, ("SIGNED OUT on %s (session %s). Not a stop: try a saved login (`agent-browser auth list`), otherwise record the browser criteria unverified and go on. "
-                       "Never sign in for the person; to fix once: `agent-browser --session %s --headed open %s/account/login`, or save a login with `agent-browser auth save`." % (url, session, session, url))
+                       "Never sign in for the person; to fix once (about once a day): `shipwright browser login --host %s`, sign in as the staging TEST user in the window that opens, then `shipwright browser login --done --host %s`." % (url, session, url, url))
     return True, "signed in on %s (session %s), landed on %s" % (url, session, landed[0])
 
 
@@ -268,6 +269,49 @@ def browser_check(profile: str = "", host: str = "", run=subprocess.run, hosts=N
         return {"signed_in": False, "text": "no profile and no --host: shipwright profile add NAME --url https://staging.degreed.com --user NAME --session SESSION"}
     ok, text = _check_one(url, session, run)
     return {"signed_in": ok, "text": text}
+
+
+def _production_host(url: str) -> bool:
+    return bool(re.search(r"(^|//)(www\.)?degreed\.com(/|$)", url)) or "production" in url.lower()
+
+
+def lock_browser_sessions(home=None) -> int:
+    """agent-browser writes saved sessions world-readable. A saved login is as sensitive as a password, so make the folder and its files private to the user. Returns the number of files locked."""
+    d = Path(home or Path.home() / ".agent-browser") / "sessions"
+    n = 0
+    if d.is_dir():
+        os.chmod(d, 0o700)
+        for f in d.glob("*"):
+            if f.is_file():
+                os.chmod(f, 0o600)
+                n += 1
+    return n
+
+
+def browser_login(profile: str = "", host: str = "", done: bool = False, run=subprocess.run, home=None) -> dict:
+    """Sign in once, keep the session. The person signs in themselves in a visible window as the staging TEST user; the plugin types nothing and stores no password.
+    Without `done`: open the login page headed with `--restore`, so closing the browser saves the cookies. With `done`: check that the session is signed in, close it (saving the state)
+    and lock the saved files to the user. Never production."""
+    p = _profile_row(profile)
+    session = (p or {}).get("session") or "shipwright"
+    url = (host or (p or {}).get("url") or "").rstrip("/")
+    if not url:
+        return {"ok": False, "text": "no profile and no --host: shipwright browser login --host https://staging.degreed.com"}
+    if _production_host(url):
+        return {"ok": False, "text": "refusing %s: verification never signs in to production; use a staging host and a TEST user" % url}
+    base = ["agent-browser", "--session", session, "--restore", session]
+    try:
+        if not done:
+            run(base + ["--headed", "--ignore-https-errors", "open", url + "/account/login"], capture_output=True, text=True, timeout=90)
+            return {"ok": True, "text": "opened %s/account/login in a visible window (session %s).\nSign in there as the staging TEST user, never a real person's account. The plugin types nothing and stores no password.\nWhen the page shows you signed in, run: shipwright browser login --done --host %s" % (url, session, url)}
+        ok, text = _check_one(url, session, run)
+        if not ok:
+            return {"ok": False, "text": text}
+        run(base + ["close"], capture_output=True, text=True, timeout=60)   # closing saves the restore state
+        n = lock_browser_sessions(home)
+        return {"ok": True, "text": "%s\nsaved for later runs (%d file(s) locked to your user). It lasts until the site expires the session; run `shipwright browser login` again then." % (text, n)}
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"ok": False, "text": "could not run agent-browser (%s): install it (see `shipwright doctor`)" % type(e).__name__}
 
 
 def browser_plan(profile: str = "") -> list:
@@ -1683,6 +1727,10 @@ def main(argv: list) -> int:
             print("\n".join(origins))
             print("shipwright browser check " + " ".join("--host " + o for o in origins))
             return 0
+        if a[:2] == ["browser", "login"]:
+            res = browser_login(_arg(a, "--profile", ""), _arg(a, "--host", ""), done="--done" in a)
+            print(res["text"])
+            return 0 if res["ok"] else 1
         if a[:2] == ["browser", "check"]:
             many = _args(a, "--host")
             res = browser_check(_arg(a, "--profile", ""), _arg(a, "--host", ""), hosts=many if len(many) > 1 else None)

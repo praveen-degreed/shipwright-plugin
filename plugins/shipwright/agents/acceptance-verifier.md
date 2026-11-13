@@ -21,7 +21,7 @@ Rules:
 
 How to run it, in order:
 1. **Serve the branch** (staging runs main and cannot show a fix). fe-workspace: from the worktree, `PROXY_HOST=https://staging.degreed.com PROXY_LOCAL_PORT=<port> nohup npx nx serve app-lxp --port <port> --no-tui > <log> 2>&1 &` with the profile's `serve_port` when `shipwright profile list` shows one (a fixed port keeps a saved login matching), otherwise a free port that is not 44300 (a local stack may hold it: check `lsof -iTCP:<port> -sTCP:LISTEN`), save the pid, and wait until `curl -sk -o /dev/null -w "%{http_code}" https://localhost:<port>/` answers 200. Stop it when you are done (`kill` the pid).
-2. **Check the session:** `AGENT_BROWSER_SESSION=<profile session> agent-browser --ignore-https-errors open https://localhost:<port>/me` then `agent-browser get url`; a `/account/login` URL means sign in as above.
+2. **Check the session:** `AGENT_BROWSER_SESSION=<profile session> AGENT_BROWSER_RESTORE=<profile session> agent-browser --ignore-https-errors open https://localhost:<port>/me` then `agent-browser get url`; a `/account/login` URL means sign in as above.
 3. **Drive the page with `agent-browser`:** `snapshot -i` for refs, `click @ref`, `fill`, `press`, `keyboard type`, `screenshot FILE`; a rich-text editor (TinyMCE) is not in the snapshot: click its coordinates with `mouse move X Y`, `mouse down`, `mouse up`, then `press Meta+a` and `keyboard type`. Screenshot pixels are twice the CSS coordinates on a retina display. Discard any edit (Cancel, then Discard); never press Save or Publish unless the chief says writes are allowed.
 
 For each criterion N:
