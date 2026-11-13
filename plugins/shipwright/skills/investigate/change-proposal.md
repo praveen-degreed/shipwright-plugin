@@ -1,6 +1,6 @@
 # Change proposal (feature, task, or a check of what is available)
 
-Read by the `investigate` skill when the ticket is not a bug. The same rules hold: read-only, nothing implemented, cited lines, ends at one proposal handed over with `shipwright checkpoint --kind proposal`.
+Read by the `investigate` skill when the ticket is not a bug. The same rules hold: read-only, nothing implemented, cited lines, ends at one proposal shown in the conversation.
 
 Same checker (`shipwright proposal check FILE`), JSON with `"kind":"change"`:
 ```

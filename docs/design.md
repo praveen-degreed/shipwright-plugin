@@ -20,7 +20,6 @@ Direction: leverage Claude Code and organize it for Degreed development; do not 
 | Feature steps | `surface-map`, challenge and design, `plan` with `plan-reviewer`, `implement` test-first by unit, `drift-check`, `blast-radius`, `interrogator`, `acceptance-verifier`, `ux-critic`, `figma-verify` |
 | Hooks | `guard`, `scope` (edits inside the recorded scope, failing test first), `finish_gate`, `session_start`, `prompt_hint`, `post_task`, a check after an edit of a knowledge note |
 | Scripts | `sw.py` (CLI), task state and checkers, `worktree.py`, the bundled `tools/local-stack`, the investigation helpers (the clones read through git at the fetched origin/main with no checkout folder, lookup, scout, trace) |
-| Driver | `swdriver.py` (`shipwright-driver`): `deliver` runs a bug or feature headless with a cost cap, stopping at a questions, blocked or PR checkpoint; `investigate` for a read-only check; Slack and Jira bridges |
 | Knowledge | cited notes (`knowledge/`), proposed by runs and accepted by a person; playbooks per repo |
 
 ## Flow
@@ -28,4 +27,4 @@ Direction: leverage Claude Code and organize it for Degreed development; do not 
 - **Feature:** understand and ask once -> what exists -> challenge -> design if big -> plan and fresh-context review loop -> worktree -> test-first units -> verify -> try to break it -> draft PR and review -> stop.
 
 ## Not built or not proven
-The browser step run fully by the plugin itself, the `feature` workflow on a real ticket, epics, use by someone other than the authors, a measured comparison with plain Claude. See `TODO.md`.
+The browser step run fully by the plugin itself, the `feature` workflow on a real ticket, use by someone other than the authors, a measured comparison with plain Claude. See `TODO.md`.

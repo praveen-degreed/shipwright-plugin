@@ -7,9 +7,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright worktree new KEY --repo NAME | list | clean [--yes]   a worktree from the latest main for the work, and removing the finished ones (merged PR, no changes)
     shipwright stack where|ls|status|up|down|rm       a full local environment through the team's local-stack tool (SHIPWRIGHT_LOCAL_STACK) (needs a named human; shared remote database)
-    shipwright epic init|status|approve|next|set KEY   an epic's children, order and per-child state (the program view)
     shipwright task init [--ui]|triage|approve|repro-test|gates|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
-    shipwright checkpoint --kind questions|plan|pr|blocked|access --title T --body-file F   hand a decision to the human (driver runs: the run stops here)
     shipwright pack check|status PACK.json         a cited repo knowledge pack (symbols verified near the cited line); status shows staleness
     shipwright surface check FILE.json            a ticket's surfaces, work items and open questions, citations verified
     shipwright conform [--base REF]               check the branch's added lines against the repo's cited rules (an automatic gate)
@@ -60,109 +58,6 @@ from profiles import (ProfileError, _profiles_path, _read_profiles, _write_profi
 
 
 
-
-
-
-
-
-
-
-
-
-
-def _blockers(raw: dict) -> list:
-    """Keys of issues that block this one (Jira link 'is blocked by')."""
-    out = []
-    for link in (raw.get("fields") or {}).get("issuelinks") or []:
-        if link.get("inwardIssue") and "blocked" in ((link.get("type") or {}).get("inward") or "").lower():
-            out.append(link["inwardIssue"]["key"])
-    return out
-
-
-def fetch_children(key: str, run=subprocess.run) -> list:
-    """The epic's children from the Jira CLI (read-only), each with the issues that block it."""
-    project = key.split("-")[0]
-    r = run(["jira", "issue", "list", "-p", project, "-q", "parent = %s" % key, "--plain", "--no-headers", "--columns", "key,type,status,summary"],
-            capture_output=True, text=True, timeout=120)
-    if r.returncode != 0:
-        raise ValueError("the Jira CLI could not list the children of %s: %s" % (key, (r.stderr or r.stdout).strip()[:200]))
-    kids = []
-    for line in r.stdout.splitlines():
-        cols = [c.strip() for c in line.split("\t") if c.strip()]
-        if len(cols) >= 4 and KEY_RE.match(cols[0]):
-            kids.append({"key": cols[0], "type": cols[1], "jira_status": cols[2], "summary": cols[3], "blocked_by": [], "state": "planned", "run_id": "", "pr": ""})
-    for k in kids:
-        rr = run(["jira", "issue", "view", k["key"], "--raw"], capture_output=True, text=True, timeout=60)
-        try:
-            k["blocked_by"] = _blockers(json.loads(rr.stdout))
-        except ValueError:
-            k["blocked_by"] = []
-    return kids
-
-
-def epics_dir() -> Path:
-    return home() / "epics"
-
-
-def epic_file(key: str) -> Path:
-    return epics_dir() / key.lower() / "epic.json"
-
-
-def epic_ready(epic: dict) -> list:
-    """Approved children not yet started whose blockers inside the epic are done (blockers outside it are the human's concern)."""
-    by = {c["key"]: c for c in epic["children"]}
-    return [c["key"] for c in epic["children"]
-            if c.get("approved") and c["state"] == "planned" and all(by[b]["state"] == "done" for b in c["blocked_by"] if b in by)]
-
-
-def _epic_cmd(a: list) -> int:
-    sub, key = (a[1] if len(a) > 1 else ""), (a[2] if len(a) > 2 else "")
-    if not KEY_RE.match(key):
-        raise ValueError("epic init|status|approve|next|set KEY ...")
-    f = epic_file(key)
-    if sub == "init":
-        t = fetch_ticket(key)
-        if t["type"].lower() != "epic":
-            raise ValueError("%s is a %s, not an epic: deliver it directly" % (key, t["type"]))
-        kids = fetch_children(key)
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps({"key": key, "summary": t["summary"], "children": kids, "approved_by": ""}, indent=2))
-        print("%s: %s\n%d children" % (key, t["summary"], len(kids)))
-        sub = "status"
-    if not f.is_file():
-        print("no epic record: shipwright epic init %s" % key, file=sys.stderr)
-        return 1
-    epic = json.loads(f.read_text())
-    if sub == "approve":
-        by = _arg(a, "--by")
-        inc = [x for x in (_arg(a, "--include", "") or "").split(",") if x]
-        if not by or not inc:
-            raise ValueError("approving scope is the human's call: --by NAME --include KEY,KEY,... (or --include all)")
-        for c in epic["children"]:
-            c["approved"] = inc == ["all"] or c["key"] in inc
-        epic["approved_by"] = by
-    elif sub == "set":
-        child = a[3] if len(a) > 3 else ""
-        c = next((x for x in epic["children"] if x["key"] == child), None)
-        if not c:
-            raise ValueError("%s is not a child of %s" % (child, key))
-        st = _arg(a, "--state")
-        if st:
-            if st not in ("planned", "running", "awaiting_human", "done", "blocked", "skipped"):
-                raise ValueError("--state planned|running|awaiting_human|done|blocked|skipped")
-            c["state"] = st
-        c["run_id"] = _arg(a, "--run", c["run_id"])
-        c["pr"] = _arg(a, "--pr", c["pr"])
-    elif sub == "next":
-        print("\n".join(epic_ready(epic)) or "none ready")
-        return 0
-    elif sub != "status":
-        raise ValueError("epic init|status|approve|next|set KEY ...")
-    f.write_text(json.dumps(epic, indent=2))
-    for c in epic["children"]:
-        print("%-12s %-15s %s%s  %s" % (c["key"], c["state"], "approved " if c.get("approved") else "         ", ("after " + ",".join(c["blocked_by"])) if c["blocked_by"] else "", c["summary"][:70]))
-    print("scope approved by: %s · ready now: %s" % (epic["approved_by"] or "nobody yet", ", ".join(epic_ready(epic)) or "none"))
-    return 0
 
 
 
@@ -524,7 +419,6 @@ def _task_cmd(a: list) -> int:
             t["route"] = route
             if route["tier"] == "small":
                 t["tier"], t["tier_set_by"], t["tier_reason"] = "small", "router", "; ".join(route["reasons"])
-            record_route_budget(a[2], route["budget_usd"])
             print(rt.summary(route))
         if pb:
             t["playbook"] = pb["repo"]
@@ -680,7 +574,6 @@ def _task_cmd(a: list) -> int:
                 t["triage"] = ""
             if t.get("verify") == "none":
                 t["verify"] = (playbook_for(root) or {}).get("verify_mode", "")
-        record_route_budget(t["ticket"], t["route"]["budget_usd"])
         print(rt.summary(t["route"]))
     elif sub == "tier":
         by, tier, why = _arg(a, "--by"), _arg(a, "--tier"), _arg(a, "--reason")
@@ -1328,20 +1221,6 @@ def _delivery_cmd(a: list) -> int:
     return 2
 
 
-def record_route_budget(ticket: str, usd: float) -> None:
-    """Under the driver, tell it what this ticket's route may spend (SHIPWRIGHT_RUN_DIR/budget.json, one entry per ticket; the driver sums them)."""
-    d = os.environ.get("SHIPWRIGHT_RUN_DIR")
-    if not d or not Path(d).is_dir():
-        return
-    f = Path(d) / "budget.json"
-    try:
-        data = json.loads(f.read_text())
-    except (OSError, ValueError):
-        data = {}
-    data.setdefault("tickets", {})[ticket] = float(usd)
-    f.write_text(json.dumps(data, indent=2))
-
-
 def split_globs(values: list) -> list:
     """--scope takes one glob per argument, but a person or a model often writes a comma list ("a.py,b.py"): split it, keeping commas inside braces ("{a,b}")."""
     out = []
@@ -1426,24 +1305,8 @@ def main(argv: list) -> int:
             return 0
         if a[:1] == ["task"]:
             return _task_cmd(a)
-        if a[:1] == ["epic"]:
-            return _epic_cmd(a)
         if a[:1] == ["stack"]:
             return _stack_cmd(a)
-        if a[:1] == ["checkpoint"]:
-            kind, title = _arg(a, "--kind"), _arg(a, "--title")
-            body_file = _arg(a, "--body-file")
-            if kind not in ("questions", "plan", "pr", "blocked", "access", "proposal") or not title or not body_file:
-                raise ValueError("checkpoint --kind questions|plan|pr|blocked|access|proposal --title TEXT --body-file FILE")
-            body = Path(body_file).read_text()
-            run_dir = os.environ.get("SHIPWRIGHT_RUN_DIR")
-            if not run_dir:
-                print(body)
-                print("\n(no driver run: the checkpoint above is for the human in this session)")
-                return 0
-            Path(run_dir, "checkpoint.json").write_text(json.dumps({"kind": kind, "title": title, "body": body, "at": int(__import__("time").time())}, indent=2))
-            print("checkpoint written; stop now and wait for the human")
-            return 0
         if a[:2] in (["pack", "check"], ["pack", "status"], ["surface", "check"]) and len(a) >= 3:
             try:
                 doc = json.loads(Path(a[2]).read_text())

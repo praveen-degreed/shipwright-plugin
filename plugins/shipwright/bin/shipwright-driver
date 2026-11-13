@@ -1,8 +1,0 @@
-#!/usr/bin/env bash
-# Runs the Shipwright driver (headless runs, checkpoints, epic runs, listeners). On the Bash PATH while the plugin is enabled.
-dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-case "${1:-}" in
-  slack) shift; exec python3 "$dir/driver/slack_bridge.py" "$@" ;;
-  jira) shift; exec python3 "$dir/driver/jira_listener.py" "$@" ;;
-  *) exec python3 "$dir/driver/swdriver.py" "$@" ;;
-esac

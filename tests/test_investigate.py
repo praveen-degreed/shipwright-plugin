@@ -18,12 +18,6 @@ sw = importlib.util.module_from_spec(_spec)
 sys.modules.setdefault("sw", sw)
 _spec.loader.exec_module(sw)
 
-_dspec = importlib.util.spec_from_file_location("swdriver_i", ROOT / "plugins" / "shipwright" / "driver" / "swdriver.py")
-drv = importlib.util.module_from_spec(_dspec)
-sys.modules["swdriver_i"] = drv
-_dspec.loader.exec_module(drv)
-
-
 def git(cwd, *a, env=None):
     e = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t", **(env or {}))
     return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, env=e, check=True).stdout.strip()
@@ -74,7 +68,7 @@ def test_checkout_makes_no_folder_and_reads_the_clone_through_git_at_the_freshly
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", origin], check=True)
     git(r, "remote", "add", "origin", origin)
     git(r, "push", "-q", "origin", "HEAD:refs/heads/main")
-    c = inv.checkout("svc", base=r.parent, dest_root=store)
+    c = inv.checkout("svc", base=r.parent)
     assert c["path"] == str(r) and c["ref"].endswith("main") and "no checkout folder" in c["source"]
     assert not store.exists()                                                                         # nothing was created anywhere: no worktree, no copy
     other = tmp_path / "other"
@@ -82,42 +76,19 @@ def test_checkout_makes_no_folder_and_reads_the_clone_through_git_at_the_freshly
     (other / "newer.py").write_text("x = 1\n")
     for cmd in (["add", "-A"], ["commit", "-qm", "newer main"], ["push", "-q", "origin", "HEAD:refs/heads/main"]):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *cmd], cwd=other, check=True, capture_output=True)
-    again = inv.checkout("svc", base=r.parent, dest_root=store)                                       # the next call fetches main again: never stale
+    again = inv.checkout("svc", base=r.parent)                                       # the next call fetches main again: never stale
     tree = inv.gitref.Tree(r, fetch=False)
     assert "newer.py" in tree.paths() and tree.read("newer.py") == "x = 1\n" and "newer main" in tree.log("newer.py")[0]
     assert git(r, "rev-parse", "HEAD") == before_head and git(r, "status", "--short") == before_status and git(r, "branch", "--show-current") == before_branch
     assert not (r / "newer.py").exists()                                                              # the person's own files still have not changed
     with pytest.raises(ValueError):
-        inv.checkout("../evil", base=r.parent, dest_root=store)
+        inv.checkout("../evil", base=r.parent)
 
 
 def test_checkout_without_a_local_clone_says_to_clone_it_there_and_makes_nothing(tmp_path):
     with pytest.raises(ValueError, match="no local clone of degreed-dbt"):
-        inv.checkout("degreed-dbt", base=tmp_path / "none", dest_root=tmp_path / "co")
+        inv.checkout("degreed-dbt", base=tmp_path / "none")
     assert not (tmp_path / "co").exists()
-
-
-def test_checkout_asof_contains_nothing_later_than_the_date(repo, tmp_path):
-    r, bad = repo
-    c = inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co", asof="2026-09-30")
-    d = Path(c["path"])
-    assert d.name == "svc@2026-09-30" and "rewound" in c["source"]
-    log = subprocess.run(["git", "log", "--all", "--format=%s"], cwd=d, capture_output=True, text=True).stdout.splitlines()
-    assert log == ["one row at shutdown", "per turn rows"]  # the later commit does not exist here
-    assert not (d / "other.py").exists()
-    tags = subprocess.run(["git", "tag"], cwd=d, capture_output=True, text=True).stdout.split()
-    assert tags == ["v1.2.33"]  # v1.2.34 is after the date
-    with pytest.raises(ValueError):
-        inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co2", asof="2020-01-01")
-    with pytest.raises(ValueError):
-        inv.checkout("svc", base=r.parent, dest_root=tmp_path / "co3", asof="yesterday")
-    with pytest.raises(ValueError):
-        inv.checkout("nolocal", base=tmp_path / "none", dest_root=tmp_path / "co4", asof="2026-09-30")
-
-
-def test_the_replay_prompt_pins_the_date():
-    t = drv.investigate_prompt("PD-9", "2026-10-01")
-    assert "--asof 2026-10-01" in t and "Do not look for a later fix" in t and "--asof" not in drv.investigate_prompt("PD-9")
 
 
 # ------------------------------------------------------------------ scout and the cost meter
@@ -168,32 +139,6 @@ def test_scout_cli_reads_the_ticket_and_the_clones_through_git(tmp_path):
     assert bad.returncode == 1
 
 
-def test_cost_report_splits_main_from_subagents_and_flags_waste(tmp_path, monkeypatch):
-    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
-    d = tmp_path / "runs" / "r1"
-    d.mkdir(parents=True)
-    ev = []
-    ev.append({"type": "assistant", "message": {"usage": {"cache_read_input_tokens": 1000, "output_tokens": 10}, "content": [
-        {"type": "tool_use", "id": "A1", "name": "Agent", "input": {"subagent_type": "shipwright:rca"}}]}})
-    for i in range(130):  # a sub-agent with many turns, reading the same big file twice
-        ev.append({"type": "assistant", "parent_tool_use_id": "A1", "message": {"usage": {"cache_read_input_tokens": 50000, "output_tokens": 100}, "content": [
-            {"type": "tool_use", "id": "T%d" % i, "name": "Read", "input": {"file_path": "/x/big.py" if i < 2 else "/x/f%d.py" % i}}]}})
-        ev.append({"type": "user", "parent_tool_use_id": "A1", "message": {"content": [{"type": "tool_result", "tool_use_id": "T%d" % i, "content": "x" * (20000 if i == 0 else 100)}]}})
-    ev.append({"type": "result", "total_cost_usd": 4.0})
-    (d / "raw.jsonl").write_text("\n".join(json.dumps(e) for e in ev))
-    out = drv.cost_report("r1")
-    assert "$4.00 total" in out and "rca" in out and "main chief" in out and "waste signals" in out
-    assert "more than 120 turns" in out and "over 15k chars" in out and "more than once" in out
-    with pytest.raises(ValueError):
-        drv.cost_report("nope")
-
-
-def test_agents_are_turn_capped_and_the_prompt_can_pick_the_sub_model():
-    base = ROOT / "plugins" / "shipwright" / "agents"
-    assert not (base / "rca.md").exists() and not (base / "claim-verifier.md").exists()   # the cause analysis and the recheck are skills now
-    assert "model: sonnet" in drv.investigate_prompt("PD-9", sub_model="sonnet") and "model: " not in drv.investigate_prompt("PD-9")
-
-
 # ------------------------------------------------------------------ the repo capability index
 import capabilities as cap  # noqa: E402
 
@@ -218,14 +163,6 @@ def test_frontmatter_handles_inline_quoted_and_folded_descriptions():
     assert fm["name"] == "a-skill" and fm["description"] == "Use this when a webhook is not delivered, and the signature is invalid." and fm["model"] == "sonnet"
     assert cap.parse_frontmatter('---\ndescription: "quoted text"\n---\n')["description"] == "quoted text"
     assert cap.parse_frontmatter("no frontmatter") == {} and cap.parse_frontmatter("---\nname: x\n") == {}
-
-
-def test_scan_finds_agents_skills_and_commands_and_strips_the_asof_suffix(tmp_path):
-    make_repo(tmp_path, "svc@2026-10-01", agents=[("rev", "reviews python code")], skills=[("webhooks-investigate", "diagnose webhook delivery and signature failures")],
-              commands=[("ship-it", "ship the thing")])
-    caps = cap.scan({"svc@2026-10-01": str(tmp_path / "svc@2026-10-01")})
-    assert {(c["repo"], c["kind"], c["name"]) for c in caps} == {("svc", "agent", "rev"), ("svc", "skill", "webhooks-investigate"), ("svc", "command", "ship-it")}
-    assert cap.scan({"none": str(tmp_path / "missing")}) == []
 
 
 def test_match_ranks_by_shared_rare_words_and_needs_two(tmp_path):
@@ -254,16 +191,6 @@ def test_capabilities_cli_and_the_scout_brief_list_matching_repo_skills(tmp_path
     assert "Repo skills and agents" in brief and "webhooks-investigate" in brief
     empty = subprocess.run([sys.executable, str(SCRIPTS / "sw.py"), "capabilities"], capture_output=True, text=True, env=dict(os.environ, SHIPWRIGHT_HOME=str(tmp_path / "none"), SHIPWRIGHT_REPOS_ROOT=str(tmp_path / "none")))
     assert empty.returncode == 1
-
-
-def test_observability_is_off_by_default_and_explicit_when_granted():
-    off = drv.investigate_prompt("PD-9")
-    assert "observability: none." in off and "Datadog tool already in this session" not in off
-    st = drv.investigate_prompt("PD-9", observability="staging")
-    assert "staging only" in st and "read-only" in st and "production" not in st.split("observability: staging.")[1].replace("no writes", "")
-    assert "staging, release and production" in drv.investigate_prompt("PD-9", observability="production")
-    with pytest.raises(ValueError):
-        drv.investigate_prompt("PD-9", observability="everything")
 
 
 def test_generic_ticket_words_do_not_match_and_aids_list_investigation_skills_of_repos_in_play(tmp_path):
@@ -455,13 +382,6 @@ def test_the_layer_investigator_is_capped_and_the_skill_describes_the_relay():
     ref = (base / "skills" / "investigate" / "change-proposal.md").read_text()            # the relay protocol lives in the change-proposal reference
     assert "the chief relays between them" in sk and "never talk directly" in sk and "change-proposal.md" in sk
     assert "the chief relays between the layers" in ref and "never talk directly" in ref and "`dialogue`" in ref and "`contract`" in ref
-
-
-def test_a_ticket_file_stands_in_for_jira(tmp_path, monkeypatch):
-    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
-    t = drv.investigate_prompt("FEAT-1", ticket_path="/x/ticket.md")
-    assert "already saved at /x/ticket.md" in t and "do not run shipwright triage start" in t and "already saved" not in drv.investigate_prompt("FEAT-1")
-
 
 
 def test_gitref_reads_a_clone_at_main_not_at_the_branch_checked_out_and_a_folder_the_same_way(repo, tmp_path):

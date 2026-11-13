@@ -11,7 +11,6 @@ from pathlib import Path
 import taskstate as ts
 
 CLASSES = ("trivial-safe", "standard", "high-risk")
-BUDGET_USD = {"trivial-safe": 0.75, "standard": 4.0, "high-risk": 8.0}  # initial guesses; tune from measured runs
 
 TRIGGERS = {
     "sql": r"\b(sql|migrations?|stored proc\w*|schema|dbup|ef core|entity framework)\b|\.sql\b",
@@ -82,7 +81,7 @@ def decide(kind: str, text: str, paths=(), repos=()) -> dict:
     return {
         "by": "router", "version": 1, "class": cls, "tier": "small" if light else "standard", "reasons": reasons,
         "signals": [k for k, v in hits.items() if v], "named_paths": named, "repos": repos_hit,
-        "steps": steps, "budget_usd": BUDGET_USD[cls],
+        "steps": steps,
         "escalate_if": ["a non-test, non-docs file must change", "the failing test does not reproduce", "a risk trigger turns up during the work"],
     }
 
@@ -92,7 +91,7 @@ def escalate(route: dict, to: str, reason: str) -> dict:
     if to not in CLASSES or CLASSES.index(to) <= CLASSES.index(route.get("class", "standard")):
         raise ValueError("a route can only be escalated to a higher class (%s); lowering it is the human's call" % " < ".join(CLASSES))
     r = dict(route)
-    r["class"], r["budget_usd"] = to, BUDGET_USD[to]
+    r["class"] = to
     s = dict(route["steps"])
     s.update({"plan_review": True, "review": "full", "verify": "per-playbook", "triage": "full" if s["triage"] != "none" else "none"})
     s["interrogator"] = to == "high-risk" or s["interrogator"]
@@ -104,7 +103,7 @@ def escalate(route: dict, to: str, reason: str) -> dict:
 def summary(r: dict) -> str:
     on = [k for k, v in r["steps"].items() if v and v not in ("none",)]
     off = [k for k, v in r["steps"].items() if not v or v == "none"]
-    lines = ["route: %s (tier %s, budget about $%.2f)" % (r["class"], r["tier"], r["budget_usd"])]
+    lines = ["route: %s (tier %s)" % (r["class"], r["tier"])]
     lines += ["  why: " + x for x in r["reasons"]]
     lines.append("  runs: " + ", ".join("%s=%s" % (k, r["steps"][k]) if isinstance(r["steps"][k], str) else k for k in on))
     lines.append("  skips: " + (", ".join(off) or "nothing"))

@@ -92,18 +92,6 @@ def test_a_closed_pr_is_cleaned_only_when_its_commits_are_on_a_remote(world):
     assert local_only.exists() and not pushed.exists()
 
 
-def test_clean_checkouts_removes_the_investigation_worktrees(world, tmp_path, monkeypatch):
-    origin, repos, clone = world
-    home = tmp_path / "home"
-    monkeypatch.setenv("SHIPWRIGHT_HOME", str(home))
-    (home / "checkouts").mkdir(parents=True)
-    d = home / "checkouts" / "Repo"
-    git(clone, "worktree", "add", "-q", "--detach", str(d), "origin/main")
-    assert wt.clean_checkouts()[0]["action"] == "would remove" and d.exists()
-    assert wt.clean_checkouts(yes=True)[0]["action"] == "removed" and not d.exists()
-    assert str(d) not in git(clone, "worktree", "list")                                  # unregistered from the clone too
-
-
 def test_new_fetches_only_main_so_a_stale_lock_on_another_remote_ref_does_not_stop_it(world, tmp_path):
     origin, repos, clone = world
     other = tmp_path / "other"

@@ -16,6 +16,6 @@ Ask only at triage, once (if you cannot ask, record each question with its defau
 6. **Verify.** `shipwright task gates`, then each criterion against the real artifact on the local stack or staging (`shipwright:local-verify`; a UI change in a browser), recorded with `shipwright task criteria-check`. Check the session first (open the saved profile's URL with `agent-browser`: only a `/account/login` URL means it is not signed in). If there really is no signed-in browser session, record each UI criterion `--result unverified --reason "no signed-in browser session"` and go on; the PR lists them as not verified. Run `shipwright:blast-radius`; add the interrogator only when `shipwright task show` lists it.
 7. **Draft PR and review.** Run `shipwright:pr-review` and stop at the PR.
 
-Before you stop, write at most three candidate notes to `$SHIPWRIGHT_HOME/knowledge-proposed/<slug>.md`, or one line `no notes: <why>` to `$SHIPWRIGHT_RUN_DIR/notes.txt`.
+Before you stop, write at most three candidate notes to `$SHIPWRIGHT_HOME/knowledge-proposed/<slug>.md`, or say `no notes: <why>` in the scratchpad.
 
-**Spend in proportion.** A small fix needs few helpers and one pass through each phase; the subagent cap (`SHIPWRIGHT_MAX_SUBAGENTS`) and the cost limit are ceilings, not goals. Do not start a reviewer or verifier whose answer cannot change what you do next.
+**Spend in proportion.** A small fix needs few helpers and one pass through each phase; extra helpers are for what a single pass cannot do. Do not start a reviewer or verifier whose answer cannot change what you do next.
