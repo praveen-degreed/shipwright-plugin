@@ -32,3 +32,10 @@ def test_the_other_workflows_point_at_the_rule():
     for name in ("bug", "feature"):
         t = re.sub(r"\s+", " ", (PLUGIN / "skills" / name / "SKILL.md").read_text())
         assert "Resolve before you ask" in t, name
+
+
+def test_bug_triage_looks_for_the_recorded_failure_in_datadog_by_default():
+    t = re.sub(r"\s+", " ", (PLUGIN / "skills" / "triage" / "SKILL.md").read_text())
+    assert "4a. **Find the recorded failure" in t and "`dg-datadog`" in t and "read-only" in t
+    assert "this is not a stop and not a question" in t and "Never guess a customer region" in t
+    assert "only when the prompt says it is permitted" not in t
