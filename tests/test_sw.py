@@ -1753,6 +1753,37 @@ def test_browser_check_says_signed_out_and_never_signs_in(tmp_path, monkeypatch)
     assert all(c[0] == "agent-browser" and "fill" not in c and "type" not in c for c in calls)         # it only opens a page and reads the URL
 
 
+def test_browser_check_over_several_hosts_reports_each_one(monkeypatch):
+    monkeypatch.setattr(sw, "list_profiles", lambda: [{"name": "p", "url": "https://staging.example", "session": "s1", "default": True}])
+
+    def fake(cmd, **k):
+        if cmd[-2:] == ["get", "url"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="https://localhost:44350/account/login\n" if "localhost" in fake.last else "https://staging.example/me\n", stderr="")
+        fake.last = cmd[-1]
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    out = sw.browser_check(run=fake, hosts=["https://staging.example", "https://localhost:44350"])
+    assert out["signed_in"] is False and out["results"] == {"https://staging.example": True, "https://localhost:44350": False}
+    assert "SIGNED OUT on https://localhost:44350" in out["text"] and "Not a stop" in out["text"] and "Never sign in" in out["text"] and "--headed" in out["text"]
+    assert sw._args(["--host", "a", "x", "--host", "b", "--host"], "--host") == ["a", "b"]
+
+
+def test_a_profile_serve_port_round_trips_and_browser_plan_lists_the_origins(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    assert sw.main(["sw", "profile", "add", "stg", "--url", "https://staging.example", "--user", "qa", "--session", "s1", "--serve-port", "44350"]) == 0
+    assert sw.main(["sw", "profile", "add", "plain", "--url", "https://other.example", "--user", "qa"]) == 0
+    capsys.readouterr()
+    sw.main(["sw", "profile", "list"])
+    assert "[serve port 44350]" in capsys.readouterr().out
+    assert sw.browser_plan("stg") == ["https://staging.example", "https://localhost:44350"]
+    assert sw.browser_plan("plain") == ["https://other.example"]                                  # no serve_port: no localhost origin
+    sw.main(["sw", "browser", "plan", "--profile", "stg"])
+    out = capsys.readouterr().out
+    assert "https://localhost:44350" in out and "shipwright browser check --host https://staging.example --host https://localhost:44350" in out
+    assert sw.main(["sw", "profile", "add", "bad", "--url", "https://x.example", "--user", "qa", "--serve-port", "80"]) != 0          # a privileged or non-numeric port is refused
+    assert "bad" not in [r["name"] for r in sw.list_profiles()]
+
+
 def test_the_guard_keeps_a_task_out_of_another_tasks_folder(tmp_path, monkeypatch):
     import importlib.util as _u
     _spec = _u.spec_from_file_location("guard_fence", ROOT / "plugins" / "shipwright" / "scripts" / "guard.py")

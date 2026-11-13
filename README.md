@@ -47,7 +47,8 @@ shipwright checkout NAME (fetches main, prints how to read it through git; no fo
 shipwright stack where|ls|status|use|main|up|down|release ...          # the local stack tool shipped in the plugin
 shipwright profile add|list|use|remove                                  # the saved test user and staging URL (never a secret)
 shipwright status [--json] [--all]                                       # where the deliveries stand (what the mod shows)
-shipwright browser check [--profile NAME]                               # is the browser signed in? (asked once at triage; it never signs in)
+shipwright browser plan [--profile NAME]                                # the origins to check up front (staging, and localhost when the profile has --serve-port)
+shipwright browser check [--profile NAME] [--host URL ...]                # is the browser signed in, per host? Never signs in; signed out is not a stop (criteria go unverified)
 shipwright task init|triage|approve|repro-test|gates|criteria-check|default|review|pr|pr-update|done ...
 ```
 `shipwright task pr --title "KEY: ..." --body-file FILE` puts the write-up into the repo's PR template. The local stack: `docs/local-stack-setup.md`.

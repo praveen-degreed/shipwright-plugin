@@ -6,6 +6,7 @@ description: Verify a change end to end on a local full stack, reusing one that 
 # Local stack
 Applies when `shipwright playbook show` has a `local_env` entry. The stack tool ships with this plugin; `shipwright stack where` shows the tool and the root folder that holds the clones and worktrees (`SHIPWRIGHT_STACK_ROOT`, `SHIPWRIGHT_STACK_HOME`; the person sets them to keep stacks they already started).
 
+- Cookies are per host: check every origin up front with `shipwright browser plan` (staging and, when the profile has a `serve_port`, localhost), then `shipwright browser check --host A --host B`. A signed-out origin is not a stop: record those criteria `unverified` and go on.
 - It runs as the current user with their own credentials (their `az` login and the token in the stack's own `.env`); the plugin never reads, prints or stores them.
 - Do not stop to ask for an OK to verify: starting or reusing a stack is part of the task. It uses the SHARED remote Dev or Staging database, so verify read-only (writes only if the task needs them and it is Dev), and say so in the PR. Cookies are per host (one browser session per stack), and the work must be committed locally first (nothing pushed).
 - **Reproducing a bug before a fix** (no worktree yet): use staging in a real browser (always https://staging.degreed.com), which runs the latest main. Only when staging cannot show it, `shipwright stack main --ticket KEY` reuses a free main stack or starts one, and claims it for the ticket.
