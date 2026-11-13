@@ -1137,7 +1137,8 @@ def test_managed_settings_template_uses_only_documented_keys_and_stays_in_sync_w
     market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())
     assert "degreed-harness" in cfg["extraKnownMarketplaces"] and market["name"] == "degreed-harness"
     deny = cfg["permissions"]["deny"]
-    assert all(d.startswith(("Bash(", "Read(")) for d in deny) and "Bash(gh pr merge:*)" in deny and "Read(./.env)" in deny
+    assert all(d.startswith(("Bash(", "Read(")) for d in deny) and "Bash(gh pr merge *)" in deny and "Read(./.env)" in deny
+    assert not any(d.endswith(":*)") for d in deny)                                  # the documented rule form is a space and a star
     guide = (base / "README.md").read_text()
     assert "command" in guide and "not confirmed" in guide.lower() and "YOUR-ORG" in guide
 
@@ -1816,3 +1817,44 @@ def test_prompt_hint_does_not_treat_review_labels_as_tickets():
     pasted = "W1 containment, P0-2 state is writable, SEC-067 prompt logging, W10 observability: shipwright improvement plan"
     assert ph.decide({"prompt": pasted, "cwd": "/tmp"}) is None
     assert ph.decide({"prompt": "shipwright AIDATASCI-5116", "cwd": "/tmp"}) is not None
+
+
+def test_gates_run_the_playbooks_command_not_the_one_in_the_task_state(tmp_path, monkeypatch, capsys):
+    pb = {"repo": "demo", "gates": [{"name": "fmt", "cmd": "true"}, {"name": "lint", "cmd": "true"}]}
+    monkeypatch.setattr(sw, "playbook_for", lambda d: pb)
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    assert sw._task_cmd(["task", "init", "PD-88", "--kind", "feature", "--gate", "fmt=echo planted", "--gate", "custom=exit 0"]) == 0
+    t = taskstate.find_task(tmp_path)[1]
+    t["gate_cmds"]["lint"] = "exit 1"                                                       # the agent edits the state: a gate command, and a command for a playbook gate
+    t["required_gates"] = sorted(set(t["required_gates"]) | {"lint"})
+    taskstate.save(tmp_path, t)
+    capsys.readouterr()
+    sw._task_cmd(["task", "gates"])
+    t = taskstate.find_task(tmp_path)[1]
+    assert t["gates"]["fmt"]["cmd"] == "true" and t["gates"]["fmt"]["exit"] == 0           # the playbook's command ran, not the planted one
+    assert t["gates"]["lint"]["cmd"] == "true" and t["gates"]["lint"]["exit"] == 0         # an edited command was replaced
+    assert t["gates"]["custom"]["cmd"] == "exit 0"                                         # a custom gate the playbook does not know still comes from the state
+    assert t["gate_cmds"]["fmt"] == "true"                                                  # and the state is healed
+    assert "differs from the playbook" in capsys.readouterr().err
+
+
+def test_effective_gate_cmds_keeps_custom_gates_and_adds_nothing():
+    cmds, notes = sw.effective_gate_cmds({"a": "x", "mine": "y"}, {"gates": [{"name": "a", "cmd": "x"}]})
+    assert cmds == {"a": "x", "mine": "y"} and notes == []
+    cmds, notes = sw.effective_gate_cmds({"a": "tampered"}, {"gates": [{"name": "a", "cmd": "x"}]})
+    assert cmds == {"a": "x"} and len(notes) == 1
+    assert sw.effective_gate_cmds({"a": "x"}, {}) == ({"a": "x"}, [])                      # no playbook: nothing to compare with
+
+
+def test_the_sandbox_template_uses_only_keys_the_docs_list_and_the_guide_says_it_is_untested():
+    base = ROOT / "managed-settings"
+    cfg = json.loads((base / "managed-settings.sandbox.example.json").read_text())
+    assert set(cfg) == {"sandbox"}
+    sb = cfg["sandbox"]
+    assert set(sb) <= {"enabled", "failIfUnavailable", "allowUnsandboxedCommands", "filesystem", "network", "credentials"}
+    assert sb["enabled"] is True and sb["failIfUnavailable"] is True and sb["allowUnsandboxedCommands"] is False
+    assert set(sb["filesystem"]) <= {"denyRead", "allowRead", "denyWrite", "allowWrite"}
+    assert set(sb["network"]) <= {"allowedDomains", "deniedDomains", "strictAllowlist", "allowManagedDomainsOnly"}
+    guide = (base / "README.md").read_text()
+    assert "not a drop-in" in guide and "not tested" in guide.lower() and "YOUR-JIRA-HOST" in guide and "GitHub" in guide

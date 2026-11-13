@@ -1,10 +1,16 @@
 {
   "strictKnownMarketplaces": [
-    { "source": "github", "repo": "YOUR-ORG/shipwright-plugin" }
+    {
+      "source": "github",
+      "repo": "YOUR-ORG/shipwright-plugin"
+    }
   ],
   "extraKnownMarketplaces": {
     "degreed-harness": {
-      "source": { "source": "github", "repo": "YOUR-ORG/shipwright-plugin" },
+      "source": {
+        "source": "github",
+        "repo": "YOUR-ORG/shipwright-plugin"
+      },
       "autoUpdate": true
     }
   },
@@ -15,13 +21,20 @@
   "permissions": {
     "disableBypassPermissionsMode": "disable",
     "deny": [
-      "Bash(gh pr merge:*)",
-      "Bash(gh pr close:*)",
-      "Bash(gh pr ready:*)",
-      "Bash(git push --force:*)",
-      "Bash(git push -f:*)",
+      "Bash(gh pr merge *)",
+      "Bash(gh pr close *)",
+      "Bash(gh pr ready *)",
+      "Bash(gh repo delete *)",
+      "Bash(gh release *)",
+      "Bash(gh workflow run *)",
+      "Bash(gh secret *)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
       "Read(./.env)",
-      "Read(./.env.*)"
+      "Read(./.env.*)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.config/gh/**)"
     ]
   }
 }

@@ -275,6 +275,29 @@ def repo_experts_problem(plan_text: str, playbook: dict) -> str:
     return ("the plan needs a line `Repo experts: ...` naming the Shipwright expert for this stack (%s) because the repo has no agent of its own, or `none fit: <why>`" % ", ".join(SHIPWRIGHT_EXPERTS))
 
 
+def trusted_gate_cmds(pb: dict) -> dict:
+    """Every gate the repo's playbook defines, name -> command, plus the conformance gate when the playbook asks for it."""
+    gates = {g["name"]: g["cmd"] for g in (pb or {}).get("gates", [])}
+    if (pb or {}).get("conformance"):
+        gates["conformance"] = '"%s" "%s" conform' % (sys.executable, Path(__file__).resolve())
+    return gates
+
+
+def effective_gate_cmds(task_cmds: dict, pb: dict) -> tuple:
+    """(the commands to run, notes). A gate the playbook defines runs with the playbook's command whatever the task state says, so editing
+    `task.json` cannot change what a gate runs; only a custom `--gate` that the playbook does not know is taken from the task state.
+    This does not stop the state from dropping a gate from the required list; that needs the state out of the agent's reach (docs/improvement-plan.md W2)."""
+    trusted, cmds, notes = trusted_gate_cmds(pb), {}, []
+    for name, cmd in task_cmds.items():
+        if name in trusted:
+            if trusted[name] != cmd:
+                notes.append("gate %s: the command in the task state differs from the playbook's; using the playbook's" % name)
+            cmds[name] = trusted[name]
+        else:
+            cmds[name] = cmd
+    return cmds, notes
+
+
 def playbook_for(repo_dir) -> dict:
     """The playbook shipped for the repo a directory belongs to (works from a worktree), or {}."""
     names = []
@@ -644,9 +667,14 @@ def _task_cmd(a: list) -> int:
     elif sub == "gates":
         import time
 
-        base = "origin/%s" % ((playbook_for(root) or {}).get("base_branch") or "main")
-        files = changed_files(root, base) if any("{changed:" in c for c in t.get("gate_cmds", {}).values()) else []
-        for name, cmd in t.get("gate_cmds", {}).items():
+        pb = playbook_for(root) or {}
+        base = "origin/%s" % (pb.get("base_branch") or "main")
+        cmds, notes = effective_gate_cmds(t.get("gate_cmds", {}), pb)
+        for note in notes:
+            print("note: " + note, file=sys.stderr)
+        t["gate_cmds"] = cmds
+        files = changed_files(root, base) if any("{changed:" in c for c in cmds.values()) else []
+        for name, cmd in cmds.items():
             real, why = expand_changed(cmd, files) if "{changed:" in cmd else (cmd, None)
             if real is None:  # a change-scoped gate with nothing to check passes, and says so
                 t["gates"][name] = {"cmd": cmd, "exit": 0, "at": int(time.time()), "tail": "skipped: " + why, "skipped": True}
