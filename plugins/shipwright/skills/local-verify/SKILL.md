@@ -25,4 +25,6 @@ Applies when `shipwright playbook show` has a `local_env` entry. The stack tool 
 | The local stack | `docker info` or `colima status`; `pwsh --version` | start colima; `brew install powershell`; see `docs/local-stack-setup.md` |
 | Always | `jira version` and `JIRA_API_TOKEN` set; `gh auth status`; a git identity | the person logs in |
 
+**Every UI or API task in a repo with a local stack needs a record that the stack was tried**: `shipwright stack use` or `up` records it as the task's access; if the machine check fails or the stack will not start, run `shipwright task local-attempt --reason "what you tried and what stopped it"` (no credential in it). `task done` refuses without one of the two. It is a record, not a question.
+
 If a check fails and cannot be fixed, verification stays at unit tests, gates and review, and the PR text says no end-to-end check was possible and why. Record each criterion that could not be checked `--result unverified --reason TEXT` (an expired token, no running service) and go on to the PR; the run never waits for a person for it. A person-only step (a token to refresh, a sign-in) is listed once in the PR body and the final report. The knowledge note `env/build-degreed-locally.md` holds what we learned about building Degreed on a Mac.

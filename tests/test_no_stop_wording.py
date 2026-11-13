@@ -71,3 +71,8 @@ def test_the_plan_names_privacy_security_and_regression_checks_for_ask_class_sco
 def test_implement_explains_llm_evals_without_stopping():
     t = re.sub(r"\s+", " ", (PLUGIN / "skills" / "implement" / "SKILL.md").read_text())
     assert "llm_evals" in t and "unverified" in t and "Never read or print a credential" in t
+
+
+def test_local_verify_explains_the_local_stack_attempt_record():
+    t = re.sub(r"\s+", " ", (PLUGIN / "skills" / "local-verify" / "SKILL.md").read_text())
+    assert "task local-attempt" in t and "It is a record, not a question" in t
