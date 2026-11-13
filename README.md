@@ -50,6 +50,8 @@ shipwright status [--json] [--all]                                       # where
 shipwright browser plan [--profile NAME]                                # the origins to check up front (staging, and localhost when the profile has --serve-port)
 shipwright browser check [--profile NAME] [--host URL ...]                # is the browser signed in, per host? Never signs in; signed out is not a stop (criteria go unverified)
 shipwright task init|triage|approve|repro-test|gates|criteria-check|default|review|pr|pr-update|done ...
+
+Ticket text is redacted before the model reads it: `shipwright triage start KEY` replaces email addresses and tokens, strips hidden characters and HTML comments, and keeps the unredacted copy apart in `$SHIPWRIGHT_HOME/triage/<key>/raw/` (mode 0700). Names and other free-text personal data are not detected.
 shipwright task integrity [--allow-weaker-tests --reason TEXT]       # did the change weaken the tests? (also runs inside `task gates`; an override is recorded and listed in the PR body)
 ```
 `shipwright task pr --title "KEY: ..." --body-file FILE` puts the write-up into the repo's PR template. The local stack: `docs/local-stack-setup.md`.
