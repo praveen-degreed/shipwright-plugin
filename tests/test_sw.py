@@ -2081,3 +2081,79 @@ def test_outcome_without_a_recorded_push_or_pr_is_honest_or_refuses(tmp_path, mo
         sw.pr_outcome("PD-9", run=_fake_gh("OPEN", None, []))
     with pytest.raises(ValueError, match="ticket key"):
         sw.pr_outcome("nope")
+
+
+def _breakdown(tmp_path):
+    root = _repo(tmp_path)
+    doc = {"ticket": "PD-1", "summary": "s", "ticket_kind": "story",
+           "surfaces": [{"layer": "api", "repo": "r", "path": "svc/a.py", "change": "modify", "why": "limit", "cite": {"path": "svc/a.py", "line": 2}},
+                        {"layer": "fe", "repo": "r", "path": "svc/ui.py", "change": "create", "why": "shows it"}],
+           "work_items": [{"id": "W1", "title": "api", "repo": "r", "layer": "api", "surfaces": [0], "depends_on": [], "criteria": ["the endpoint returns 429 over the limit"]},
+                          {"id": "W2", "title": "ui", "repo": "r", "layer": "fe", "surfaces": [1], "depends_on": ["W1"], "criteria": ["the screen shows the limit message"]}],
+           "open_questions": []}
+    return doc, {"r": root}
+
+
+def test_a_sound_breakdown_and_an_old_shape_file_both_pass(tmp_path):
+    doc, roots = _breakdown(tmp_path)
+    assert sw.lint_surfaces(doc, roots) == []
+    old = {k: v for k, v in doc.items() if k != "ticket_kind"}
+    for it in old["work_items"]:
+        for k in ("repo", "layer", "criteria"):
+            it.pop(k)
+    assert sw.lint_surfaces(old, roots) == []
+
+
+def test_breakdown_rules_reject_each_defect(tmp_path):
+    import copy
+    doc, roots = _breakdown(tmp_path)
+    roots["r2"] = roots["r"]
+    cases = [
+        (lambda d: d["work_items"][0].update(criteria=[]), "needs `criteria`"),
+        (lambda d: (d["surfaces"][1].update(repo="r2"), d["work_items"][1].update(surfaces=[0, 1])), "one repo per item"),
+        (lambda d: (d["work_items"][0].update(depends_on=["W2"]), d["work_items"][1].update(depends_on=[])), "a producer cannot wait for its consumer"),
+        (lambda d: d["work_items"][0].update(depends_on=["W2"]), "dependency cycle"),
+        (lambda d: d.update(ticket_kind="epic"), "an epic needs `children`"),
+        (lambda d: d.update(ticket_kind="bug"), "ticket_kind must be"),
+        (lambda d: d["work_items"][0].update(repo="nowhere"), "needs a known `repo`"),
+        (lambda d: d.update(work_items=d["work_items"] + [{"id": "X%d" % i, "title": "x", "repo": "r", "layer": "api", "surfaces": [], "depends_on": [], "criteria": ["c"]} for i in range(15)]), "over the cap"),
+    ]
+    for mutate, needle in cases:
+        q = copy.deepcopy(doc)
+        mutate(q)
+        assert any(needle in x for x in sw.lint_surfaces(q, roots)), needle
+
+
+def test_a_complete_epic_passes_and_ask_classes_must_agree_with_the_playbook(tmp_path):
+    doc, roots = _breakdown(tmp_path)
+    doc.update(ticket_kind="epic", children=[{"key": "proposed", "title": "api"}, {"key": "PD-2", "title": "ui"}])
+    assert sw.lint_surfaces(doc, roots) == []
+    doc["work_items"][0]["ask_classes_touched"] = ["prompts"]                # r has no playbook, so the paths touch no class
+    assert any("ask_classes_touched" in x for x in sw.lint_surfaces(doc, roots))
+    doc["work_items"][0]["ask_classes_touched"] = []
+    assert sw.lint_surfaces(doc, roots) == []
+
+
+def test_surface_next_needs_a_review_then_returns_only_ready_items_and_follows_done(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    doc, _ = _breakdown(tmp_path)
+    doc["work_items"].append({"id": "W3", "title": "docs", "repo": "r", "layer": "api", "surfaces": [], "depends_on": [], "criteria": ["the doc lists the limit"]})
+    f = tmp_path / "home" / "surfaces" / "PD-1.json"
+    f.parent.mkdir(parents=True)
+    f.write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="plan-reviewer"):
+        sw.surface_cmd(["surface", "next", "PD-1"])
+    rep = tmp_path / "review.md"
+    rep.write_text("no blocking findings\n")
+    assert "review recorded" in sw.surface_cmd(["surface", "review", "PD-1", "--verdict", "pass", "--file", str(rep)])
+    first = sw.surface_cmd(["surface", "next", "PD-1"])
+    assert "PD-1 W1" in first and "PD-1 W3" not in first and "AC1: the endpoint returns 429" in first
+    both = sw.surface_cmd(["surface", "next", "PD-1", "--all"])
+    assert "PD-1 W1" in both and "PD-1 W3" in both and "PD-1 W2" not in both         # W2 waits for W1
+    sw.surface_cmd(["surface", "done", "PD-1", "W1"])
+    assert "PD-1 W2" in sw.surface_cmd(["surface", "next", "PD-1", "--all"])
+    for i in ("W2", "W3"):
+        sw.surface_cmd(["surface", "done", "PD-1", i])
+    assert "all 3 items are done" in sw.surface_cmd(["surface", "next", "PD-1"])
+    with pytest.raises(ValueError, match="no work item"):
+        sw.surface_cmd(["surface", "done", "PD-1", "W9"])

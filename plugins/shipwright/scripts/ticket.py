@@ -194,8 +194,8 @@ def route_for(ticket: dict) -> dict:
     if kind in ("bug", "defect"):
         return {"route": "triage", "why": "a bug: find and verify the cause first, then fix"}
     if kind == "epic":
-        return {"route": "children", "why": "an epic is not delivered as one: ask which child tickets to take (its Jira links) and deliver them one at a time through the normal flow"}
-    return {"route": "deliver", "why": "a %s: plan, build, verify, hand off (decompose it first if it is too big for one delivery)" % (kind or "task")}
+        return {"route": "children", "why": "an epic is not delivered as one: break it down with shipwright:surface-map (ticket_kind epic), have the plan-reviewer check the split, then deliver the items one at a time with `shipwright surface next`"}
+    return {"route": "deliver", "why": "a %s: plan, build, verify, hand off (break it down first with shipwright:surface-map when it touches more than one repo or yields more than three work items)" % (kind or "task")}
 
 
 def _jira_login(config: Path = None) -> tuple:

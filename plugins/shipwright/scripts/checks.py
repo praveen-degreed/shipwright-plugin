@@ -304,7 +304,9 @@ def pack_status(pack: dict, root, run=subprocess.run) -> list:
     return sorted(x for x in cited if x in changed)
 
 
-SURFACE_LAYERS = ("fe", "api", "db", "test", "config", "docs", "infra")
+SURFACE_LAYERS = ("fe", "api", "db", "agent", "test", "config", "docs", "infra")
+LAYER_RANK = {"db": 0, "api": 0, "agent": 1, "fe": 2}   # producers before consumers
+MAX_BREAKDOWN_ITEMS = 15                                 # an assumption to tune
 
 
 def normalize_cites(r: dict) -> list:
@@ -322,6 +324,57 @@ def normalize_cites(r: dict) -> list:
                 bad.append("%s %d: cite must be an object {\"path\": \"file\", \"line\": 12} (or the string \"file:12\"), got %r" % (label, i, c))
                 x["cite"] = {}
     return bad
+
+
+def _repo_ask_classes(repo: str) -> dict:
+    f = Path(__file__).resolve().parent.parent / "playbooks" / ("%s.json" % repo)
+    try:
+        return json.loads(f.read_text()).get("ask_classes") or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def lint_breakdown(r: dict, roots: dict, items: list, surfaces: list) -> list:
+    """The extra rules for a breakdown (a file that declares `ticket_kind`): per-item repo, layer and observable criteria, one repo per item, no producer that depends
+    on its consumer, asks-classes that agree with the playbook, an epic's children, and a size cap. An older file without `ticket_kind` is checked as before."""
+    kind = r.get("ticket_kind")
+    if kind is None:
+        return []
+    import taskstate as ts
+    p = []
+    if kind not in ("epic", "story", "task"):
+        return ["ticket_kind must be epic, story or task"]
+    if len(items) > MAX_BREAKDOWN_ITEMS:
+        p.append("%d work items is over the cap of %d: split the ticket further or merge items" % (len(items), MAX_BREAKDOWN_ITEMS))
+    if kind == "epic":
+        ch = r.get("children")
+        if not isinstance(ch, list) or not ch or not all(isinstance(c, dict) and c.get("key") and c.get("title") for c in ch):
+            p.append("an epic needs `children`: a list of {key (a Jira key or \"proposed\"), title}")
+    by_id = {it.get("id"): it for it in items}
+    for it in items:
+        w = "work item %s" % it.get("id")
+        if it.get("repo") not in roots:
+            p.append("%s: needs a known `repo`" % w)
+        if it.get("layer") not in LAYER_RANK and it.get("layer") not in SURFACE_LAYERS:
+            p.append("%s: needs a `layer` (%s)" % (w, ", ".join(SURFACE_LAYERS)))
+        crit = it.get("criteria")
+        if not (isinstance(crit, list) and crit and all(isinstance(c, str) and c.strip() for c in crit)):
+            p.append("%s: needs `criteria`, at least one observable statement" % w)
+        sf = [surfaces[n] for n in it.get("surfaces") or [] if isinstance(n, int) and 0 <= n < len(surfaces)]
+        repos = {s.get("repo") for s in sf}
+        if len(repos) > 1 or (repos and it.get("repo") not in repos):
+            p.append("%s spans repos %s: one repo per item (a cross-repo change is one item per repo plus a contract)" % (w, ", ".join(sorted(map(str, repos | {it.get("repo")})))))
+        for d in it.get("depends_on") or []:
+            dep = by_id.get(d)
+            if dep and LAYER_RANK.get(it.get("layer"), 9) < LAYER_RANK.get(dep.get("layer"), -1):
+                p.append("%s (%s) depends on %s (%s): a producer cannot wait for its consumer" % (w, it.get("layer"), d, dep.get("layer")))
+        declared = it.get("ask_classes_touched")
+        if declared is not None:
+            cls = _repo_ask_classes(it.get("repo", ""))
+            actual = sorted(c for c, globs in cls.items() if any(ts.in_scope(s.get("path", ""), globs) for s in sf))
+            if sorted(declared) != actual:
+                p.append("%s: ask_classes_touched %s disagrees with the playbook for its paths (%s)" % (w, sorted(declared), actual))
+    return p
 
 
 def lint_surfaces(r: dict, roots: dict) -> list:
@@ -382,6 +435,7 @@ def lint_surfaces(r: dict, roots: dict) -> list:
 
     if any(cyc(i) for i in ids):
         p.append("work items have a dependency cycle")
+    p += lint_breakdown(r, roots, items, surfaces)
     for i, q in enumerate(r.get("open_questions") or []):
         w = "question %d" % i
         if not q.get("question"):
