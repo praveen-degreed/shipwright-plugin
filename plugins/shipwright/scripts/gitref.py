@@ -9,9 +9,7 @@ Standard library only."""
 from __future__ import annotations
 
 import os
-import re
 import subprocess
-from pathlib import PurePosixPath
 
 MAIN_REFS = ("refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "HEAD")
 
@@ -160,7 +158,3 @@ class Tree:
 def as_tree(x, ref: str | None = None, fetch: bool = False) -> "Tree":
     """A Tree as it is, a path as a plain folder read from disk (ref None) or, with a ref, as a clone read at that ref."""
     return x if isinstance(x, Tree) else Tree(x, ref=ref, fetch=fetch)
-
-
-def rel_suffix(p: str) -> str:
-    return PurePosixPath(p).suffix
