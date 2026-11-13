@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -37,16 +36,6 @@ def _balanced(text: str, open_at: int, o="{", c="}") -> str:
             if depth == 0:
                 return text[open_at + 1:i]
     return text[open_at + 1:]
-
-
-def _grep_files(root: Path, pattern: str, glob: str) -> list:
-    try:
-        r = subprocess.run(["git", "grep", "-l", "-E", pattern, "--", glob], cwd=str(root), capture_output=True, text=True, timeout=60)
-        if r.returncode in (0, 1):
-            return [x for x in r.stdout.splitlines() if x]
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return []
 
 
 def _idents(type_text: str) -> list:
