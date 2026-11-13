@@ -45,6 +45,6 @@ Version 0.11.0. The tests and CI pass. **Not shown by tests:** nothing since 0.9
 
 ## More
 
-`docs/reference.md` (commands, hooks, state, layout) · `docs/architecture.drawio` (editable diagram; open at app.diagrams.net) · `docs/design.md` · `docs/local-stack-setup.md` · `docs/research/` · `managed-settings/` · `TODO.md`
+`docs/reference.md` (commands, hooks, state, layout) · `docs/architecture.drawio` (editable diagram; open at app.diagrams.net) · `docs/design.md` · `docs/local-stack-setup.md` · `docs/research/expert-agents.md` · `managed-settings/` · `TODO.md`
 
 Internal to Degreed's engineering; kept private.
