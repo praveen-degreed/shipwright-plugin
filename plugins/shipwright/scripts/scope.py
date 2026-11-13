@@ -46,7 +46,10 @@ def decide(event: dict):
     path = ti.get("file_path") or ti.get("notebook_path")
     if not path:
         return None
-    root, t = taskstate.find_task(cwd)
+    try:
+        root, t = taskstate.find_task(cwd)
+    except taskstate.TaskStateError as e:
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": taskstate.state_warning(e)}}
     if not t or t.get("status") != "active":
         return None
     try:
