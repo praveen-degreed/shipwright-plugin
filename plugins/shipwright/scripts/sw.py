@@ -305,6 +305,34 @@ def _integrity_gate(root, t: dict, base: str, save: bool = True) -> str:
     return "\n".join(lines)
 
 
+def node_bin_for(root, nvm_dir=None):
+    """The `bin` folder of an installed Node that fits the repo's `package.json` `engines.node` (or `.nvmrc`), or None. An exact version wins; otherwise the
+    highest installed version with the same major. Only nvm's folder is searched (`NVM_DIR`, default ~/.nvm); nothing is installed."""
+    want = ""
+    try:
+        want = (json.loads((Path(root) / "package.json").read_text()).get("engines") or {}).get("node", "")
+    except (OSError, ValueError):
+        pass
+    if not want:
+        try:
+            want = (Path(root) / ".nvmrc").read_text().strip()
+        except OSError:
+            return None
+    m = re.search(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?", want)
+    if not m:
+        return None
+    base = Path(nvm_dir or os.environ.get("NVM_DIR") or Path.home() / ".nvm") / "versions" / "node"
+    have = {}
+    for d in base.glob("v*") if base.is_dir() else []:
+        v = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", d.name)
+        if v and (d / "bin" / "node").exists():
+            have[tuple(int(x) for x in v.groups())] = d / "bin"
+    if m.group(3) is not None and tuple(int(m.group(i)) for i in (1, 2, 3)) in have:
+        return str(have[tuple(int(m.group(i)) for i in (1, 2, 3))])
+    same = sorted(k for k in have if k[0] == int(m.group(1)))
+    return str(have[same[-1]]) if same else None
+
+
 def gate_env(root) -> dict:
     """The environment gates run in: a Python repo's own venv (in the worktree or in the person's clone) first on PATH, so a bare `pytest` is the repo's and not "command not found" (exit 127)."""
     env = dict(os.environ)
@@ -315,6 +343,9 @@ def gate_env(root) -> dict:
             env["PATH"] = str(c / "bin") + os.pathsep + env.get("PATH", "")
             env["VIRTUAL_ENV"] = str(c)
             break
+    node = node_bin_for(root)                       # a JavaScript repo runs on the Node it pins, not the shell's default
+    if node:
+        env["PATH"] = node + os.pathsep + env.get("PATH", "")
     return env
 
 

@@ -5,6 +5,42 @@
  "branch_naming": "",
  "gates": [
   {
+   "name": "jest-related-lxp",
+   "cmd": "npx jest --config apps/lxp/jest.config.dev.mts --no-coverage --forceExit --findRelatedTests {changed:apps/lxp/src/**/*.ts}",
+   "cwd": ".",
+   "what": "Targeted Jest on the changed apps/lxp files and the specs that import them (the dependents), with the apps/lxp config. Changes under libs/ are not covered here: run that lib's own jest.config.mts by hand (a wrong config silently reports 'No tests found')",
+   "affected_only": false,
+   "source": {
+    "path": "kb/repo-instructions/lifecycle.md",
+    "line": 121
+   },
+   "auto": true
+  },
+  {
+   "name": "lint-affected",
+   "cmd": "nx affected -t lint --base=origin/main",
+   "cwd": ".",
+   "what": "Lint only the Nx projects the change touches (a11y template rules and module boundaries), not the whole workspace",
+   "affected_only": false,
+   "source": {
+    "path": "kb/repo-instructions/lifecycle.md",
+    "line": 122
+   },
+   "auto": true
+  },
+  {
+   "name": "build-affected",
+   "cmd": "nx affected -t build --base=origin/main",
+   "cwd": ".",
+   "what": "The one build the repo allows, at the very end: builds only the affected projects. Run `shipwright task gates` once the change is done, not after every edit",
+   "affected_only": false,
+   "source": {
+    "path": "kb/repo-instructions/lifecycle.md",
+    "line": 134
+   },
+   "auto": true
+  },
+  {
    "name": "jest-targeted",
    "cmd": "npx jest --config <config-path> --no-coverage --forceExit --testPathPatterns=\"<changed spec paths>\"",
    "cwd": ".",
@@ -27,37 +63,28 @@
    }
   },
   {
-   "name": "build-affected",
-   "cmd": "nx affected -t build",
-   "cwd": ".",
-   "what": "Run once at the very end of the change; builds only affected projects",
-   "affected_only": true,
-   "source": {
-    "path": "kb/repo-instructions/project-commands.md",
-    "line": 55
-   }
-  },
-  {
    "name": "build-lxp",
    "cmd": "npm run build:lxp",
    "cwd": ".",
-   "what": "Build app-lxp (the LXP PR gate builds it this way when app-lxp is affected)",
+   "what": "By hand only, for CI parity: builds app-lxp and the deployable build (the full app build; the repo's lifecycle allows only `nx affected -t build`, once, at the end)",
    "affected_only": false,
    "source": {
     "path": ".github/workflows/lxp-pr-validation.yml",
     "line": 52
-   }
+   },
+   "auto": false
   },
   {
    "name": "test-lxp-ci",
    "cmd": "npm run test:lxp:ci",
    "cwd": ".",
-   "what": "Full app-lxp test run as CI does it; deliberate full sweep only, not for local iteration",
+   "what": "By hand only: the whole app-lxp suite as CI runs it. The repo's lifecycle forbids it for local verification (targeted Jest instead)",
    "affected_only": false,
    "source": {
     "path": ".github/workflows/lxp-pr-validation.yml",
     "line": 57
-   }
+   },
+   "auto": false
   },
   {
    "name": "commit-msg",

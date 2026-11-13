@@ -2144,3 +2144,46 @@ def test_surface_next_needs_a_review_then_returns_only_ready_items_and_follows_d
     assert "all 3 items are done" in sw.surface_cmd(["surface", "next", "PD-1"])
     with pytest.raises(ValueError, match="no work item"):
         sw.surface_cmd(["surface", "done", "PD-1", "W9"])
+
+
+def _fake_nvm(tmp_path, *versions):
+    for v in versions:
+        (tmp_path / "nvm" / "versions" / "node" / v / "bin").mkdir(parents=True)
+        (tmp_path / "nvm" / "versions" / "node" / v / "bin" / "node").write_text("")
+    return tmp_path / "nvm"
+
+
+def test_node_bin_for_picks_the_pinned_version_then_the_same_major_and_never_guesses(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    nvm = _fake_nvm(tmp_path, "v20.18.3", "v22.22.3", "v26.1.0", "v26.0.0")
+    (repo / "package.json").write_text(json.dumps({"engines": {"node": "=26.1.0"}}))
+    assert sw.node_bin_for(repo, nvm).endswith("v26.1.0/bin")
+    (repo / "package.json").write_text(json.dumps({"engines": {"node": "^26.2.0"}}))
+    assert sw.node_bin_for(repo, nvm).endswith("v26.1.0/bin")      # no 26.2.0: the highest installed 26
+    (repo / "package.json").write_text(json.dumps({"engines": {"node": ">=30"}}))
+    assert sw.node_bin_for(repo, nvm) is None                      # no Node 30 installed: leave the PATH alone
+    (repo / "package.json").write_text(json.dumps({"name": "x"}))
+    assert sw.node_bin_for(repo, nvm) is None
+    (repo / ".nvmrc").write_text("v22.22.3\n")
+    assert sw.node_bin_for(repo, nvm).endswith("v22.22.3/bin")
+    assert sw.node_bin_for(tmp_path / "missing", nvm) is None
+
+
+def test_gate_env_puts_the_pinned_node_first_on_the_path(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(json.dumps({"engines": {"node": "=26.1.0"}}))
+    monkeypatch.setenv("NVM_DIR", str(_fake_nvm(tmp_path, "v26.1.0")))
+    assert sw.gate_env(repo)["PATH"].split(":")[0].endswith("v26.1.0/bin")
+
+
+def test_fe_workspace_auto_gates_are_the_repo_approved_targeted_ones():
+    pb = json.loads((ROOT / "plugins" / "shipwright" / "playbooks" / "fe-workspace.json").read_text())
+    gates = {g["name"]: g for g in pb["gates"]}
+    auto = {n for n, g in gates.items() if g.get("auto", "<" not in g["cmd"] and not g.get("affected_only"))}
+    assert auto == {"jest-related-lxp", "lint-affected", "build-affected"}
+    assert "--findRelatedTests {changed:apps/lxp/src/**/*.ts}" in gates["jest-related-lxp"]["cmd"] and "--base=origin/main" in gates["lint-affected"]["cmd"]
+    for heavy in ("build-lxp", "test-lxp-ci"):
+        assert gates[heavy]["auto"] is False                       # the repo's lifecycle forbids running these locally
+    assert "nx test" not in " ".join(gates[n]["cmd"] for n in auto) and "test:lxp" not in " ".join(gates[n]["cmd"] for n in auto)
