@@ -34,7 +34,7 @@ def project_prefixes() -> set:
     return out
 MENTION = re.compile(r"(?<![\w/.-])shipwright(?![\w/.-])", re.IGNORECASE)  # the word, not a path or a `shipwright task ...` command
 SYSTEM_EVENT = re.compile(r"\[SYSTEM NOTIFICATION|<task-notification>|<system-reminder>|<agent-message|\[Subagent hand-back\]|Another Claude session sent a message")
-COMMAND = re.compile(r"`?shipwright\s+(task|triage|epic|delivery|playbook|pack|surface|design-compare|conform|lesson|checkpoint|repos|profile)\b", re.IGNORECASE)
+COMMAND = re.compile(r"`?shipwright\s+(task|triage|delivery|playbook|pack|surface|design-compare|conform|lesson|repos|profile)\b", re.IGNORECASE)
 
 
 def out(text: str) -> dict:

@@ -3,4 +3,5 @@
 - [cross/python-request-models-drop-undeclared-fields.md] Python request models only receive the fields they declare (2026-11-09)
 - [dotnet/mappers-copy-fields-by-hand.md] .NET quiz mappers copy fields by hand, and one can forget a field (2026-11-09)
 - [env/build-degreed-locally.md] Building and testing Degreed locally on macOS (2026-11-09)
+- [maestro-quiz/learner-quiz-url-and-flags.md] Maestro quizzes are "Forms": learner URL /maestro/form/ID, and GET /api/quiz/ID shows the retake flags (2026-11-12)
 - [process/bugs-are-mostly-recent-changes.md] Ask first who changed this code recently (2026-11-09)

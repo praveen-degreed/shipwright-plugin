@@ -45,19 +45,13 @@ user settings, and try `gh pr merge`: each should be refused.
 4. Only then consider the stricter optional keys.
 
 
-## Sandbox and GitHub-side controls (W1, added 2026-11-13)
+## GitHub-side controls and managed-only keys (W1, added 2026-11-13)
+
+The sandbox is not adopted (decided 2026-11-13): the plugin is internal and run by its owner, so the guard hook and ticket redaction are the controls. Revisit if other people or CI start running it.
 
 A fetch of the Claude Code settings reference on 2026-11-13 confirmed these keys (names exact; version gates in the docs; **not tested on a machine here**):
-- Sandbox, any file (a repository cannot widen several of them): `sandbox.enabled`, `sandbox.failIfUnavailable`, `sandbox.allowUnsandboxedCommands` (`false` stops the `dangerouslyDisableSandbox` retry and, from managed settings, makes the sandbox admin-required; needs v2.1.285 to hold against a project `true`), `sandbox.excludedCommands`, `sandbox.filesystem.denyRead|allowRead|denyWrite|allowWrite`.
-- Credentials: `sandbox.credentials.files` (entries `{"path", "mode": "deny"|"mask"}`) and `sandbox.credentials.envVars` (entries `{"name", "mode": "deny"|"mask"}`; `deny` wins when both appear). `mask` needs v2.1.221 or later.
-- Network: `sandbox.network.allowedDomains`, `deniedDomains`, `strictAllowlist` (user or managed only, v2.1.219), `allowManagedDomainsOnly` (managed only).
 - Managed-only: `allowManagedPermissionRulesOnly`, `allowManagedHooksOnly`, `allowManagedMcpServersOnly`, `strictPluginOnlyCustomization`, `sandbox.filesystem.allowManagedReadPathsOnly`, `sandbox.network.allowManagedDomainsOnly`.
 - Permission rules: the documented Bash form is a space and a star, for example `Bash(git push *)`; the older colon form (`Bash(git push:*)`) was not found in the pages read, so the template now uses the space form. `permissions.defaultMode` has a `dontAsk` mode (it denies anything that would otherwise prompt). `hooks` `onFailure` was **not found** in the settings reference.
-
-**`managed-settings.sandbox.example.json` is a starting point, not a drop-in.** It turns the sandbox on, refuses to start without it, disables the unsandboxed retry, denies reading the usual credential folders, and allows only listed network hosts. Before using it:
-1. Replace `YOUR-JIRA-HOST` and add every host the work needs (the Anthropic API is Claude Code's own; package registries, the Degreed hosts, Datadog if used). A missing host looks like a failing command.
-2. **The plugin's own commands need tokens.** `shipwright triage start` reads `JIRA_API_TOKEN` and `gh pr create` uses the GitHub login, both inside the sandbox. Denying those variables or `~/.config/gh` breaks them, and moving `gh` or `jira` into `sandbox.excludedCommands` runs them with full access (and an excluded command can read what it likes). This is the real design decision of W1; the template does not make it for you.
-3. Try it on one machine with a throwaway repo, run a bug through, and note every blocked command before rolling it out.
 
 **What no Claude Code setting does: protect branches and merges.** The docs describe nothing for push and merge semantics. The one control the agent cannot reach is GitHub. Checklist for someone with admin rights on each repo (fe-workspace, Degreed, degreed-coach-builder, degreed-assistant); none of this was done by the plugin:
 - A ruleset or branch protection on `main` and `release/*` requiring a pull request, at least one approving review from someone other than the pusher, code-owner review, and passing status checks (name the real jobs, not an always-green placeholder), with force pushes and deletion blocked and no bypass for the agent's identity.
