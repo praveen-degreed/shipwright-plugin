@@ -19,6 +19,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright capabilities [--match KEY|FILE] [--local]   the agents and skills each repo carries in its own .claude, found at run time, matched to a ticket
     shipwright doctor [--json]                    is this machine ready: required and optional tools, logins, repo clones (never prints a secret)
     shipwright status [--json] [--all]            where the deliveries stand: steps, criteria, gates, reviews, PR, the last decisions (also what the Claude Code mod shows)
+    shipwright resolve "QUESTION" --repo NAME [--terms a,b] [--ticket KEY]   check the code, its history, the knowledge notes and the ticket comments for the answer before asking a person (reads only)
     shipwright scout KEY|--ticket FILE            a deterministic first pass over your clones read at origin/main: ranked files, lines, history, routes (no model calls)
     shipwright checkout NAME|search TERM, lookup release|history|before ..., proposal check FILE   autonomous investigation: your clones read through git, lookups, the proposal checker
     shipwright trace routes|find ...              the hops a request takes across the repos (UI call, .NET action, route constant, Python route), found by path
@@ -1511,6 +1512,10 @@ def main(argv: list) -> int:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import capabilities
             return capabilities.main(a, Path(os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")), find_repos)
+        if a[:1] == ["resolve"]:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import resolve
+            return resolve.main(a, Path(os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")), find_repos)
         if a[:1] == ["scout"]:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import scout
