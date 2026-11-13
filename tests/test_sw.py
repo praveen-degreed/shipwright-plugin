@@ -2042,3 +2042,42 @@ def test_local_attempt_command_records_the_reason_and_refuses_credentials(tmp_pa
 def test_a_task_started_in_a_playbook_repo_with_a_local_stack_remembers_it():
     for r in ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant"):
         assert json.loads((ROOT / "plugins" / "shipwright" / "playbooks" / ("%s.json" % r)).read_text()).get("local_env"), r
+
+
+def _fake_gh(state, merged, oids):
+    class R:
+        returncode, stderr = 0, ""
+        stdout = json.dumps({"state": state, "mergedAt": merged, "commits": [{"oid": o} for o in oids]})
+    return lambda cmd, **kw: R()
+
+
+def _snap(tmp_path, monkeypatch, **kw):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    d = tmp_path / "tasks" / "PD-9"
+    d.mkdir(parents=True)
+    (d / "state.json").write_text(json.dumps({"ticket": "PD-9", "pr": "https://github.com/o/r/pull/1", "pr_head": "c2", **kw}))
+    return d / "state.json"
+
+
+def test_outcome_says_merged_and_unchanged_when_nobody_pushed_after_the_factory(tmp_path, monkeypatch):
+    f = _snap(tmp_path, monkeypatch)
+    line = sw.pr_outcome("PD-9", run=_fake_gh("MERGED", "2026-11-14T10:00:00Z", ["c1", "c2"]))
+    assert "PR merged 2026-11-14" in line and "unchanged" in line
+    assert json.loads(f.read_text())["outcome"]["state"] == "merged"
+
+
+def test_outcome_counts_commits_pushed_after_the_factory_and_notices_a_rewritten_branch(tmp_path, monkeypatch):
+    _snap(tmp_path, monkeypatch)
+    assert "edited (2 commit(s)" in sw.pr_outcome("PD-9", run=_fake_gh("OPEN", None, ["c1", "c2", "c3", "c4"]))
+    assert "history changed" in sw.pr_outcome("PD-9", run=_fake_gh("CLOSED", None, ["x1", "x2"]))
+
+
+def test_outcome_without_a_recorded_push_or_pr_is_honest_or_refuses(tmp_path, monkeypatch):
+    _snap(tmp_path, monkeypatch, pr_head="")
+    assert "edits are unknown" in sw.pr_outcome("PD-9", run=_fake_gh("MERGED", "2026-11-14T00:00:00Z", ["c1"]))
+    _snap_no_pr = tmp_path / "tasks" / "PD-9" / "state.json"
+    _snap_no_pr.write_text(json.dumps({"ticket": "PD-9"}))
+    with pytest.raises(ValueError, match="no PR on record"):
+        sw.pr_outcome("PD-9", run=_fake_gh("OPEN", None, []))
+    with pytest.raises(ValueError, match="ticket key"):
+        sw.pr_outcome("nope")

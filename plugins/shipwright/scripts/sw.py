@@ -886,12 +886,16 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             print("need-human %d recorded (%s). Write this question once, in one message, and keep working on the default. Apply the answer when it arrives." % (n, cls))
     elif sub == "pr-update":
         print(pr_update(t, root, _arg(a, "--by", "") or current_user(), "--push" in a))
+        if "--push" in a:
+            t["pr_head"] = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
+            ts.save(root, t)
         return 0
     elif sub == "pr":
         by = _arg(a, "--by", "") or current_user()
         url = open_draft_pr(t, root, by, _arg(a, "--title", ""), _arg(a, "--base", "main"), body_file=_arg(a, "--body-file", ""))
         print(url)
         t["pr_url"] = str(url).strip().splitlines()[-1] if str(url).strip() else ""
+        t["pr_head"] = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()   # the last commit the factory pushed
         ts.save(root, t)
         return 0
     elif sub == "done":
@@ -1124,6 +1128,41 @@ def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main
         if r.returncode != 0:
             raise ValueError("%s failed: %s" % (cmd[0], (r.stderr or r.stdout).strip()[-300:]))
     return r.stdout.strip()
+
+
+def pr_outcome(key: str, run=subprocess.run) -> str:
+    """What became of a task's PR, as one line kept in the task snapshot: merged or closed or open, and whether anyone pushed commits after the factory's last push
+    (edited) or not (unchanged). Read-only on GitHub. By hand: `shipwright outcome KEY`."""
+    if not KEY_RE.fullmatch(key or ""):
+        raise ValueError("outcome needs a ticket key such as PD-123")
+    f = home() / "tasks" / key / "state.json"
+    try:
+        snap = json.loads(f.read_text())
+    except (OSError, ValueError):
+        raise ValueError("no task snapshot for %s at %s" % (key, f))
+    url = snap.get("pr") or ""
+    if not url:
+        raise ValueError("%s has no PR on record (the snapshot has no pr)" % key)
+    r = run(["gh", "pr", "view", url, "--json", "state,mergedAt,commits"], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise ValueError("gh pr view failed: %s" % (r.stderr or r.stdout).strip()[-200:])
+    pr = json.loads(r.stdout)
+    oids = [c.get("oid") for c in pr.get("commits") or []]
+    head = snap.get("pr_head") or ""
+    if not head:
+        edit = "no factory push recorded, so edits are unknown"
+    elif head not in oids:
+        edit = "edited (the branch history changed after the factory's last push)"
+    elif oids[-1] == head:
+        edit = "unchanged since the factory's last push"
+    else:
+        edit = "edited (%d commit(s) after the factory's last push)" % (len(oids) - 1 - oids.index(head))
+    state = (pr.get("state") or "").lower()
+    line = "%s: PR %s%s; %s" % (key, state or "unknown", " " + str(pr["mergedAt"])[:10] if pr.get("mergedAt") else "", edit)
+    snap["outcome"] = {"state": state, "merged_at": pr.get("mergedAt") or "", "edit": edit, "checked_at": int(time.time())}
+    import taskstate as ts
+    ts._atomic_write(f, json.dumps(snap, indent=1))
+    return line
 
 
 def _lessons_file() -> Path:
@@ -1514,6 +1553,9 @@ def main(argv: list) -> int:
             print("  steps to reproduce: %s" % ("found" if ticket["steps_to_reproduce"] else "none found in a field or the description"))
             print("  attachments: %d saved of %d · comments: %d · links: %d" % (sum(1 for x in ticket["attachments"] if x.get("saved")), len(ticket["attachments"]), len(ticket["comments"]), len(ticket["links"])))
             print("  written: %s" % (out / "ticket.md"))
+            return 0
+        if a[:1] == ["outcome"]:
+            print(pr_outcome(a[1] if len(a) > 1 else ""))
             return 0
         if a[:2] == ["triage", "check"] and len(a) >= 3:
             report_path = Path(a[2])

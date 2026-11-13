@@ -129,7 +129,7 @@ def snapshot(root, t: dict) -> dict:
     rv = lambda k: (t.get(k) or {}).get("verdict", "")  # noqa: E731
     return {
         "ticket": t.get("ticket"), "kind": t.get("kind"), "status": t.get("status"), "phase": ph, "next": nxt[:300],
-        "worktree": str(root), "repo": t.get("playbook") or "", "route": (t.get("route") or {}).get("class", ""),
+        "worktree": str(root), "repo": t.get("playbook") or "", "pr": t.get("pr_url") or "", "pr_head": t.get("pr_head") or "", "route": (t.get("route") or {}).get("class", ""),
         "route_why": ", ".join((t.get("route") or {}).get("reasons") or [])[:120], "updated": int(time.time()),
         "steps": [{"name": n, "state": st} for n, st in step_states(t)],
         "criteria": [{"n": i, "text": it[:110], "result": (checks.get(str(i)) or {}).get("result", "pending")} for i, it in enumerate(items, 1)],
