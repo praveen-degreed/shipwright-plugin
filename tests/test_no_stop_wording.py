@@ -57,11 +57,6 @@ def test_leftover_driver_and_approval_wording_is_gone():
     assert sorted(set(hits)) == []
 
 
-def test_epics_take_a_recorded_default_not_a_question():
-    for rel in (("skills", "ship", "SKILL.md"), ("agents", "chief.md")):
-        t = re.sub(r"\s+", " ", PLUGIN.joinpath(*rel).read_text())
-        assert "all open children" in t and "--changes-scope" in t, rel
-
 
 def test_the_plan_names_privacy_security_and_regression_checks_for_ask_class_scope():
     t = re.sub(r"\s+", " ", (PLUGIN / "skills" / "plan" / "SKILL.md").read_text())
@@ -81,3 +76,11 @@ def test_local_verify_explains_the_local_stack_attempt_record():
 def test_ship_mentions_the_outcome_record():
     t = re.sub(r"\s+", " ", (PLUGIN / "skills" / "ship" / "SKILL.md").read_text())
     assert "shipwright outcome KEY" in t
+
+
+def test_epics_are_broken_down_not_asked_about():
+    for rel in (("skills", "ship", "SKILL.md"), ("agents", "chief.md"), ("skills", "surface-map", "SKILL.md")):
+        t = re.sub(r"\s+", " ", PLUGIN.joinpath(*rel).read_text())
+        assert "surface next" in t or "surface-map" in t, rel
+    assert "ask which child tickets" not in (PLUGIN / "scripts" / "ticket.py").read_text()
+    assert "all open children" not in re.sub(r"\s+", " ", (PLUGIN / "agents" / "chief.md").read_text())

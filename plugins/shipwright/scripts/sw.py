@@ -1165,6 +1165,66 @@ def pr_outcome(key: str, run=subprocess.run) -> str:
     return line
 
 
+def _surface_paths(key: str) -> tuple:
+    if not KEY_RE.fullmatch(key or ""):
+        raise ValueError("needs a ticket key such as PD-123")
+    d = home() / "surfaces"
+    return d / ("%s.json" % key), d / ("%s.progress.json" % key)
+
+
+def _surface_progress(f: Path) -> dict:
+    try:
+        return json.loads(f.read_text())
+    except (OSError, ValueError):
+        return {"done": [], "review": {}}
+
+
+def surface_cmd(a: list) -> str:
+    """`surface review|done|next KEY ...`: the breakdown's progress. Writes only next to the surfaces file in $SHIPWRIGHT_HOME, never to Jira or a repo."""
+    import taskstate as ts
+    sub_, key = a[1], (a[2] if len(a) > 2 else "")
+    sf, pf = _surface_paths(key)
+    try:
+        doc = json.loads(sf.read_text())
+    except (OSError, ValueError):
+        raise ValueError("no surfaces file for %s at %s (write it with shipwright:surface-map and check it with `shipwright surface check`)" % (key, sf))
+    prog = _surface_progress(pf)
+    items = {it["id"]: it for it in doc.get("work_items") or []}
+    if sub_ == "review":
+        v, rf = _arg(a, "--verdict"), _arg(a, "--file")
+        if v not in ("pass", "findings_addressed"):
+            raise ValueError("--verdict pass|findings_addressed (the plan-reviewer's verdict on the breakdown)")
+        if not rf or not Path(rf).is_file() or not Path(rf).read_text().strip():
+            raise ValueError("--file FILE: the plan-reviewer's report on the breakdown")
+        prog["review"] = {"verdict": v, "file": str(Path(rf).resolve()), "at": int(time.time())}
+        ts._atomic_write(pf, json.dumps(prog, indent=1))
+        return "%s: breakdown review recorded (%s)" % (key, v)
+    if sub_ == "done":
+        item = a[3] if len(a) > 3 else ""
+        if item not in items:
+            raise ValueError("no work item %r in %s (items: %s)" % (item, key, ", ".join(items)))
+        prog["done"] = sorted(set(prog.get("done") or []) | {item})
+        ts._atomic_write(pf, json.dumps(prog, indent=1))
+        return "%s: %s done (%d of %d)" % (key, item, len(prog["done"]), len(items))
+    if sub_ == "next":
+        if not doc.get("ticket_kind"):
+            raise ValueError("%s's surfaces file is not a breakdown (no `ticket_kind`); `surface next` is for epics and large stories" % key)
+        if (prog.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+            raise ValueError("the breakdown has not been through the plan-reviewer: run it on the surfaces file, then `shipwright surface review %s --verdict pass|findings_addressed --file REPORT`" % key)
+        done = set(prog.get("done") or [])
+        ready = [it for it in doc.get("work_items") or [] if it["id"] not in done and all(d in done for d in it.get("depends_on") or [])]
+        if not ready:
+            left = [i for i in items if i not in done]
+            return "%s: all %d items are done" % (key, len(items)) if not left else "%s: nothing is ready; waiting on: %s" % (key, ", ".join(left))
+        out = []
+        for it in ready if "--all" in a else ready[:1]:
+            out.append("%s %s: %s\n  repo %s, layer %s%s\n  criteria:\n%s\n  start: shipwright worktree new %s --repo %s; shipwright task init %s --kind feature --route TICKET.md; approve with these criteria and put `%s: %s` in the PR body" % (
+                key, it["id"], it.get("title", ""), it.get("repo"), it.get("layer"), "; after " + ", ".join(it["depends_on"]) if it.get("depends_on") else "",
+                "\n".join("    AC%d: %s" % (n, c) for n, c in enumerate(it.get("criteria") or [], 1)), key, it.get("repo"), key, key, it["id"]))
+        return "\n\n".join(out)
+    raise ValueError("surface review|done|next KEY")
+
+
 def _lessons_file() -> Path:
     return home() / "lessons.md"
 
@@ -1613,6 +1673,9 @@ def main(argv: list) -> int:
             return _task_cmd(a)
         if a[:1] == ["stack"]:
             return _stack_cmd(a)
+        if a[:2] in (["surface", "review"], ["surface", "done"], ["surface", "next"]) and len(a) >= 3:
+            print(surface_cmd(a))
+            return 0
         if a[:2] in (["pack", "check"], ["pack", "status"], ["surface", "check"]) and len(a) >= 3:
             try:
                 doc = json.loads(Path(a[2]).read_text())
