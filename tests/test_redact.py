@@ -28,7 +28,7 @@ def test_hidden_characters_and_html_comments_are_removed():
 
 
 def test_it_is_idempotent_and_leaves_plain_text_alone():
-    s = "mail a@b.com and %s​ <!-- c -->" % GH
+    s = "mail a@example.com and %s​ <!-- c -->" % GH
     once = redact.text(s)
     assert redact.text(once) == once
     plain = "The quiz retake button loses focus (see PD-1) at https://staging.degreed.com/me"
@@ -36,19 +36,19 @@ def test_it_is_idempotent_and_leaves_plain_text_alone():
 
 
 def test_a_ticket_is_redacted_everywhere_but_keys_and_urls_are_kept():
-    t = {"key": "PD-1", "summary": "bug from a@b.com", "comments": [{"author": "Sam", "text": "token=" + "z" * 20}], "attachments": [{"filename": "n.txt", "url": "https://x.atlassian.net/a@b.com/1", "id": "7"}]}
+    t = {"key": "PD-1", "summary": "bug from a@example.com", "comments": [{"author": "Sam", "text": "token=" + "z" * 20}], "attachments": [{"filename": "n.txt", "url": "https://x.atlassian.net/a@example.com/1", "id": "7"}]}
     out = redact.ticket(t)
     assert out["key"] == "PD-1" and out["summary"] == "bug from [email]" and "z" * 20 not in json.dumps(out)
-    assert out["attachments"][0]["url"].endswith("a@b.com/1") and t["summary"] == "bug from a@b.com"        # the input is not changed
+    assert out["attachments"][0]["url"].endswith("a@example.com/1") and t["summary"] == "bug from a@example.com"        # the input is not changed
 
 
 def test_a_text_attachment_is_redacted_and_the_original_kept_apart(tmp_path):
     f = tmp_path / "att" / "1-log.txt"
     f.parent.mkdir()
-    f.write_text("user a@b.com failed with %s\n" % GH)
+    f.write_text("user a@example.com failed with %s\n" % GH)
     assert redact.redact_file(f, tmp_path / "raw") == "redacted"
-    assert "a@b.com" not in f.read_text() and GH not in f.read_text()
-    assert "a@b.com" in (tmp_path / "raw" / "1-log.txt").read_text()
+    assert "a@example.com" not in f.read_text() and GH not in f.read_text()
+    assert "a@example.com" in (tmp_path / "raw" / "1-log.txt").read_text()
     img = tmp_path / "att" / "1-shot.png"
     img.write_bytes(b"\x89PNG")
     assert redact.redact_file(img, tmp_path / "raw") == "not text" and img.read_bytes() == b"\x89PNG"
