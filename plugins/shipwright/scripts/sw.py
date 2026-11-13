@@ -17,6 +17,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
     shipwright route --kind K --text TICKET.md    the decision layer: which steps this ticket needs (also: task init --route FILE, task route --escalate CLASS --reason T)
     shipwright capabilities [--match KEY|FILE] [--local]   the agents and skills each repo carries in its own .claude, found at run time, matched to a ticket
+    shipwright doctor [--json]                    is this machine ready: required and optional tools, logins, repo clones (never prints a secret)
     shipwright status [--json] [--all]            where the deliveries stand: steps, criteria, gates, reviews, PR, the last decisions (also what the Claude Code mod shows)
     shipwright scout KEY|--ticket FILE            a deterministic first pass over your clones read at origin/main: ranked files, lines, history, routes (no model calls)
     shipwright checkout NAME|search TERM, lookup release|history|before ..., proposal check FILE   autonomous investigation: your clones read through git, lookups, the proposal checker
@@ -1447,6 +1448,9 @@ def main(argv: list) -> int:
             r = rt.decide(_arg(a, "--kind", "feature"), Path(f).read_text())
             print(json.dumps(r, indent=2) if "--json" in a else rt.summary(r))
             return 0
+        if a[:1] == ["doctor"]:
+            import doctor
+            return doctor.main(a[1:])
         if a[:1] == ["status"]:
             import status as status_mod
             return status_mod.main(a[1:])
