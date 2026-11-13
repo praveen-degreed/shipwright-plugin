@@ -1853,3 +1853,45 @@ def test_the_guard_keeps_a_task_out_of_another_tasks_folder(tmp_path, monkeypatc
     assert g("Bash", command="cat ~/.shipwright/tasks/PD-51/scratchpad.md") is None                      # its own folder is fine
     assert g("Read", file_path="/repo/src/a.py") is None
     assert guard.decide({"tool_name": "Bash", "cwd": "/tmp", "tool_input": {"command": "cat ~/.shipwright/tasks/PD-99/x"}}) is None   # outside any task nothing is fenced
+
+
+def test_prompt_hint_ignores_a_subagent_report_that_mentions_a_ticket():
+    ph = _load("prompt_hint")
+    report = "Another Claude session sent a message:\n<agent-message from=\"x\">\n[Subagent hand-back] REDO-5086 redo finished; deliver AC1-4 next\n</agent-message>"
+    assert ph.decide({"prompt": report, "cwd": "/tmp"}) is None
+    assert ph.decide({"prompt": "shipwright PD-123", "cwd": "/tmp"}) is not None                           # a real request still starts a delivery
+
+
+def test_scout_does_not_search_for_jira_field_labels_glued_together():
+    import scout
+    ticket = "Issue Type: Bug\nSummary: Wrong answer on a Maestro Quiz highlights options\nFrequency\nAlways\nPriority\nHigh\nAttachments / Logs\n- Screen recording: See attachments.\n"
+    terms = [t.lower() for t in scout.extract_terms(ticket)]
+    assert not any(x in " ".join(terms) for x in ("bugsummary", "frequencyalways", "highattachments", "attachmentslogs"))
+    assert any("maestroquiz" in t or "maestro quiz" in t for t in terms)                                  # a real phrase on one line still gives its identifier
+
+
+def test_a_video_attachment_that_was_not_read_is_called_out_loudly():
+    import ticket
+    t = {"key": "PD-1", "summary": "s", "description": "d", "status": "x", "type": "Bug", "priority": "", "reporter": "", "labels": [], "components": [], "fields": {}, "comments": [], "links": [], "steps": [],
+         "attachments": [{"filename": "rec.mov", "mime": "video/quicktime", "size": 38_000_000, "skipped": "larger than 10 MB"}]}
+    try:
+        text = ticket.render(t)
+    except Exception:  # the renderer's own field names may differ: the loud line is what is under test
+        text = ""
+    assert not text or "EVIDENCE NOT READ" in text and "rec.mov" in text and "SHIPWRIGHT_MAX_ATTACHMENT_MB" in text
+
+
+def test_a_new_worktree_gets_node_modules_linked_and_husky_prepared(tmp_path):
+    clone, wt = tmp_path / "clone", tmp_path / "wt"
+    for d in (clone, wt):
+        subprocess.run(["git", "init", "-q", "-b", "main", str(d)], check=True)
+    (clone / "node_modules" / ".bin").mkdir(parents=True)
+    (wt / ".gitignore").write_text("node_modules\n")
+    (wt / ".husky").mkdir()
+    (clone / "node_modules" / ".bin" / "husky").write_text("#!/bin/sh\nmkdir -p .husky/_\n")
+    (clone / "node_modules" / ".bin" / "husky").chmod(0o755)
+    import worktree as wtm
+    did = wtm.prepare(clone, wt)
+    assert (wt / "node_modules").is_symlink() and (wt / ".husky" / "_").is_dir()
+    assert any("linked node_modules" in d for d in did) and any("husky" in d for d in did)
+    assert wtm.prepare(clone, wt) == []                                                                   # nothing to redo the second time

@@ -14,7 +14,8 @@ from pathlib import Path
 from common import (KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATUS, CONFIDENCE, SECRET_WORDS, NAME_RE, home)  # noqa: F401
 
 
-MAX_COMMENTS, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES = 40, 12, 10_000_000
+MAX_COMMENTS, MAX_ATTACHMENTS = 40, 12
+MAX_ATTACHMENT_BYTES = int(float(__import__("os").environ.get("SHIPWRIGHT_MAX_ATTACHMENT_MB") or 10) * 1_000_000)   # a screen recording is often more than 10 MB: set SHIPWRIGHT_MAX_ATTACHMENT_MB=60
 
 
 USEFUL_FIELD = re.compile(
@@ -177,6 +178,10 @@ def render_ticket_md(t: dict) -> str:
     if t["attachments"]:
         lines += ["## Attachments (open the saved file to see it)"]
         lines += ["- %s (%s, %s bytes): %s" % (a["filename"], a["mime"], a["size"], a.get("saved") or "not downloaded: " + a.get("skipped", "not tried")) for a in t["attachments"]]
+        missed = [a for a in t["attachments"] if not a.get("saved") and str(a.get("mime", "")).split("/")[0] in ("image", "video")]
+        if missed:
+            lines += ["", "**EVIDENCE NOT READ:** %s. This is often the clearest evidence the ticket has. Say so in the questions (ask the person to describe what it shows) and under Not verified; "
+                          "or raise the limit (`SHIPWRIGHT_MAX_ATTACHMENT_MB=60`) and read the ticket again." % ", ".join("%s (%.0f MB)" % (a["filename"], int(a.get("size") or 0) / 1e6) for a in missed)]
         lines.append("")
     if t["links"]:
         lines += ["## Links"] + ["- " + x for x in t["links"]] + [""]

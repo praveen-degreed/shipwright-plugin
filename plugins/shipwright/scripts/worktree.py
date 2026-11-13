@@ -56,7 +56,27 @@ def new(repo: str, key: str, branch: str = "", run=subprocess.run) -> Path:
     r = _git(clone, "worktree", "add", "-q", "-b", branch, str(path), base, run=run)
     if r.returncode:
         raise ValueError("could not create the worktree (%s from %s): %s" % (branch, base, (r.stderr or r.stdout).strip()[:200]))
+    prepare(clone, path, run=run)
     return path
+
+
+def prepare(clone: Path, path: Path, run=subprocess.run) -> list:
+    """Make a fresh worktree usable the way the repo expects, with nothing installed: link the clone's node_modules (when git ignores it) so tests can run, and generate husky's own
+    `_` folder from the clone's installed husky so a commit runs the repo's hooks instead of failing on a missing husky.sh. Returns what it did."""
+    did = []
+    nm = Path(clone) / "node_modules"
+    if nm.is_dir() and not (Path(path) / "node_modules").exists() and _git(path, "check-ignore", "-q", "node_modules", run=run).returncode == 0:
+        try:
+            (Path(path) / "node_modules").symlink_to(nm)
+            did.append("linked node_modules from %s" % clone)
+        except OSError:
+            pass
+    husky = Path(path) / "node_modules" / ".bin" / "husky"
+    if (Path(path) / ".husky").is_dir() and not (Path(path) / ".husky" / "_").exists() and husky.exists():
+        r = run([str(husky), "install"], cwd=str(path), capture_output=True, text=True)
+        if r.returncode == 0:
+            did.append("ran husky install (the repo's prepare step)")
+    return did
 
 
 def _clones(repo: str = "") -> list:

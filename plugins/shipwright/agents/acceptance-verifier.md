@@ -33,3 +33,5 @@ For each criterion N:
 
 Report per criterion: result, steps, what you saw, the screenshot path, and anything you could not check and why. Do not
 change code. Do not record a pass for a criterion you did not see work.
+
+**Browser notes (cost two clicks each time otherwise):** dismiss the cookie banner first (`find role button --name "Got It!" click`), it covers the Submit button; click buttons by their visible text (`find text "Submit" click`) when an aria-label click does nothing; a `localhost` page needs its own sign-in (cookies are per host), so run `shipwright browser check --host https://localhost:PORT` before you rely on it.

@@ -13,4 +13,6 @@ description: Shared last step of the bug and feature workflows: open the draft P
 5. **Stop** with the PR link, what was verified, and what was not. Marking it ready and merging stay with the person; never merge, deploy, or push to a protected branch.
 6. **Afterwards,** once the PR is merged or closed, `shipwright worktree clean` shows the finished worktrees (merged or closed and pushed, no uncommitted changes) and `--yes` removes them and their local branches.
 
+**When the review skill asks for agents that do not exist here** (for example fe-review's seven `pr-review-pass` agents), do not fold the passes into one context: start one general subagent per pass, in parallel, each told to read that pass's instructions from the skill's own files and to review the diff alone, then merge their findings as the skill says. Only if even that is impossible, run it inline and say in the PR body that the passes were not independent.
+
 **Run the repo's review skill as it is written.** Read the whole skill file (not a truncated view) and follow its steps, including its own subagents and templates, in its print-only or local mode. If you can only apply part of it, or a reviewer could not build or run the tests, say exactly that in the PR body under Not verified; never describe a partial pass as the repo's review.
