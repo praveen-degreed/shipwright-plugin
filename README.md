@@ -2,7 +2,7 @@
 
 A Claude Code plugin that takes a Jira bug or feature the way a careful Degreed engineer would: **find the cause (or check what exists), ask the few questions only a person can answer, then fix or build in a worktree from the latest main, verify for real, and open a draft PR that follows the repo's own template and has been through the repo's own review.** It never merges or deploys. It is a set of skills and agents with a few small scripts and hooks. Everything runs in your Claude Code session, in the terminal. The marketplace is `degreed-harness`; the plugin is `shipwright`.
 
-It does not replace Claude Code and it reuses what the repos already carry (their skills, agents, review skills, PR template). It adds what a stranger to Degreed lacks: the ticket with its attachments, tracing across the UI, .NET and Python repos, a worktree from the latest main, a local stack and a staging browser check, a cost limit, a guard against irreversible actions, and notes about how Degreed behaves.
+It does not replace Claude Code and it reuses what the repos already carry (their skills, agents, review skills, PR template). It adds what a stranger to Degreed lacks: the ticket with its attachments, tracing across the UI, .NET and Python repos, a worktree from the latest main, a local stack and a staging browser check, a guard against irreversible actions, and notes about how Degreed behaves.
 
 ## The two workflows
 
@@ -62,6 +62,7 @@ shipwright task init|triage|approve|repro-test|gates|criteria-check|default|revi
 - **Playbooks** for fe-workspace, Degreed, degreed-coach-builder and degreed-assistant: gates, the repo's own experts and review skills, and how to check a UI.
 
 ## Safety rules
+- The `guard` hook is a convenience, not a security boundary: it reads shell commands structurally and stops honest mistakes and the common bypass shapes, but a script file, a command built at run time or an allowed tool can get past it. Enforcement belongs to the Claude Code sandbox and managed settings (`managed-settings/README.md`) and to GitHub branch rules and token scopes.
 - Never merge, deploy, mark ready, or push to a protected branch; never production. Approving and commenting on reviews are allowed.
 - A run works in a worktree of your own clone, cut from the freshly fetched `origin/main`; your clone's branch and files are not touched.
 - Investigations are read-only; edits stay inside the approved scope; no Jira, Confluence or Slack writes.
