@@ -228,25 +228,59 @@ def design_compare(expected: dict, actual: dict, tol_px: float = 1.0, tol_color:
 SHIPWRIGHT_EXPERTS = ("angular-nx-expert", "dotnet-expert", "fastapi-expert")
 
 
-def browser_check(profile: str = "", host: str = "", run=subprocess.run) -> dict:
-    """Is the browser session signed in? Opens the saved profile's URL (or --host) with agent-browser and looks at where it lands: only a /account/login URL means signed out.
-    Never signs in and never reads a credential; says what the person must do."""
-    rows = list_profiles()
-    p = next((r for r in rows if r["name"] == profile), None) or next((r for r in rows if r.get("default")), None) or (rows[0] if rows else None)
-    url = (host or (p or {}).get("url") or "").rstrip("/")
-    session = (p or {}).get("session") or "shipwright"
-    if not url:
-        return {"signed_in": False, "text": "no profile and no --host: shipwright profile add NAME --url https://staging.degreed.com --user NAME --session SESSION"}
+def _check_one(url: str, session: str, run) -> tuple:
+    """(signed_in, text) for one origin: opens /me and looks at where it lands; only a /account/login URL means signed out."""
     base = ["agent-browser", "--session", session, "--ignore-https-errors"]
     try:
         run(base + ["open", url + "/me"], capture_output=True, text=True, timeout=90)
         landed = run(base + ["get", "url"], capture_output=True, text=True, timeout=30).stdout.strip().splitlines()[-1:] or [""]
     except (OSError, subprocess.SubprocessError) as e:
-        return {"signed_in": False, "text": "could not run agent-browser (%s): install it, or record every browser criterion unverified" % type(e).__name__}
+        return False, "could not run agent-browser (%s): install it, or record every browser criterion unverified" % type(e).__name__
     if "/account/login" in landed[0] or not landed[0]:
-        return {"signed_in": False, "text": "SIGNED OUT on %s (session %s). Ask the person once, at triage: sign in in the browser window (`agent-browser --session %s --headed open %s/account/login`). "
-                                           "Never sign in for them; if they cannot, record the browser criteria unverified with that reason." % (url, session, session, url)}
-    return {"signed_in": True, "text": "signed in on %s (session %s), landed on %s" % (url, session, landed[0])}
+        return False, ("SIGNED OUT on %s (session %s). Not a stop: try a saved login (`agent-browser auth list`), otherwise record the browser criteria unverified and go on. "
+                       "Never sign in for the person; to fix once: `agent-browser --session %s --headed open %s/account/login`, or save a login with `agent-browser auth save`." % (url, session, session, url))
+    return True, "signed in on %s (session %s), landed on %s" % (url, session, landed[0])
+
+
+def _profile_row(profile: str):
+    rows = list_profiles()
+    return next((r for r in rows if r["name"] == profile), None) or next((r for r in rows if r.get("default")), None) or (rows[0] if rows else None)
+
+
+def browser_check(profile: str = "", host: str = "", run=subprocess.run, hosts=None) -> dict:
+    """Is the browser session signed in? Opens the saved profile's URL (or --host) with agent-browser and looks at where it lands. With `hosts` (a list) every origin is checked in the same session
+    and the result has `results` per host: cookies are per host, so staging signed in says nothing about localhost.
+    Never signs in and never reads a credential; says what the person must do."""
+    p = _profile_row(profile)
+    session = (p or {}).get("session") or "shipwright"
+    if hosts:
+        results, lines = {}, []
+        for h in hosts:
+            ok, text = _check_one(h.rstrip("/"), session, run)
+            results[h] = ok
+            lines.append(text)
+        return {"signed_in": all(results.values()), "results": results, "text": "\n".join(lines)}
+    url = (host or (p or {}).get("url") or "").rstrip("/")
+    if not url:
+        return {"signed_in": False, "text": "no profile and no --host: shipwright profile add NAME --url https://staging.degreed.com --user NAME --session SESSION"}
+    ok, text = _check_one(url, session, run)
+    return {"signed_in": ok, "text": text}
+
+
+def browser_plan(profile: str = "") -> list:
+    """The origins a run must check up front: the profile's URL, and https://localhost:<serve_port> when the profile has one."""
+    p = _profile_row(profile)
+    if not p:
+        return []
+    out = [p["url"].rstrip("/")]
+    if p.get("serve_port"):
+        out.append("https://localhost:%s" % p["serve_port"])
+    return out
+
+
+def _args(args: list, flag: str) -> list:
+    """Every value after each occurrence of a flag (`_arg` returns only the first)."""
+    return [args[i + 1] for i, x in enumerate(args) if x == flag and i + 1 < len(args)]
 
 
 def gate_env(root) -> dict:
@@ -1367,11 +1401,20 @@ def main(argv: list) -> int:
             print("accepted: %s -> %s (%s confidence); written %s" % (report["ticket"], report["verdict"], report.get("confidence", "low"), md))
             return 0
         if a[:2] == ["profile", "add"] and len(a) >= 3:
-            add_profile(a[2], _arg(a, "--url", ""), _arg(a, "--user", ""), _arg(a, "--org", ""), _arg(a, "--session", ""), _arg(a, "--note", ""), "--default" in a)
+            add_profile(a[2], _arg(a, "--url", ""), _arg(a, "--user", ""), _arg(a, "--org", ""), _arg(a, "--session", ""), _arg(a, "--note", ""), "--default" in a, serve_port=_arg(a, "--serve-port", ""))
             print("saved profile %s" % a[2])
             return 0
+        if a[:2] == ["browser", "plan"]:
+            origins = browser_plan(_arg(a, "--profile", ""))
+            if not origins:
+                print("no profile: shipwright profile add NAME --url https://staging.degreed.com --user NAME [--serve-port N]")
+                return 1
+            print("\n".join(origins))
+            print("shipwright browser check " + " ".join("--host " + o for o in origins))
+            return 0
         if a[:2] == ["browser", "check"]:
-            res = browser_check(_arg(a, "--profile", ""), _arg(a, "--host", ""))
+            many = _args(a, "--host")
+            res = browser_check(_arg(a, "--profile", ""), _arg(a, "--host", ""), hosts=many if len(many) > 1 else None)
             print(res["text"])
             return 0 if res["signed_in"] else 1
         if a[:2] == ["profile", "list"]:
@@ -1379,7 +1422,7 @@ def main(argv: list) -> int:
             if not rows:
                 print("no profiles yet: shipwright profile add NAME --url ... --user ...")
             for p in rows:
-                print("%s %s: %s @ %s%s%s" % ("*" if p["default"] else " ", p["name"], p["user"], p["url"], " (org %s)" % p["org"] if p["org"] else "", " [session %s]" % p["session"] if p["session"] else ""))
+                print("%s %s: %s @ %s%s%s" % ("*" if p["default"] else " ", p["name"], p["user"], p["url"], " (org %s)" % p["org"] if p["org"] else "", " [session %s]" % p["session"] if p["session"] else "") + (" [serve port %s]" % p["serve_port"] if p.get("serve_port") else ""))
             return 0
         if a[:2] == ["profile", "use"] and len(a) >= 3:
             use_profile(a[2])
