@@ -43,7 +43,10 @@ def out(text: str) -> dict:
 
 def decide(event: dict):
     prompt = event.get("prompt") or ""
-    _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
+    try:
+        _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
+    except taskstate.TaskStateError as e:
+        return out(taskstate.state_warning(e))
     if t and t.get("status") == "active":
         ph, nxt = taskstate.phase(t)
         return out("Shipwright %s is in the %s phase. Next: %s" % (t["ticket"], ph, nxt))

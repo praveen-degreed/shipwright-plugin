@@ -572,7 +572,7 @@ def other_task_folder(event: dict) -> str | None:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import taskstate
         _root, t = taskstate.find_task(cwd)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - never block on our own failure
         return None
     if not t or t.get("status") != "active":
         return None
@@ -611,6 +611,15 @@ def main() -> int:
     except (ValueError, OSError):
         return 0  # not our input: never block on a parse problem
     why = decide(event)
+    if not why:
+        try:                                                  # a corrupt task.json must not silently switch the task's rules off
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import taskstate
+            taskstate.find_task(event.get("cwd") or os.getcwd())
+        except Exception as e:  # noqa: BLE001
+            if type(e).__name__ == "TaskStateError":
+                json.dump({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": taskstate.state_warning(e)}}, sys.stdout)
+                return 0
     if why:
         json.dump(
             {

@@ -7,7 +7,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright worktree new KEY --repo NAME | list | clean [--yes]   a worktree from the latest main for the work, and removing the finished ones (merged PR, no changes)
     shipwright stack where|ls|status|up|down|rm       a full local environment through the team's local-stack tool (SHIPWRIGHT_LOCAL_STACK) (needs a named human; shared remote database)
-    shipwright task init [--ui]|triage|approve|repro-test|gates|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|default|need-human|handoff|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui]|triage|approve|repro-test|gates|integrity|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|default|need-human|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright pack check|status PACK.json         a cited repo knowledge pack (symbols verified near the cited line); status shows staleness
     shipwright surface check FILE.json            a ticket's surfaces, work items and open questions, citations verified
     shipwright conform [--base REF]               check the branch's added lines against the repo's cited rules (an automatic gate)
@@ -45,6 +45,8 @@ from common import (KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATU
 from ticket import (MAX_COMMENTS, USEFUL_FIELD, SECTION_HEADS, MAX_FIELD_CHARS, adf_to_text, _text, jira_field_names, parse_ticket, _section, steps_to_reproduce, render_ticket_md, route_for, _jira_login, _NoRedirect, download_attachments, fetch_ticket, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES)  # noqa: E402,F401
 from checks import (_safe_rel, _check_ref, lint_report, KINDS, PLAYBOOK_LISTS, lint_playbook, playbook_warnings, _symbol_near, lint_pack, pack_status, SURFACE_LAYERS, lint_surfaces)  # noqa: E402,F401
 import capabilities  # noqa: E402
+import integrity  # noqa: E402
+import redact  # noqa: E402
 from capabilities import repo_review_skills, review_skills_config, review_skills_set  # noqa: E402,F401
 from profiles import (ProfileError, _profiles_path, _read_profiles, _write_profiles, add_profile, list_profiles, use_profile, remove_profile)  # noqa: E402,F401
 
@@ -284,6 +286,25 @@ def _args(args: list, flag: str) -> list:
     return [args[i + 1] for i, x in enumerate(args) if x == flag and i + 1 < len(args)]
 
 
+def _integrity_gate(root, t: dict, base: str, save: bool = True) -> str:
+    """The built-in `integrity` gate: fails when the change weakened the tests, unless an override with a reason is recorded."""
+    if not integrity.is_repo(root):                    # not a git checkout (a fixture): there is no diff to read
+        if save:
+            t["gates"]["integrity"] = {"cmd": "shipwright task integrity", "exit": 0, "at": int(time.time()), "tail": "skipped: not a git checkout with commits", "skipped": True}
+        return "integrity: pass (skipped: not a git checkout with commits)"
+    findings = integrity.check(root, base)
+    ov = t.get("integrity_override")
+    ok = not findings or bool(ov)
+    tail = "clean" if not findings else ("; ".join(findings) + ("  [overridden: %s]" % ov["reason"] if ov else ""))
+    if save:
+        t["gates"]["integrity"] = {"cmd": "shipwright task integrity", "exit": 0 if ok else 1, "at": int(time.time()), "tail": tail[-400:]}
+    lines = ["integrity: " + ("pass" if ok else "FAIL") + (" (overridden)" if findings and ov else "")]
+    lines += ["  - " + f for f in findings]
+    if findings and not ov:
+        lines.append("  fix the tests, or if they must get weaker: shipwright task integrity --allow-weaker-tests --reason TEXT")
+    return "\n".join(lines)
+
+
 def gate_env(root) -> dict:
     """The environment gates run in: a Python repo's own venv (in the worktree or in the person's clone) first on PATH, so a bare `pytest` is the repo's and not "command not found" (exit 127)."""
     env = dict(os.environ)
@@ -487,10 +508,16 @@ def _task_cmd(a: list) -> int:
         ts.save(Path.cwd(), t)
         print("task %s (%s) started in %s; scope %s; gates %s%s; end-to-end verification: %s" % (a[2], kind, Path.cwd(), scope or "any", sorted(gates) or "none", "; playbook %s" % pb["repo"] if pb else "; no playbook for this repo", ts.verify_mode(t) or "not required"))
         return 0
-    root, t = ts.find_task(Path.cwd())
+    root, t = ts.find_task(Path.cwd())                      # raises TaskStateError (a ValueError) when task.json is unreadable: main prints it
     if not t:
         print("no task here: shipwright task init KEY --kind bug|feature", file=sys.stderr)
         return 1
+    with ts.locked(root):                                   # one `shipwright task` command at a time per task
+        root, t = ts.find_task(Path.cwd())                  # read again under the lock: another command may have saved while we waited
+        return _task_body(a, sub, root, t, ts, rt)
+
+
+def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
     ts.refresh_repo_review(t, root)          # the repo's own review skills as they are in this worktree now, not as they were when the task started
     if sub == "approve":
         stray, skip = [], False
@@ -566,7 +593,7 @@ def _task_cmd(a: list) -> int:
         n = ts.next_fix_round(t, issue)
         ts.save(root, t)
         if n is None:
-            print("ESCALATE: %r has used all %d fix rounds. Stop and report to the human what still fails and why." % (issue, ts.MAX_FIX_ROUNDS), file=sys.stderr)
+            print("ESCALATE: %r has used all %d fix rounds. Record `shipwright task need-human --class stuck ...`, write what you tried and your best next step into the handoff, finish every independent part, then stop." % (issue, ts.MAX_FIX_ROUNDS), file=sys.stderr)
             return 3
         print("fix round %d of %d for %r" % (n, ts.MAX_FIX_ROUNDS, issue))
         return 0
@@ -718,6 +745,19 @@ def _task_cmd(a: list) -> int:
             r = subprocess.run(real, shell=True, cwd=root, capture_output=True, text=True, env=gate_env(root))
             t["gates"][name] = {"cmd": real, "exit": r.returncode, "at": int(time.time()), "tail": (r.stdout + r.stderr)[-400:]}
             print("%s: %s" % (name, "pass" if r.returncode == 0 else "FAIL (exit %d)" % r.returncode))
+        print(_integrity_gate(root, t, base))
+        if "integrity" not in t.get("required_gates", []):
+            t["required_gates"] = sorted(set(t.get("required_gates", [])) | {"integrity"})
+    elif sub == "integrity":
+        findings = integrity.check(root, "origin/%s" % ((playbook_for(root) or {}).get("base_branch") or "main"))
+        if "--allow-weaker-tests" in a:
+            why = (_arg(a, "--reason", "") or "").strip()
+            if not why:
+                raise ValueError("--allow-weaker-tests needs --reason TEXT (why the tests are meant to get weaker); it is recorded and listed in the PR body")
+            t["integrity_override"] = {"reason": why, "findings": findings, "at": int(time.time())}
+            print("recorded: weaker tests allowed (%s); %d finding(s) listed in the PR body" % (why, len(findings)))
+        else:
+            print(_integrity_gate(root, t, "origin/%s" % ((playbook_for(root) or {}).get("base_branch") or "main"), save=False))
     elif sub == "review":
         v = _arg(a, "--verdict")
         if v not in ("pass", "findings_addressed"):
@@ -884,6 +924,9 @@ def pr_body(t: dict) -> str:
     dflt = sorted(t.get("defaults") or [], key=lambda d: not d.get("changes_scope"))
     if dflt:
         lines += ["", "## Decisions made for you (change any of these on the PR)"] + [decision_line(d) for d in dflt]
+    if t.get("integrity_override"):
+        ov = t["integrity_override"]
+        lines += ["", "## Tests made weaker on purpose", "- reason: %s" % ov["reason"]] + ["- %s" % f for f in ov.get("findings", [])]
     asks = [n for n in (t.get("need_human") or []) if n.get("status") == "open"]
     if asks:
         lines += ["", "## Open questions for you (the work went on with the default shown)"] + ["- [%s] %s (meanwhile: %s)" % (n["class"], n["question"], n["default"]) for n in asks]
@@ -1371,6 +1414,14 @@ def main(argv: list) -> int:
             out = Path(_arg(a, "--out") or home() / "triage" / ticket["key"].lower())
             out.mkdir(parents=True, exist_ok=True)
             download_attachments(ticket, out)
+            raw = out / "raw"                                  # the unredacted copy: nothing the model reads points here
+            raw.mkdir(parents=True, exist_ok=True, mode=0o700)
+            (raw / "ticket.json").write_text(json.dumps(ticket, indent=2))
+            (raw / "ticket.json").chmod(0o600)
+            for att in ticket["attachments"]:
+                if att.get("saved"):
+                    att["redaction"] = redact.redact_file(Path(att["saved"]), raw / "attachments")
+            ticket = redact.ticket(ticket)                     # everything the model reads comes from the redacted copy
             (out / "ticket.json").write_text(json.dumps(ticket, indent=2))
             (out / "ticket.md").write_text(render_ticket_md(ticket))
             print("%s: %s" % (ticket["key"], ticket["summary"]))

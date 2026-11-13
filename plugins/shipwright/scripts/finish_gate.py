@@ -16,7 +16,10 @@ import taskstate  # noqa: E402
 def decide(event: dict):
     if event.get("stop_hook_active"):
         return None
-    _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
+    try:
+        _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
+    except taskstate.TaskStateError as e:
+        return {"decision": "block", "reason": taskstate.state_warning(e)}
     if not t:
         return None
     taskstate.refresh_repo_review(t, _root)

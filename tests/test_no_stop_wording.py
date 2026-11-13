@@ -1,0 +1,34 @@
+"""The old wording that made the agent stop and ask must not come back (through a merge or a copy), and the new rule must stay in place."""
+import re
+from pathlib import Path
+
+PLUGIN = Path(__file__).resolve().parent.parent / "plugins" / "shipwright"
+BANNED = ["wait for their reply", "wait for the answers", "stop for the person to sign in", "ask the human how to run it", "stop and tell the human what still fails",
+          "STOP and report", "Stop and report to the human", "what was verified and what was not"]
+
+
+def texts():
+    files = list((PLUGIN / "skills").glob("*/SKILL.md")) + list((PLUGIN / "agents").glob("*.md")) + [PLUGIN / "scripts" / "taskstate.py", PLUGIN / "scripts" / "sw.py"]
+    return {f: re.sub(r"\s+", " ", f.read_text()) for f in files}
+
+
+def test_the_old_stopping_phrases_are_gone():
+    hits = [(f.name, b) for f, t in texts().items() for b in BANNED if b.lower() in t.lower()]
+    assert hits == []
+
+
+def test_the_resolve_rule_and_the_final_message_rule_are_in_the_ship_skill():
+    t = re.sub(r"\s+", " ", (PLUGIN / "skills" / "ship" / "SKILL.md").read_text())
+    for need in ("Resolve, don't ask", "shipwright resolve", "shipwright task need-human", "shipwright task default", "## Final message", "Never end a turn to ask"):
+        assert need in t, need
+
+
+def test_triage_checks_hosts_and_does_not_stop_on_a_signed_out_browser():
+    t = re.sub(r"\s+", " ", (PLUGIN / "skills" / "triage" / "SKILL.md").read_text())
+    assert "shipwright browser plan" in t and "SIGNED OUT is not a stop" in t and "Resolve, then ask once" in t
+
+
+def test_the_other_workflows_point_at_the_rule():
+    for name in ("bug", "feature"):
+        t = re.sub(r"\s+", " ", (PLUGIN / "skills" / name / "SKILL.md").read_text())
+        assert "Resolve before you ask" in t, name
