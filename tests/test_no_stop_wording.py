@@ -76,3 +76,8 @@ def test_implement_explains_llm_evals_without_stopping():
 def test_local_verify_explains_the_local_stack_attempt_record():
     t = re.sub(r"\s+", " ", (PLUGIN / "skills" / "local-verify" / "SKILL.md").read_text())
     assert "task local-attempt" in t and "It is a record, not a question" in t
+
+
+def test_ship_mentions_the_outcome_record():
+    t = re.sub(r"\s+", " ", (PLUGIN / "skills" / "ship" / "SKILL.md").read_text())
+    assert "shipwright outcome KEY" in t
