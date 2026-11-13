@@ -132,7 +132,7 @@ def lint_report(r: dict, roots: dict) -> list:
 KINDS = ("existing", "open_source", "paid", "build")
 
 
-PLAYBOOK_LISTS = ("gates", "ci_only", "experts", "rules", "never")
+PLAYBOOK_LISTS = ("gates", "ci_only", "experts", "rules", "never", "llm_evals")
 
 
 def lint_playbook(pb: dict, root) -> list:
@@ -154,13 +154,15 @@ def lint_playbook(pb: dict, root) -> list:
     for kind in PLAYBOOK_LISTS:
         for i, item in enumerate(pb.get(kind) or []):
             where = "%s %d" % (kind, i)
-            if kind == "gates":
+            if kind in ("gates", "llm_evals"):
                 if not item.get("name") or not item.get("cmd"):
                     p.append("%s needs a name and a cmd" % where)
                 elif re.search(r"(password|passwd|api_?key|token|secret)\s*[=:]|bearer\s+\S|://[^/\s]*:[^/\s@]*@", item["cmd"], re.IGNORECASE):
                     p.append("%s: a command must not carry credentials" % where)
                 elif re.search(r"\b(push|publish|deploy|merge)\b", item["cmd"]):
                     p.append("%s: a gate must not push, publish, deploy or merge" % where)
+                elif kind == "llm_evals" and not set(item.get("triggers") or []) <= set(("auth", "schema", "prompts", "privacy")):
+                    p.append("%s: triggers must be ask-class names (auth, schema, prompts, privacy)" % where)
             elif not (item.get("rule") or item.get("name")):
                 p.append("%s has no text" % where)
             src = item.get("source") or {}

@@ -389,5 +389,22 @@
   "privacy": [
    "backend/dg_maestro/trace_log.py"
   ]
- }
+ },
+ "llm_evals": [
+  {
+   "name": "model-evals",
+   "cmd": "RUN_MODEL_EVALS=1 python -m pytest tests/evals -q -p no:cacheprovider",
+   "triggers": [
+    "prompts"
+   ],
+   "needs_env": [
+    "MAESTRO_MODEL|AZURE_API_KEY_5_1"
+   ],
+   "what": "the opt-in live-model evals (tool selection and routing); they call a real model",
+   "source": {
+    "path": "tests/evals/test_routing_live.py",
+    "line": 59
+   }
+  }
+ ]
 }

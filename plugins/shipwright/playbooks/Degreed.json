@@ -572,5 +572,24 @@
    "trunk/Degreed.GenAI/*",
    "*.Prompt.cs"
   ]
- }
+ },
+ "llm_evals": [
+  {
+   "name": "agent-evals",
+   "cmd": "dotnet test trunk/Degreed.Agents.Tests/Degreed.Agents.Tests.csproj --configuration Release --filter \"Category=Evaluation\"",
+   "triggers": [
+    "prompts"
+   ],
+   "needs_env": [
+    "AGENT_EVAL_ENDPOINT",
+    "AGENT_EVAL_MODEL",
+    "AGENT_EVAL_API_KEY"
+   ],
+   "what": "the agent evaluation tests (skipped by CI when the AGENT_EVAL_* variables are absent)",
+   "source": {
+    "path": ".github/workflows/agent-evals.yml",
+    "line": 47
+   }
+  }
+ ]
 }

@@ -1952,3 +1952,51 @@ def test_the_sandbox_template_uses_only_keys_the_docs_list_and_the_guide_says_it
     assert set(sb["network"]) <= {"allowedDomains", "deniedDomains", "strictAllowlist", "allowManagedDomainsOnly"}
     guide = (base / "README.md").read_text()
     assert "not a drop-in" in guide and "not tested" in guide.lower() and "YOUR-JIRA-HOST" in guide and "GitHub" in guide
+
+
+EVPB = {"ask_classes": {"prompts": ["app/llm/*"], "privacy": ["app/mask.py"]},
+        "llm_evals": [{"name": "smoke", "cmd": "echo ran", "triggers": ["prompts"], "needs_env": ["EVAL_KEY", "A_OR_B|C"]}]}
+
+
+def _eval_task():
+    return {"gates": {}, "required_gates": ["unit-tests"]}
+
+
+def test_a_changed_prompt_file_selects_its_eval_and_an_unrelated_change_does_not():
+    assert [e["name"] for e in sw.llm_evals_for(EVPB, ["app/llm/system.py"])] == ["smoke"]
+    assert sw.llm_evals_for(EVPB, ["app/api/routes.py"]) == []
+    assert sw.llm_evals_for(EVPB, ["app/mask.py"]) == []    # a privacy file is not one of this eval's triggers
+
+
+def test_a_missing_credential_records_unverified_with_the_names_and_never_the_values(tmp_path, monkeypatch):
+    monkeypatch.delenv("EVAL_KEY", raising=False)
+    monkeypatch.setenv("C", "secret-value-123")
+    t = _eval_task()
+    lines = sw.run_llm_evals(tmp_path, t, EVPB, ["app/llm/system.py"])
+    assert t["evals"]["smoke"]["result"] == "unverified" and "EVAL_KEY" in t["evals"]["smoke"]["reason"] and "A_OR_B" not in t["evals"]["smoke"]["reason"]
+    assert "secret-value-123" not in json.dumps(t) and "unverified" in lines[0]
+    assert "eval:smoke" not in t["gates"] and "eval:smoke" not in t["required_gates"]
+
+
+def test_an_eval_that_can_run_becomes_a_required_gate_and_a_failure_blocks(tmp_path, monkeypatch):
+    monkeypatch.setenv("EVAL_KEY", "x")
+    monkeypatch.setenv("C", "y")
+    t = _eval_task()
+    sw.run_llm_evals(tmp_path, t, EVPB, ["app/llm/system.py"])
+    assert t["gates"]["eval:smoke"]["exit"] == 0 and "eval:smoke" in t["required_gates"] and t["evals"]["smoke"]["result"] == "pass"
+    failing = {**EVPB, "llm_evals": [{**EVPB["llm_evals"][0], "cmd": "exit 3"}]}
+    sw.run_llm_evals(tmp_path, t, failing, ["app/llm/system.py"])
+    assert t["gates"]["eval:smoke"]["exit"] == 3 and t["evals"]["smoke"]["result"] == "fail"
+
+
+def test_no_matching_change_leaves_no_eval_record(tmp_path):
+    t = _eval_task()
+    assert sw.run_llm_evals(tmp_path, t, EVPB, ["README.md"]) == [] and t["evals"] == {}
+
+
+def test_the_shipped_playbooks_define_llm_evals_triggered_by_prompt_paths():
+    base = ROOT / "plugins" / "shipwright" / "playbooks"
+    for r in ("Degreed", "degreed-coach-builder", "degreed-assistant"):
+        pb = json.loads((base / ("%s.json" % r)).read_text())
+        assert pb["llm_evals"] and all(e["triggers"] == ["prompts"] and e["needs_env"] and e["source"]["path"] for e in pb["llm_evals"]), r
+        assert sw.llm_evals_for(pb, [pb["ask_classes"]["prompts"][0].replace("*", "x.py")]), r

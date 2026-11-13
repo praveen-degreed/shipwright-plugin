@@ -66,3 +66,8 @@ def test_epics_take_a_recorded_default_not_a_question():
 def test_the_plan_names_privacy_security_and_regression_checks_for_ask_class_scope():
     t = re.sub(r"\s+", " ", (PLUGIN / "skills" / "plan" / "SKILL.md").read_text())
     assert "Impact checks" in t and "privacy:" in t and "security:" in t and "regression:" in t and "ask_classes" in t
+
+
+def test_implement_explains_llm_evals_without_stopping():
+    t = re.sub(r"\s+", " ", (PLUGIN / "skills" / "implement" / "SKILL.md").read_text())
+    assert "llm_evals" in t and "unverified" in t and "Never read or print a credential" in t

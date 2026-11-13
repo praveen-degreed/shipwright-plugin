@@ -356,6 +356,44 @@ def effective_gate_cmds(task_cmds: dict, pb: dict) -> tuple:
     return cmds, notes
 
 
+def llm_evals_for(pb: dict, files: list) -> list:
+    """The playbook's LLM evals whose trigger ask-class (prompts, privacy, ...) matches a changed file."""
+    import taskstate as ts
+    out = []
+    for ev in (pb or {}).get("llm_evals") or []:
+        globs = [g for cls in ev.get("triggers") or [] for g in ((pb or {}).get("ask_classes") or {}).get(cls) or []]
+        if any(ts.in_scope(f, globs) for f in files):
+            out.append(ev)
+    return out
+
+
+def missing_needs(ev: dict) -> list:
+    """Names of the environment variables an eval needs and the session lacks; `A|B` means either one will do. Values are never read out."""
+    return [n for n in ev.get("needs_env") or [] if not any(os.environ.get(v) for v in n.split("|"))]
+
+
+def run_llm_evals(root, t: dict, pb: dict, files: list) -> list:
+    """Run the evals the change calls for. One with missing credentials or services is recorded unverified with the reason and never stops the run;
+    one that ran is a required gate named eval:NAME, so a failure blocks `task done`. Returns lines to print."""
+    lines, evals = [], {}
+    for ev in llm_evals_for(pb, files):
+        name, gate = ev["name"], "eval:%s" % ev["name"]
+        miss = missing_needs(ev)
+        if miss:
+            evals[name] = {"result": "unverified", "reason": "needs credentials or services: %s" % ", ".join(miss), "at": int(time.time())}
+            t["gates"].pop(gate, None)
+            t["required_gates"] = [g for g in t.get("required_gates", []) if g != gate]
+            lines.append("%s: unverified (%s)" % (gate, evals[name]["reason"]))
+            continue
+        r = subprocess.run(ev["cmd"], shell=True, cwd=root, capture_output=True, text=True, env=gate_env(root))
+        t["gates"][gate] = {"cmd": ev["cmd"], "exit": r.returncode, "at": int(time.time()), "tail": redact.text((r.stdout + r.stderr)[-400:])}
+        t["required_gates"] = sorted(set(t.get("required_gates", [])) | {gate})
+        evals[name] = {"result": "pass" if r.returncode == 0 else "fail", "at": int(time.time())}
+        lines.append("%s: %s" % (gate, "pass" if r.returncode == 0 else "FAIL (exit %d)" % r.returncode))
+    t["evals"] = evals
+    return lines
+
+
 def playbook_for(repo_dir) -> dict:
     """The playbook shipped for the repo a directory belongs to (works from a worktree), or {}."""
     names = []
@@ -755,6 +793,8 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             r = subprocess.run(real, shell=True, cwd=root, capture_output=True, text=True, env=gate_env(root))
             t["gates"][name] = {"cmd": real, "exit": r.returncode, "at": int(time.time()), "tail": (r.stdout + r.stderr)[-400:]}
             print("%s: %s" % (name, "pass" if r.returncode == 0 else "FAIL (exit %d)" % r.returncode))
+        for line in run_llm_evals(root, t, pb, files or changed_files(root, base)):
+            print(line)
         print(_integrity_gate(root, t, base))
         if "integrity" not in t.get("required_gates", []):
             t["required_gates"] = sorted(set(t.get("required_gates", [])) | {"integrity"})
@@ -934,6 +974,7 @@ def final_handoff(t: dict, day: str) -> str:
     checks = t.get("criteria_checks") or {}
     needs = ["- [%s] %s (meanwhile: %s)" % (n["class"], n["question"], n["default"]) for n in ts.open_needs(t)]
     needs += ["- AC%s not verified: %s" % (k, v.get("evidence", "") or "no reason recorded") for k, v in sorted(checks.items()) if (v or {}).get("result") == "unverified"]
+    needs += ["- LLM eval %s not run: %s" % (k, v.get("reason", "")) for k, v in sorted((t.get("evals") or {}).items()) if v.get("result") == "unverified"]
     out += ["", "**Needs you**"] + (needs or ["- nothing"])
     out += ["", "**Verified**"]
     gates = t.get("gates") or {}
