@@ -139,7 +139,7 @@ def snapshot(root, t: dict) -> dict:
         "pr": t.get("pr_url") or "", "defaults": len(t.get("defaults") or []),
         "human_stops": len(t.get("need_human") or []), "needs_open": len(open_needs(t)),
         "needs": ["[%s] %s" % (n.get("class", "?"), str(n.get("question", ""))[:100]) for n in open_needs(t)][:5],
-        "unverified": sum(1 for v in checks.values() if (v or {}).get("result") == "unverified"),
+        "unverified": sum(1 for v in checks.values() if (v or {}).get("result") == "unverified") + sum(1 for v in (t.get("evals") or {}).values() if v.get("result") == "unverified"),
     }
 
 

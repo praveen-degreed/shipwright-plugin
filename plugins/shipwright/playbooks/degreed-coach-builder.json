@@ -470,5 +470,25 @@
    "backend/app/services/pii_provider.py",
    "backend/app/log_manager.py"
   ]
- }
+ },
+ "llm_evals": [
+  {
+   "name": "llm-eval-smoke",
+   "cmd": "cd backend/tests/pytest_llm_eval && pytest -vs -m smoke --env=custom --custom_url=\"$SHIPWRIGHT_EVAL_URL\" --headless",
+   "triggers": [
+    "prompts"
+   ],
+   "needs_env": [
+    "OPENAI_API_KEY",
+    "PYTEST_PASSWORD",
+    "TEST_USERNAME",
+    "SHIPWRIGHT_EVAL_URL"
+   ],
+   "what": "the repo's browser-driven LLM eval smoke set, run against a deployment of this branch (SHIPWRIGHT_EVAL_URL, for example a PR deployment); CI runs it only after a deploy to staging, so it cannot judge a branch that is not deployed. Slow (Playwright); not run unless a prompt or guardrail file changed",
+   "source": {
+    "path": ".github/workflows/pytest-llm-eval.yml",
+    "line": 154
+   }
+  }
+ ]
 }
