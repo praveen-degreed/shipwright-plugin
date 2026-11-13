@@ -4,22 +4,9 @@ A Claude Code plugin that takes a Jira bug, story or epic to a reviewed **draft 
 
 ## Architecture
 
-```mermaid
-flowchart TB
-  T([Ticket key or request]) --> S
-  subgraph P [Shipwright plugin, one Claude Code session]
-    S[Skills<br/>ship, bug, feature, triage, plan, implement] --> C[Chief agent<br/>coordinates and verifies]
-    C --> W[Workers<br/>repo experts, test-author]
-    C --> K[Independent checkers<br/>reviewers, verifiers]
-    C --> H[Code that enforces the rules<br/>task state, guard, scope, gates, redaction]
-    W --> H
-    K --> H
-  end
-  H --> J[(Jira<br/>read only)]
-  H --> R[(Four repos<br/>worktree per task)]
-  H --> D[(Datadog<br/>read only)]
-  H --> G[(GitHub<br/>draft PR, never merge)]
-```
+![Shipwright architecture: a ticket enters the chief agent, which drives six stages of skills and agents; hooks and scripts enforce the rules; the plugin works with Jira, the repos, Datadog and GitHub](docs/architecture.svg)
+
+Editable source: `docs/architecture.drawio` (open at app.diagrams.net).
 
 - **Skills** are the workflow steps. **Agents** do the work in fresh contexts: workers write code, checkers only review and verify.
 - **Code** (`plugins/shipwright/scripts`) holds the state and the rules, so they do not depend on the model remembering them: gates run from the repo playbook, ticket text is redacted, edits stay inside the approved scope.
