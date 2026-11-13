@@ -47,7 +47,6 @@ STATE_DIR, LOG_DIR, WT_DIR = HOME_DIR / "stacks", HOME_DIR / "logs", ROOT / "wor
 DEGREED, FE, COACH = ROOT / "Degreed", ROOT / "fe-workspace", ROOT / "degreed-coach-builder"
 VNEXT_REL = Path("trunk/Degreed.Web.vNext")
 LAYER_REPO = {"dotnet": DEGREED, "fe": FE, "py": COACH}
-LAYER_DIR = {"dotnet": "Degreed", "fe": "fe-workspace", "py": "degreed-coach-builder"}
 
 BASE_PORT, PY_BASE, SLOT_STEP, MAX_SLOT = 44300, 8000, 10, 9  # slot N -> dotnet 44300+10N, python 8000+10N
 REALTIME_VENV = HOME_DIR / "venvs/realtime"  # Python 3.11 venv for the LiveKit worker; kept OUTSIDE every repo (venv-realtime/ is not gitignored there)

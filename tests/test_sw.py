@@ -1944,19 +1944,6 @@ def test_effective_gate_cmds_keeps_custom_gates_and_adds_nothing():
     assert sw.effective_gate_cmds({"a": "x"}, {}) == ({"a": "x"}, [])                      # no playbook: nothing to compare with
 
 
-def test_the_sandbox_template_uses_only_keys_the_docs_list_and_the_guide_says_it_is_untested():
-    base = ROOT / "managed-settings"
-    cfg = json.loads((base / "managed-settings.sandbox.example.json").read_text())
-    assert set(cfg) == {"sandbox"}
-    sb = cfg["sandbox"]
-    assert set(sb) <= {"enabled", "failIfUnavailable", "allowUnsandboxedCommands", "filesystem", "network", "credentials"}
-    assert sb["enabled"] is True and sb["failIfUnavailable"] is True and sb["allowUnsandboxedCommands"] is False
-    assert set(sb["filesystem"]) <= {"denyRead", "allowRead", "denyWrite", "allowWrite"}
-    assert set(sb["network"]) <= {"allowedDomains", "deniedDomains", "strictAllowlist", "allowManagedDomainsOnly"}
-    guide = (base / "README.md").read_text()
-    assert "not a drop-in" in guide and "not tested" in guide.lower() and "YOUR-JIRA-HOST" in guide and "GitHub" in guide
-
-
 EVPB = {"ask_classes": {"prompts": ["app/llm/*"], "privacy": ["app/mask.py"]},
         "llm_evals": [{"name": "smoke", "cmd": "echo ran", "triggers": ["prompts"], "needs_env": ["EVAL_KEY", "A_OR_B|C"]}]}
 

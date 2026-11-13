@@ -19,7 +19,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gitref  # noqa: E402
 
 SKIP_DIRS = {".git", "node_modules", "bin", "obj", "dist", ".nx", "venv", ".venv", "__pycache__", "tests", "test", "__tests__", "e2e", "coverage", ".angular"}
-METHODS = ("get", "post", "put", "delete", "patch")
 GATEWAY_PREFIXES = ("dgcb",)  # a gateway path segment that is not part of the service's own routes
 
 
