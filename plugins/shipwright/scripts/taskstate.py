@@ -247,8 +247,8 @@ def phase(t: dict) -> tuple:
     """(phase, what to trigger next). The one place that says which skill, agent or command belongs to each level."""
     if t.get("status") == "done":
         if not t.get("pr_url"):
-            return "handoff", "Done: the work is recorded and no PR is open yet. Open the draft with `shipwright task pr --title \"KEY: ...\" --body-file FILE`, then give the link, what was verified and what was not."
-        return "handoff", "Done: the draft PR is open and the repo's review is fixed and pushed (shipwright:pr-review). Give the PR link, what was verified and what was not."
+            return "handoff", "Done: the work is recorded and no PR is open yet. Open the draft with `shipwright task pr --title \"KEY: ...\" --body-file FILE`, then give the link, led as in the Final message rule of `shipwright:ship`."
+        return "handoff", "Done: the draft PR is open and the repo's review is fixed and pushed (shipwright:pr-review). Give the PR link, led as in the Final message rule of `shipwright:ship`."
     if t.get("status") != "active":
         return "closed", ""
     c = t.get("criteria") or {}

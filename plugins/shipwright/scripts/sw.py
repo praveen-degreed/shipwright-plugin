@@ -566,7 +566,7 @@ def _task_cmd(a: list) -> int:
         n = ts.next_fix_round(t, issue)
         ts.save(root, t)
         if n is None:
-            print("ESCALATE: %r has used all %d fix rounds. Stop and report to the human what still fails and why." % (issue, ts.MAX_FIX_ROUNDS), file=sys.stderr)
+            print("ESCALATE: %r has used all %d fix rounds. Record `shipwright task need-human --class stuck ...`, write what you tried and your best next step into the handoff, finish every independent part, then stop." % (issue, ts.MAX_FIX_ROUNDS), file=sys.stderr)
             return 3
         print("fix round %d of %d for %r" % (n, ts.MAX_FIX_ROUNDS, issue))
         return 0
