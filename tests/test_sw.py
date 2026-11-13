@@ -2187,3 +2187,18 @@ def test_fe_workspace_auto_gates_are_the_repo_approved_targeted_ones():
     for heavy in ("build-lxp", "test-lxp-ci"):
         assert gates[heavy]["auto"] is False                       # the repo's lifecycle forbids running these locally
     assert "nx test" not in " ".join(gates[n]["cmd"] for n in auto) and "test:lxp" not in " ".join(gates[n]["cmd"] for n in auto)
+
+
+def test_gate_env_puts_the_repos_node_modules_bin_first_so_a_bare_nx_is_found(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / "node_modules" / ".bin").mkdir(parents=True)
+    monkeypatch.setenv("NVM_DIR", str(tmp_path / "no-nvm"))
+    assert sw.gate_env(repo)["PATH"].split(":")[0] == str(repo / "node_modules" / ".bin")
+    assert str(tmp_path / "plain") not in sw.gate_env(tmp_path / "plain")["PATH"]
+
+
+def test_fe_workspace_nx_gates_use_npx_so_they_run_without_the_local_bin_on_the_path():
+    pb = json.loads((ROOT / "plugins" / "shipwright" / "playbooks" / "fe-workspace.json").read_text())
+    gates = {g["name"]: g["cmd"] for g in pb["gates"]}
+    for name in ("lint-affected", "build-affected", "lint-project"):
+        assert gates[name].startswith("npx nx "), name
