@@ -1,0 +1,16 @@
+[project]
+name = "shipwright-plugin"
+version = "0.0.0"        # not a package: the plugin's own version lives in plugins/shipwright/.claude-plugin/plugin.json
+description = "Development environment for the Shipwright Claude Code plugin. The plugin itself needs only Python 3.9+ and the standard library."
+requires-python = ">=3.9"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

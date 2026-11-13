@@ -33,7 +33,7 @@ claude plugin install shipwright@degreed-harness
 ```
 Restart Claude Code after installing or updating (`claude plugin update shipwright@degreed-harness`). To run a working copy: `claude --plugin-dir plugins/shipwright`.
 
-Needs: Python 3.9+ (standard library only); the Jira CLI (`jira`, logged in, `JIRA_API_TOKEN` set); `gh` (logged in); for browser checks `agent-browser`; for the local stack docker or colima, `pwsh`, `az`.
+Needs: Python 3.9+ (standard library only; `shipwright doctor` checks all of this); the Jira CLI (`jira`, logged in, `JIRA_API_TOKEN` set); `gh` (logged in); for browser checks `agent-browser`; for the local stack docker or colima, `pwsh`, `az`.
 
 ## Use
 In a Claude Code session: `/shipwright:ship KEY` routes a bug to the `bug` workflow and a story or task to `feature`.
@@ -83,10 +83,12 @@ TODO.md                 requests log and pending work
 
 ## Development
 ```
-uv run --no-project --with pytest python -m pytest tests -q     # the suite
+uv run pytest                        # the suite (uv reads pyproject.toml and uv.lock; no other setup)
 claude plugin validate plugins/shipwright
+claude plugin test plugins/shipwright    # the mod's own tests
+shipwright doctor                    # is this machine ready to use the plugin
 ```
-The suite tests the code only, plus a hygiene scan (`tests/test_repo_hygiene.py`: no secret-shaped strings, real emails, customer names or org ids in tracked files). Skill and agent text is not policed by tests. To release: update this README and `docs/design.md` for what changed (new commands, files, behaviour), bump `version` in `.claude-plugin/marketplace.json` and `plugins/shipwright/.claude-plugin/plugin.json`, open a PR from a branch whose name is not `release/*`, merge it, then `claude plugin marketplace update degreed-harness` and `claude plugin update shipwright@degreed-harness`, and restart Claude Code.
+CI (`.github/workflows/ci.yml`) runs the suite on Python 3.9 and 3.12 for every PR and every push to `main`; make it a required check in the repo settings so a failing PR cannot merge. The suite tests the code only, plus a hygiene scan (`tests/test_repo_hygiene.py`: no secret-shaped strings, real emails, customer names or org ids in tracked files). Skill and agent text is not policed by tests. To release: update this README and `docs/design.md` for what changed (new commands, files, behaviour), bump `version` in `.claude-plugin/marketplace.json` and `plugins/shipwright/.claude-plugin/plugin.json`, open a PR from a branch whose name is not `release/*`, merge it, then `claude plugin marketplace update degreed-harness` and `claude plugin update shipwright@degreed-harness`, and restart Claude Code.
 
 ## Docs
 `docs/design.md` · `docs/local-stack-setup.md` · `docs/research/` (tools considered per layer, how software factories are built).
