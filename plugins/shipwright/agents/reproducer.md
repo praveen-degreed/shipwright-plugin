@@ -23,12 +23,11 @@ with nothing to see in a browser is reproduced with a read-only request instead.
 
 Staging is always https://staging.degreed.com (the lane that runs the latest main). Check the session first, always, before deciding anything is blocked: take the saved profile (`shipwright profile list`: its url, which is staging.degreed.com, and its session name), then
 `AGENT_BROWSER_SESSION=<session> agent-browser --ignore-https-errors open <url>/me` and `agent-browser get url` (the home page of a signed-out visitor is the public site, so open `/me`, which sends a signed-out visitor to the login page). Only a URL that contains `/account/login` means the session is not signed in:
-report `blocked: the session <name> is not signed in` with that URL and stop for the person to sign in (never type a credential). If the page loads signed in, go on. Never assume a missing session without opening a page.
+try, in order: (1) a saved login (`agent-browser auth list`, then `agent-browser auth login NAME`); (2) another surface showing the same symptom (a read-only API request, an existing test, `shipwright stack main --ticket KEY`); (3) only then report `blocked: the session <name> is not signed in` with the fallbacks tried and the one command that fixes it (`agent-browser --session <name> --headed open <url>/account/login`). Never type a credential. `blocked` ends your job, not the run. If the page loads signed in, go on. Never assume a missing session without opening a page.
 
 Rules:
 - Use the browser through `agent-browser` with the given session (`AGENT_BROWSER_SESSION=<name>`), starting with
-  `agent-browser --ignore-https-errors open <url>`. If you land on a login page, STOP and report `blocked: the session is not
-  signed in`. Never type or ask for a password or token.
+  `agent-browser --ignore-https-errors open <url>`. If you land on a login page, use the ladder above (saved login, another surface, then `blocked` with the fallbacks tried). Never type or ask for a password or token.
 - Read-only unless `writes_approved` is yes: do not click Save, Create, Submit, Delete, Publish or anything that changes data;
   do not send POST, PUT, PATCH or DELETE requests. If a step needs a write you may not do, stop at that step and report
   `blocked: needs a write` with the step.

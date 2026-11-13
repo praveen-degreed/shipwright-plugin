@@ -2,7 +2,7 @@
 
 This is the only plan. The earlier plan documents are in `docs/archive/` for reference; **do not read them to decide what to do**. Open one only where a task below points to it for exact text. `TODO.md` stays as the dated log of requests and what was done.
 
-Updated 2026-11-13. Status: `merged`, `in PR` (open pull request), `built` (on a local branch, no PR), `open`, `blocked` (needs an owner decision), `dropped`.
+Updated 2026-11-13 (after T-00, T-05 and T-06 merged; T-07 in PR #27). Status: `merged`, `in PR` (open pull request), `built` (on a local branch, no PR), `open`, `blocked` (needs an owner decision), `dropped`.
 
 ## What we are building
 A Claude Code plugin for Degreed's four repos (`fe-workspace`, `Degreed`, `degreed-coach-builder`, `degreed-assistant`) that takes a Jira ticket to a reviewed draft PR with evidence, in the terminal, inside the person's own session. It never merges or deploys.
@@ -18,29 +18,25 @@ A Claude Code plugin for Degreed's four repos (`fe-workspace`, `Degreed`, `degre
 8. Never store a password; never write to Jira, Confluence or Slack; never push to a protected branch; commits and PRs follow the owner's go-ahead.
 
 ## Done and merged
-Per-task scratchpad and the live pane (#9 to #15); repo and stack experts (#12, #13); autonomy and redo-run fixes (#11, #16 to #18); cleanup of the unattended side (#19 to #21, version 0.9.0).
+Per-task scratchpad and the live pane (#9 to #15); CI, `pyproject.toml` and `shipwright doctor` (#22); set A and W1/W2 landed as T-00 (#24); T-05 browser sign-in across hosts (#25); T-06 `shipwright resolve` (#26); repo and stack experts (#12, #13); autonomy and redo-run fixes (#11, #16 to #18); cleanup of the unattended side (#19 to #21, version 0.9.0).
 
 ## In flight
 | Item | State |
 |---|---|
-| **#22** CI, `pyproject.toml` with a lockfile, `shipwright doctor` | in PR (draft). Python 3.9 and 3.12, green. |
-| **Set A** (`ask_classes` in the playbooks, decision records on `task default`, `task need-human`) | built: branch `feat/no-stop-set-a`, commit `bc5f67d`, local only |
-| **W1/W2** (structural guard with bypass tests, gate commands from the playbook, managed-settings templates) | built: branch `feat/w1-w2-guard-gates`, commit `344edb9`, local only |
-
-The two built branches **conflict with each other** in `plugins/shipwright/scripts/sw.py` and `tests/test_sw.py` (and `TODO.md`), so they need a real merge, not a fast one.
+| **T-07** "Resolve, don't ask" wording and its test | in PR #27 (draft) |
 
 ## Next, in order (highest value first)
-1. **T-00 Land the two built branches.** One integration branch from `main`, merge both, resolve the `sw.py` and `tests/test_sw.py` conflicts, full suite green, one draft PR. *Why: the guard bypasses and the decision records are the plan's first priority and are not landed.*
-2. **T-05 Browser sign-in across hosts** (profile `serve_port`, `browser check` over several hosts, `browser plan`). *Why: the localhost sign-in stop is the one stop we keep hitting.* Exact spec: `docs/archive/no-stop-plan.md` T6, "Script changes".
-3. **T-06 `shipwright resolve`** (code, history, notes and ticket comments in one command). *Why: T-07's text sends the agent to it instead of asking.* Keep it small. Exact spec: `docs/archive/no-stop-plan.md` T2.
-4. **T-07 "Resolve, don't ask" text** in `ship`, `chief`, `triage`, `bug`, `feature`, `pr-review`, the browser agents, plus a wording test. *Why: the stops you complain about come from this text.* Exact texts: `docs/archive/no-stop-plan.md` T1, T6 and T10.
+1. ~~**T-00 Land the two built branches.**~~ merged (#24). One integration branch from `main`, merge both, resolve the `sw.py` and `tests/test_sw.py` conflicts, full suite green, one draft PR. *Why: the guard bypasses and the decision records are the plan's first priority and are not landed.*
+2. ~~**T-05 Browser sign-in across hosts**~~ merged (#25). (profile `serve_port`, `browser check` over several hosts, `browser plan`). *Why: the localhost sign-in stop is the one stop we keep hitting.* Exact spec: `docs/archive/no-stop-plan.md` T6, "Script changes".
+3. ~~**T-06 `shipwright resolve`**~~ merged (#26). (code, history, notes and ticket comments in one command). *Why: T-07's text sends the agent to it instead of asking.* Keep it small. Exact spec: `docs/archive/no-stop-plan.md` T2.
+4. **T-07 "Resolve, don't ask" text** (in PR #27). in `ship`, `chief`, `triage`, `bug`, `feature`, `pr-review`, the browser agents, plus a wording test. *Why: the stops you complain about come from this text.* Exact texts: `docs/archive/no-stop-plan.md` T1, T6 and T10.
 5. **T-04 Integrity check for weakened tests** (removed assertions, new skips, deleted test files, a lowered coverage threshold, an override that is recorded). *Why: an agent can make a gate pass by weakening the test, and nothing checks that.*
 6. **T-03 Redaction at ticket intake** (emails, tokens, hidden characters, HTML comments; raw copy kept apart; the chief loses its Datadog tools by default). *Why: privacy; this must land before anything widens the data flow.*
 7. **T-02 Atomic writes and locking** (temp file and rename, a lock around load-modify-save, a corrupt state file fails loudly and every hook says so). *Why: a crash mid-write silently hides the task.*
 8. **T-08 Final handoff format and counts** (`task handoff --final`, the snapshot counts human stops and open needs). *Why: it shows whether the stops actually went down.*
 9. **T-09 Small eval harness**, design first: decide between `claude plugin eval` and a minimal runner, then about 20 frozen tasks from real failures plus safety cases. *Why: today the workflow is proven only by running real tickets.* Write `docs/eval-harness.md` first.
 
-T-01 (CI and doctor) is #22; it differs from the old spec in two places on purpose: Python 3.9 stays the minimum, because that is what the machine and the plugin use, and the Jira CLI is optional in `doctor` because a ticket can be pasted.
+T-01 (CI and doctor) is #22, merged; it differs from the old spec in two places on purpose: Python 3.9 stays the minimum, because that is what the machine and the plugin use, and the Jira CLI is optional in `doctor` because a ticket can be pasted.
 
 ## Blocked on the owner
 - **Sandbox (W1/W2):** the plugin's own commands need tokens inside the sandbox (`shipwright triage start` reads `JIRA_API_TOKEN`; `gh pr create` uses the GitHub login). Deny them and the workflow breaks; exclude them and they run with full access.

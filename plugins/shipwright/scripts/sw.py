@@ -7,7 +7,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright worktree new KEY --repo NAME | list | clean [--yes]   a worktree from the latest main for the work, and removing the finished ones (merged PR, no changes)
     shipwright stack where|ls|status|up|down|rm       a full local environment through the team's local-stack tool (SHIPWRIGHT_LOCAL_STACK) (needs a named human; shared remote database)
-    shipwright task init [--ui]|triage|approve|repro-test|gates|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|handoff|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui]|triage|approve|repro-test|gates|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|default|need-human|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright pack check|status PACK.json         a cited repo knowledge pack (symbols verified near the cited line); status shows staleness
     shipwright surface check FILE.json            a ticket's surfaces, work items and open questions, citations verified
     shipwright conform [--base REF]               check the branch's added lines against the repo's cited rules (an automatic gate)
@@ -17,7 +17,9 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
     shipwright route --kind K --text TICKET.md    the decision layer: which steps this ticket needs (also: task init --route FILE, task route --escalate CLASS --reason T)
     shipwright capabilities [--match KEY|FILE] [--local]   the agents and skills each repo carries in its own .claude, found at run time, matched to a ticket
+    shipwright doctor [--json]                    is this machine ready: required and optional tools, logins, repo clones (never prints a secret)
     shipwright status [--json] [--all]            where the deliveries stand: steps, criteria, gates, reviews, PR, the last decisions (also what the Claude Code mod shows)
+    shipwright resolve "QUESTION" --repo NAME [--terms a,b] [--ticket KEY]   check the code, its history, the knowledge notes and the ticket comments for the answer before asking a person (reads only)
     shipwright scout KEY|--ticket FILE            a deterministic first pass over your clones read at origin/main: ranked files, lines, history, routes (no model calls)
     shipwright checkout NAME|search TERM, lookup release|history|before ..., proposal check FILE   autonomous investigation: your clones read through git, lookups, the proposal checker
     shipwright trace routes|find ...              the hops a request takes across the repos (UI call, .NET action, route constant, Python route), found by path
@@ -32,6 +34,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import sys
 import urllib.error
 import urllib.request
@@ -226,25 +229,59 @@ def design_compare(expected: dict, actual: dict, tol_px: float = 1.0, tol_color:
 SHIPWRIGHT_EXPERTS = ("angular-nx-expert", "dotnet-expert", "fastapi-expert")
 
 
-def browser_check(profile: str = "", host: str = "", run=subprocess.run) -> dict:
-    """Is the browser session signed in? Opens the saved profile's URL (or --host) with agent-browser and looks at where it lands: only a /account/login URL means signed out.
-    Never signs in and never reads a credential; says what the person must do."""
-    rows = list_profiles()
-    p = next((r for r in rows if r["name"] == profile), None) or next((r for r in rows if r.get("default")), None) or (rows[0] if rows else None)
-    url = (host or (p or {}).get("url") or "").rstrip("/")
-    session = (p or {}).get("session") or "shipwright"
-    if not url:
-        return {"signed_in": False, "text": "no profile and no --host: shipwright profile add NAME --url https://staging.degreed.com --user NAME --session SESSION"}
+def _check_one(url: str, session: str, run) -> tuple:
+    """(signed_in, text) for one origin: opens /me and looks at where it lands; only a /account/login URL means signed out."""
     base = ["agent-browser", "--session", session, "--ignore-https-errors"]
     try:
         run(base + ["open", url + "/me"], capture_output=True, text=True, timeout=90)
         landed = run(base + ["get", "url"], capture_output=True, text=True, timeout=30).stdout.strip().splitlines()[-1:] or [""]
     except (OSError, subprocess.SubprocessError) as e:
-        return {"signed_in": False, "text": "could not run agent-browser (%s): install it, or record every browser criterion unverified" % type(e).__name__}
+        return False, "could not run agent-browser (%s): install it, or record every browser criterion unverified" % type(e).__name__
     if "/account/login" in landed[0] or not landed[0]:
-        return {"signed_in": False, "text": "SIGNED OUT on %s (session %s). Ask the person once, at triage: sign in in the browser window (`agent-browser --session %s --headed open %s/account/login`). "
-                                           "Never sign in for them; if they cannot, record the browser criteria unverified with that reason." % (url, session, session, url)}
-    return {"signed_in": True, "text": "signed in on %s (session %s), landed on %s" % (url, session, landed[0])}
+        return False, ("SIGNED OUT on %s (session %s). Not a stop: try a saved login (`agent-browser auth list`), otherwise record the browser criteria unverified and go on. "
+                       "Never sign in for the person; to fix once: `agent-browser --session %s --headed open %s/account/login`, or save a login with `agent-browser auth save`." % (url, session, session, url))
+    return True, "signed in on %s (session %s), landed on %s" % (url, session, landed[0])
+
+
+def _profile_row(profile: str):
+    rows = list_profiles()
+    return next((r for r in rows if r["name"] == profile), None) or next((r for r in rows if r.get("default")), None) or (rows[0] if rows else None)
+
+
+def browser_check(profile: str = "", host: str = "", run=subprocess.run, hosts=None) -> dict:
+    """Is the browser session signed in? Opens the saved profile's URL (or --host) with agent-browser and looks at where it lands. With `hosts` (a list) every origin is checked in the same session
+    and the result has `results` per host: cookies are per host, so staging signed in says nothing about localhost.
+    Never signs in and never reads a credential; says what the person must do."""
+    p = _profile_row(profile)
+    session = (p or {}).get("session") or "shipwright"
+    if hosts:
+        results, lines = {}, []
+        for h in hosts:
+            ok, text = _check_one(h.rstrip("/"), session, run)
+            results[h] = ok
+            lines.append(text)
+        return {"signed_in": all(results.values()), "results": results, "text": "\n".join(lines)}
+    url = (host or (p or {}).get("url") or "").rstrip("/")
+    if not url:
+        return {"signed_in": False, "text": "no profile and no --host: shipwright profile add NAME --url https://staging.degreed.com --user NAME --session SESSION"}
+    ok, text = _check_one(url, session, run)
+    return {"signed_in": ok, "text": text}
+
+
+def browser_plan(profile: str = "") -> list:
+    """The origins a run must check up front: the profile's URL, and https://localhost:<serve_port> when the profile has one."""
+    p = _profile_row(profile)
+    if not p:
+        return []
+    out = [p["url"].rstrip("/")]
+    if p.get("serve_port"):
+        out.append("https://localhost:%s" % p["serve_port"])
+    return out
+
+
+def _args(args: list, flag: str) -> list:
+    """Every value after each occurrence of a flag (`_arg` returns only the first)."""
+    return [args[i + 1] for i, x in enumerate(args) if x == flag and i + 1 < len(args)]
 
 
 def gate_env(root) -> dict:
@@ -273,6 +310,29 @@ def repo_experts_problem(plan_text: str, playbook: dict) -> str:
         return ("the plan needs a line `Repo experts: ...` naming which of the repo's own agents (%s) write and review this change, or `none fit: <why>`; "
                 "the repo's rules delegate implementation to them" % ", ".join(own))
     return ("the plan needs a line `Repo experts: ...` naming the Shipwright expert for this stack (%s) because the repo has no agent of its own, or `none fit: <why>`" % ", ".join(SHIPWRIGHT_EXPERTS))
+
+
+def trusted_gate_cmds(pb: dict) -> dict:
+    """Every gate the repo's playbook defines, name -> command, plus the conformance gate when the playbook asks for it."""
+    gates = {g["name"]: g["cmd"] for g in (pb or {}).get("gates", [])}
+    if (pb or {}).get("conformance"):
+        gates["conformance"] = '"%s" "%s" conform' % (sys.executable, Path(__file__).resolve())
+    return gates
+
+
+def effective_gate_cmds(task_cmds: dict, pb: dict) -> tuple:
+    """(the commands to run, notes). A gate the playbook defines runs with the playbook's command whatever the task state says, so editing
+    `task.json` cannot change what a gate runs; only a custom `--gate` that the playbook does not know is taken from the task state.
+    This does not stop the state from dropping a gate from the required list; that needs the state out of the agent's reach (docs/improvement-plan.md W2)."""
+    trusted, cmds, notes = trusted_gate_cmds(pb), {}, []
+    for name, cmd in task_cmds.items():
+        if name in trusted:
+            if trusted[name] != cmd:
+                notes.append("gate %s: the command in the task state differs from the playbook's; using the playbook's" % name)
+            cmds[name] = trusted[name]
+        else:
+            cmds[name] = cmd
+    return cmds, notes
 
 
 def playbook_for(repo_dir) -> dict:
@@ -642,11 +702,14 @@ def _task_cmd(a: list) -> int:
             raise ValueError("--verdict pass|findings_addressed (open blocking findings mean the review is not done)")
         t["ux_review"] = {"verdict": v, "file": _arg(a, "--file", "")}
     elif sub == "gates":
-        import time
-
-        base = "origin/%s" % ((playbook_for(root) or {}).get("base_branch") or "main")
-        files = changed_files(root, base) if any("{changed:" in c for c in t.get("gate_cmds", {}).values()) else []
-        for name, cmd in t.get("gate_cmds", {}).items():
+        pb = playbook_for(root) or {}
+        base = "origin/%s" % (pb.get("base_branch") or "main")
+        cmds, notes = effective_gate_cmds(t.get("gate_cmds", {}), pb)
+        for note in notes:
+            print("note: " + note, file=sys.stderr)
+        t["gate_cmds"] = cmds
+        files = changed_files(root, base) if any("{changed:" in c for c in cmds.values()) else []
+        for name, cmd in cmds.items():
             real, why = expand_changed(cmd, files) if "{changed:" in cmd else (cmd, None)
             if real is None:  # a change-scoped gate with nothing to check passes, and says so
                 t["gates"][name] = {"cmd": cmd, "exit": 0, "at": int(time.time()), "tail": "skipped: " + why, "skipped": True}
@@ -673,8 +736,56 @@ def _task_cmd(a: list) -> int:
         q, chose = _arg(a, "--question"), _arg(a, "--chose")
         if not q or not chose:
             raise ValueError("default needs --question TEXT --chose TEXT (what nobody could be asked, and what was assumed); add --changes-scope when the choice adds or drops a repo, a layer or part of the fix")
-        t.setdefault("defaults", []).append({"question": q, "chose": chose, "changes_scope": "--changes-scope" in a})
+        cls, evidence, reversible = _arg(a, "--class", "other"), (_arg(a, "--evidence", "") or "").strip(), _arg(a, "--reversible", "")
+        if cls not in ts.DECISION_CLASSES:
+            raise ValueError("--class is one of: %s" % ", ".join(ts.DECISION_CLASSES))
+        if reversible not in ("", "yes", "no"):
+            raise ValueError("--reversible is yes or no")
+        if cls in ts.ASK_CLASSES and not evidence:
+            raise ValueError("a %s decision needs --evidence TEXT: what you checked first (file:line, a commit, a test run). If the sources cannot settle it, record `shipwright task need-human` instead." % cls)
+        hint = ts.ask_class_hint(q) if cls == "other" else ""
+        if hint and not evidence:
+            raise ValueError("this reads like a %s decision: set --class %s with --evidence TEXT, or keep --class other and give --evidence saying why it is not one" % (hint, hint))
+        entry = {"question": q, "chose": chose, "changes_scope": "--changes-scope" in a}
+        if cls != "other":
+            entry["class"] = cls
+        if evidence:
+            entry["evidence"] = evidence
+        if reversible:
+            entry["reversible"] = reversible == "yes"
+        t.setdefault("defaults", []).append(entry)
         print("recorded: %s -> %s%s" % (q[:60], chose[:60], "  [CHANGES SCOPE: say so first in the report]" if "--changes-scope" in a else ""))
+    elif sub == "need-human":
+        if "--answer" in a:
+            try:
+                n = int(_arg(a, "--answer"))
+            except (TypeError, ValueError):
+                raise ValueError("--answer needs the number of the question (shipwright task show lists them)")
+            text = (_arg(a, "--text", "") or "").strip()
+            entry = next((x for x in t.get("need_human") or [] if x.get("n") == n), None)
+            if not text or entry is None:
+                raise ValueError("need-human --answer N --text TEXT: N must be a recorded question, and the text is the person's answer in their words")
+            entry.update({"status": "answered", "answer": text, "answered_at": int(time.time())})
+            print("need-human %d answered; apply it and check that the default you took still holds" % n)
+        else:
+            cls, q, dflt, evidence = _arg(a, "--class"), _arg(a, "--question"), _arg(a, "--default"), (_arg(a, "--evidence", "") or "").strip()
+            if cls not in ts.NEED_CLASSES:
+                raise ValueError("--class is one of: %s (stuck = the fix rounds are used up; access-unrecoverable only when no route around the access exists)" % ", ".join(ts.NEED_CLASSES))
+            if not q or not dflt or not evidence:
+                raise ValueError("need-human needs --question TEXT, --default TEXT (what you will do meanwhile) and --evidence TEXT (what you checked or tried first)")
+            n = len(t.get("need_human") or []) + 1
+            t.setdefault("need_human", []).append({"n": n, "class": cls, "question": q, "default": dflt, "evidence": evidence, "at": int(time.time()), "status": "open"})
+            decision = {"question": q, "chose": dflt, "changes_scope": False, "evidence": evidence, "need_human": n}
+            if cls in ts.ASK_CLASSES:
+                decision["class"] = cls
+            t.setdefault("defaults", []).append(decision)
+            pb = playbook_for(root)
+            globs = ((pb or {}).get("ask_classes") or {}).get(cls) or []
+            if globs:
+                files = changed_files(root, "origin/%s" % ((pb or {}).get("base_branch") or "main"))
+                if files and not any(ts.in_scope(x, globs) for x in files):
+                    print("note: no changed file is in the %s paths of this repo's playbook (%s); if the code can settle it, take a default instead" % (cls, ", ".join(globs[:3])), file=sys.stderr)
+            print("need-human %d recorded (%s). Write this question once, in one message, and keep working on the default. Apply the answer when it arrives." % (n, cls))
     elif sub == "pr-update":
         print(pr_update(t, root, _arg(a, "--by", "") or current_user(), "--push" in a))
         return 0
@@ -756,6 +867,13 @@ def apply_pr_template(template: str, ticket: str, kind: str, write_up: str, t: d
     return "%s\n\n%s\n\n%s" % (link, write_up.strip(), out)
 
 
+def decision_line(d: dict) -> str:
+    """One decision made for the person: what was chosen, in which class, on what evidence, and whether it can be undone."""
+    head = "%s%s%s: chose %s" % ("**changes the scope** " if d.get("changes_scope") else "", "[%s] " % d["class"] if d.get("class") else "", d["question"], d["chose"])
+    extra = [x for x in ("evidence: %s" % d["evidence"] if d.get("evidence") else "", "reversible: %s" % ("yes" if d["reversible"] else "no") if "reversible" in d else "") if x]
+    return "- " + head + ("; " + "; ".join(extra) if extra else "")
+
+
 def pr_body(t: dict) -> str:
     c = t.get("criteria") or {}
     lines = ["Ticket: %s" % t["ticket"], "", "## Acceptance criteria (approved by %s)" % c.get("approved_by", "?"), c.get("text", ""), "", "## Gates"]
@@ -765,7 +883,10 @@ def pr_body(t: dict) -> str:
         lines += ["", "## Failing test first", "- %s" % t["repro_test"]]
     dflt = sorted(t.get("defaults") or [], key=lambda d: not d.get("changes_scope"))
     if dflt:
-        lines += ["", "## Defaults taken (nobody could be asked; the person should confirm)"] + ["- %s%s: assumed %s" % ("**changes the scope** " if d.get("changes_scope") else "", d["question"], d["chose"]) for d in dflt]
+        lines += ["", "## Decisions made for you (change any of these on the PR)"] + [decision_line(d) for d in dflt]
+    asks = [n for n in (t.get("need_human") or []) if n.get("status") == "open"]
+    if asks:
+        lines += ["", "## Open questions for you (the work went on with the default shown)"] + ["- [%s] %s (meanwhile: %s)" % (n["class"], n["question"], n["default"]) for n in asks]
     gaps = [(k, v) for k, v in sorted((t.get("criteria_checks") or {}).items()) if (v or {}).get("result") == "unverified"]
     if gaps:
         lines += ["", "## Not verified"] + ["- AC%s: %s" % (k, v.get("evidence", "")) for k, v in gaps]
@@ -1281,11 +1402,20 @@ def main(argv: list) -> int:
             print("accepted: %s -> %s (%s confidence); written %s" % (report["ticket"], report["verdict"], report.get("confidence", "low"), md))
             return 0
         if a[:2] == ["profile", "add"] and len(a) >= 3:
-            add_profile(a[2], _arg(a, "--url", ""), _arg(a, "--user", ""), _arg(a, "--org", ""), _arg(a, "--session", ""), _arg(a, "--note", ""), "--default" in a)
+            add_profile(a[2], _arg(a, "--url", ""), _arg(a, "--user", ""), _arg(a, "--org", ""), _arg(a, "--session", ""), _arg(a, "--note", ""), "--default" in a, serve_port=_arg(a, "--serve-port", ""))
             print("saved profile %s" % a[2])
             return 0
+        if a[:2] == ["browser", "plan"]:
+            origins = browser_plan(_arg(a, "--profile", ""))
+            if not origins:
+                print("no profile: shipwright profile add NAME --url https://staging.degreed.com --user NAME [--serve-port N]")
+                return 1
+            print("\n".join(origins))
+            print("shipwright browser check " + " ".join("--host " + o for o in origins))
+            return 0
         if a[:2] == ["browser", "check"]:
-            res = browser_check(_arg(a, "--profile", ""), _arg(a, "--host", ""))
+            many = _args(a, "--host")
+            res = browser_check(_arg(a, "--profile", ""), _arg(a, "--host", ""), hosts=many if len(many) > 1 else None)
             print(res["text"])
             return 0 if res["signed_in"] else 1
         if a[:2] == ["profile", "list"]:
@@ -1293,7 +1423,7 @@ def main(argv: list) -> int:
             if not rows:
                 print("no profiles yet: shipwright profile add NAME --url ... --user ...")
             for p in rows:
-                print("%s %s: %s @ %s%s%s" % ("*" if p["default"] else " ", p["name"], p["user"], p["url"], " (org %s)" % p["org"] if p["org"] else "", " [session %s]" % p["session"] if p["session"] else ""))
+                print("%s %s: %s @ %s%s%s" % ("*" if p["default"] else " ", p["name"], p["user"], p["url"], " (org %s)" % p["org"] if p["org"] else "", " [session %s]" % p["session"] if p["session"] else "") + (" [serve port %s]" % p["serve_port"] if p.get("serve_port") else ""))
             return 0
         if a[:2] == ["profile", "use"] and len(a) >= 3:
             use_profile(a[2])
@@ -1425,6 +1555,10 @@ def main(argv: list) -> int:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import capabilities
             return capabilities.main(a, Path(os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")), find_repos)
+        if a[:1] == ["resolve"]:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import resolve
+            return resolve.main(a, Path(os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")), find_repos)
         if a[:1] == ["scout"]:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import scout
@@ -1447,6 +1581,9 @@ def main(argv: list) -> int:
             r = rt.decide(_arg(a, "--kind", "feature"), Path(f).read_text())
             print(json.dumps(r, indent=2) if "--json" in a else rt.summary(r))
             return 0
+        if a[:1] == ["doctor"]:
+            import doctor
+            return doctor.main(a[1:])
         if a[:1] == ["status"]:
             import status as status_mod
             return status_mod.main(a[1:])

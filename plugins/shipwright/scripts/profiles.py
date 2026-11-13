@@ -34,7 +34,7 @@ def _write_profiles(data: dict) -> None:
     _profiles_path().write_text(json.dumps(data, indent=2, sort_keys=True))
 
 
-def add_profile(name, url, user, org="", session="", note="", make_default=False) -> None:
+def add_profile(name, url, user, org="", session="", note="", make_default=False, serve_port="") -> None:
     if not NAME_RE.match(name):
         raise ProfileError("profile name must be lowercase letters, digits and dashes")
     if not url.startswith("https://"):
@@ -45,8 +45,12 @@ def add_profile(name, url, user, org="", session="", note="", make_default=False
         raise ProfileError("profiles hold no secrets: leave passwords and tokens out (sign in through the browser session)")
     if session and not re.match(r"^[A-Za-z0-9_-]+$", session):
         raise ProfileError("session names use letters, digits, dashes and underscores")
+    if serve_port and not (str(serve_port).isdigit() and 1024 <= int(serve_port) <= 65535):
+        raise ProfileError("serve_port is a port number between 1024 and 65535")
     data = _read_profiles()
     data["profiles"][name] = {"name": name, "url": url, "user": user, "org": org, "session": session, "note": note}
+    if serve_port:
+        data["profiles"][name]["serve_port"] = str(serve_port)
     if make_default or data.get("default") is None:
         data["default"] = name
     _write_profiles(data)

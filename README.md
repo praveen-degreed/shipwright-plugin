@@ -2,7 +2,7 @@
 
 A Claude Code plugin that takes a Jira bug or feature the way a careful Degreed engineer would: **find the cause (or check what exists), ask the few questions only a person can answer, then fix or build in a worktree from the latest main, verify for real, and open a draft PR that follows the repo's own template and has been through the repo's own review.** It never merges or deploys. It is a set of skills and agents with a few small scripts and hooks. Everything runs in your Claude Code session, in the terminal. The marketplace is `degreed-harness`; the plugin is `shipwright`.
 
-It does not replace Claude Code and it reuses what the repos already carry (their skills, agents, review skills, PR template). It adds what a stranger to Degreed lacks: the ticket with its attachments, tracing across the UI, .NET and Python repos, a worktree from the latest main, a local stack and a staging browser check, a cost limit, a guard against irreversible actions, and notes about how Degreed behaves.
+It does not replace Claude Code and it reuses what the repos already carry (their skills, agents, review skills, PR template). It adds what a stranger to Degreed lacks: the ticket with its attachments, tracing across the UI, .NET and Python repos, a worktree from the latest main, a local stack and a staging browser check, a guard against irreversible actions, and notes about how Degreed behaves.
 
 ## The two workflows
 
@@ -33,7 +33,7 @@ claude plugin install shipwright@degreed-harness
 ```
 Restart Claude Code after installing or updating (`claude plugin update shipwright@degreed-harness`). To run a working copy: `claude --plugin-dir plugins/shipwright`.
 
-Needs: Python 3.9+ (standard library only); the Jira CLI (`jira`, logged in, `JIRA_API_TOKEN` set); `gh` (logged in); for browser checks `agent-browser`; for the local stack docker or colima, `pwsh`, `az`.
+Needs: Python 3.9+ (standard library only; `shipwright doctor` checks all of this); the Jira CLI (`jira`, logged in, `JIRA_API_TOKEN` set); `gh` (logged in); for browser checks `agent-browser`; for the local stack docker or colima, `pwsh`, `az`.
 
 ## Use
 In a Claude Code session: `/shipwright:ship KEY` routes a bug to the `bug` workflow and a story or task to `feature`.
@@ -47,7 +47,8 @@ shipwright checkout NAME (fetches main, prints how to read it through git; no fo
 shipwright stack where|ls|status|use|main|up|down|release ...          # the local stack tool shipped in the plugin
 shipwright profile add|list|use|remove                                  # the saved test user and staging URL (never a secret)
 shipwright status [--json] [--all]                                       # where the deliveries stand (what the mod shows)
-shipwright browser check [--profile NAME]                               # is the browser signed in? (asked once at triage; it never signs in)
+shipwright browser plan [--profile NAME]                                # the origins to check up front (staging, and localhost when the profile has --serve-port)
+shipwright browser check [--profile NAME] [--host URL ...]                # is the browser signed in, per host? Never signs in; signed out is not a stop (criteria go unverified)
 shipwright task init|triage|approve|repro-test|gates|criteria-check|default|review|pr|pr-update|done ...
 ```
 `shipwright task pr --title "KEY: ..." --body-file FILE` puts the write-up into the repo's PR template. The local stack: `docs/local-stack-setup.md`.
@@ -62,6 +63,7 @@ shipwright task init|triage|approve|repro-test|gates|criteria-check|default|revi
 - **Playbooks** for fe-workspace, Degreed, degreed-coach-builder and degreed-assistant: gates, the repo's own experts and review skills, and how to check a UI.
 
 ## Safety rules
+- The `guard` hook is a convenience, not a security boundary: it reads shell commands structurally and stops honest mistakes and the common bypass shapes, but a script file, a command built at run time or an allowed tool can get past it. Enforcement belongs to the Claude Code sandbox and managed settings (`managed-settings/README.md`) and to GitHub branch rules and token scopes.
 - Never merge, deploy, mark ready, or push to a protected branch; never production. Approving and commenting on reviews are allowed.
 - A run works in a worktree of your own clone, cut from the freshly fetched `origin/main`; your clone's branch and files are not touched.
 - Investigations are read-only; edits stay inside the approved scope; no Jira, Confluence or Slack writes.
@@ -83,10 +85,12 @@ TODO.md                 requests log and pending work
 
 ## Development
 ```
-uv run --no-project --with pytest python -m pytest tests -q     # the suite
+uv run pytest                        # the suite (uv reads pyproject.toml and uv.lock; no other setup)
 claude plugin validate plugins/shipwright
+claude plugin test plugins/shipwright    # the mod's own tests
+shipwright doctor                    # is this machine ready to use the plugin
 ```
-The suite tests the code only, plus a hygiene scan (`tests/test_repo_hygiene.py`: no secret-shaped strings, real emails, customer names or org ids in tracked files). Skill and agent text is not policed by tests. To release: update this README and `docs/design.md` for what changed (new commands, files, behaviour), bump `version` in `.claude-plugin/marketplace.json` and `plugins/shipwright/.claude-plugin/plugin.json`, open a PR from a branch whose name is not `release/*`, merge it, then `claude plugin marketplace update degreed-harness` and `claude plugin update shipwright@degreed-harness`, and restart Claude Code.
+CI (`.github/workflows/ci.yml`) runs the suite on Python 3.9 and 3.12 for every PR and every push to `main`; make it a required check in the repo settings so a failing PR cannot merge. The suite tests the code only, plus a hygiene scan (`tests/test_repo_hygiene.py`: no secret-shaped strings, real emails, customer names or org ids in tracked files). Skill and agent text is not policed by tests. To release: update this README and `docs/design.md` for what changed (new commands, files, behaviour), bump `version` in `.claude-plugin/marketplace.json` and `plugins/shipwright/.claude-plugin/plugin.json`, open a PR from a branch whose name is not `release/*`, merge it, then `claude plugin marketplace update degreed-harness` and `claude plugin update shipwright@degreed-harness`, and restart Claude Code.
 
 ## Docs
 `docs/design.md` · `docs/local-stack-setup.md` · `docs/research/` (tools considered per layer, how software factories are built).

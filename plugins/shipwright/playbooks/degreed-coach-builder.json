@@ -454,5 +454,21 @@
    "voice speech end to end is NOT verified by its author; a text chat turn is"
   ],
   "shipwright_command": "shipwright stack up --approved-by NAME"
+ },
+ "ask_classes": {
+  "auth": [
+   "backend/app/middleware/internal_auth.py"
+  ],
+  "prompts": [
+   "backend/app/llm/*",
+   "backend/app/agents/*prompt*",
+   "backend/app/services/guardrails/*",
+   "backend/app/ai/safety.py"
+  ],
+  "privacy": [
+   "backend/app/utils/masking_user_data.py",
+   "backend/app/services/pii_provider.py",
+   "backend/app/log_manager.py"
+  ]
  }
 }
