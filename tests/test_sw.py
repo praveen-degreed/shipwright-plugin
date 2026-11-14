@@ -2355,3 +2355,16 @@ def test_a_one_step_login_page_goes_straight_to_the_vault_login():
     ok, _ = sw._check_one("https://staging.degreed.com", "shipwright-staging", run)
     assert ok and not any(" fill " in " ".join(c) or " click " in " ".join(c) for c in run.calls)
     assert "--no-navigate" not in next(c for c in run.calls if "auth" in c and "login" in c)
+
+
+def test_an_origin_that_does_not_load_is_unreachable_not_signed_in():
+    class Down(_VaultRunner):
+        def __call__(self, cmd, **kw):
+            r = super().__call__(cmd, **kw)
+            if "get" in cmd:
+                r.stdout = "chrome-error://chromewebdata/"
+            return r
+    run = Down()
+    ok, text = sw._check_one("https://localhost:44330", "shipwright-staging", run)
+    assert not ok and "UNREACHABLE" in text and "Not a stop" in text
+    assert not any("auth" in c and "login" in c for c in run.calls)       # no login is tried on a page that did not load

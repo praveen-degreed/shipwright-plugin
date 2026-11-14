@@ -289,6 +289,9 @@ def _check_one(url: str, session: str, run, auto: bool = True) -> tuple:
         landed = run(base + ["get", "url"], capture_output=True, text=True, timeout=30).stdout.strip().splitlines()[-1:] or [""]
     except (OSError, subprocess.SubprocessError) as e:
         return False, "could not run agent-browser (%s): install it, or record every browser criterion unverified" % type(e).__name__
+    if landed[0].startswith(("chrome-error:", "about:")):    # the browser's own error page: nothing is serving this origin, so it is neither signed in nor signed out
+        return False, ("UNREACHABLE: %s did not load (the browser showed its own error page). Start the app on that origin first (a dev server or the local stack), then check again. "
+                       "Not a stop: record the browser criteria unverified and go on." % url)
     if ("/account/login" in landed[0] or not landed[0]) and auto and not _production_host(url) and session in vault_profiles(run):
         try:        # a login saved in the vault: sign in by itself, no person involved
             two = _two_step_prelude(base, url, vault_username(session, run), run)   # username, Continue, then the password box
