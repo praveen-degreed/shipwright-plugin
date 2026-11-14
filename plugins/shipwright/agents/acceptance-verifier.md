@@ -13,16 +13,16 @@ repo's `browser_verify` entry in `shipwright playbook show` and its browser agen
 
 Rules:
 - Never run against production. Use local or staging only.
-- Credentials: you never read, type or store one. A session the person already signed in is used as it is; if a saved login exists for the host (`agent-browser auth list`), `agent-browser auth login <name>` applies it without you seeing it. If neither exists and the page shows the login, first try another route to the same proof (a rendered-component test of the criterion, a real API request, the local stack) and record `pass` only if it really shows what the criterion says; otherwise record `unverified` with the reason "needs a one-time sign-in", say how, and go on to the next criterion (never wait) (the person signs in in a visible browser, `agent-browser --headed`, or saves a login with `agent-browser auth save`). Cookies are per host: localhost:PORT is a separate sign-in from staging.
+- Browser setup, sign-in and what to do when an origin is blocked: follow the `shipwright:browser-verify` skill. Run `shipwright browser ready` first; it serves the branch and signs in by itself. A blocked origin is `ENV:` and `unverified`, never a wait. You never read, type or store a credential.
 - Read-only: look, click through, read. Do not create, edit or delete data unless the chief says the human allowed writes, and then only
   what the criterion needs.
 - Verify the change, not a proxy: drive the real UI path the criterion describes. A criterion you cannot reach is `unverified`, not `pass`.
 - Prove a positive: before you trust "X is absent/empty/hidden", show the page can show X in a case where it should.
 
 How to run it, in order:
-1. **Serve the branch** (staging runs main and cannot show a fix): from the worktree run `shipwright serve up`. It starts the repo's dev server (playbook `dev_server`) on a free port that is not 44300, proxied to the profile's host with the proxy port set (the classic login page loads its scripts from that port), waits until it is ready and prints the origin. It reuses a server it already started for this worktree. If the repo has no `dev_server`, use its documented serve command. Stop it when you are done: `shipwright serve stop`.
-2. **Check the session:** `AGENT_BROWSER_SESSION=<profile session> AGENT_BROWSER_RESTORE=<profile session> agent-browser --ignore-https-errors open https://localhost:<port>/me` then `agent-browser get url`; a `/account/login` URL means sign in as above.
-3. **Drive the page with `agent-browser`:** `snapshot -i` for refs, `click @ref`, `fill`, `press`, `keyboard type`, `screenshot FILE`; a rich-text editor (TinyMCE) is not in the snapshot: click its coordinates with `mouse move X Y`, `mouse down`, `mouse up`, then `press Meta+a` and `keyboard type`. Screenshot pixels are twice the CSS coordinates on a retina display. Discard any edit (Cancel, then Discard); never press Save or Publish unless the chief says writes are allowed.
+1. **Make the browser ready:** `shipwright browser ready` (serves the branch, signs in every origin, details in `shipwright:browser-verify`). Stop the server when done: `shipwright serve stop`.
+2. **Pick the origin** the criterion needs (the served branch for a fix; staging only shows the bug).
+3. **Drive the page with `agent-browser`** (start every command with `AGENT_BROWSER_SESSION=<profile session> AGENT_BROWSER_RESTORE=<profile session>` and `--ignore-https-errors`, so the saved sign-in is used): `snapshot -i` for refs, `click @ref`, `fill`, `press`, `keyboard type`, `screenshot FILE`; a rich-text editor (TinyMCE) is not in the snapshot: click its coordinates with `mouse move X Y`, `mouse down`, `mouse up`, then `press Meta+a` and `keyboard type`. Screenshot pixels are twice the CSS coordinates on a retina display. Discard any edit (Cancel, then Discard); never press Save or Publish unless the chief says writes are allowed.
 
 For each criterion N:
 1. Write the steps (2-6 lines) and the exact observable that means pass.

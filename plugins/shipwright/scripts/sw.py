@@ -13,6 +13,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright conform [--base REF]               check the branch's added lines against the repo's cited rules (an automatic gate)
     shipwright design-compare --expected F --actual B   Figma values against browser-computed values within a stated tolerance
     shipwright serve up|status|stop   serve this worktree's branch with the repo's dev server (playbook `dev_server`) on a free port; a UI fix is checked on the branch, not on staging
+    shipwright browser ready [--no-serve] [--json]   one call: serve the branch and sign in every origin by itself; a blocked origin is reported as ENV, never a stop
     shipwright browser plan|check|login [--manual [--done]]   sign-in preflight; logs in by itself from a saved test login (agent-browser vault); `--manual` signs in by hand once
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
@@ -242,7 +243,7 @@ def vault_profiles(run=subprocess.run) -> list:
     return [ln.split()[0] for ln in out.splitlines() if ln.startswith("  ") and ln.split()]
 
 
-TWO_STEP_SUBMIT = "#continueBtn"   # the Degreed login button is `type="button"`, which agent-browser's default submit selectors (type=submit) miss
+TWO_STEP_SUBMIT = 'button[data-dgat="LogIn-1c2"], #continueBtn'   # the Degreed login button is `type="button"`, which agent-browser's default submit selectors (type=submit) miss; the data-dgat id is the stable one
 
 
 def vault_username(name: str, run=subprocess.run) -> str:
@@ -291,7 +292,7 @@ def _check_one(url: str, session: str, run, auto: bool = True) -> tuple:
     except (OSError, subprocess.SubprocessError) as e:
         return False, "could not run agent-browser (%s): install it, or record every browser criterion unverified" % type(e).__name__
     if landed[0].startswith(("chrome-error:", "about:")):    # the browser's own error page: nothing is serving this origin, so it is neither signed in nor signed out
-        return False, ("UNREACHABLE: %s did not load (the browser showed its own error page). Start the app on that origin first (a dev server or the local stack), then check again. "
+        return False, ("ENV: UNREACHABLE: %s did not load (the browser showed its own error page). Start the app on that origin first (a dev server or the local stack), then check again. "
                        "Not a stop: record the browser criteria unverified and go on." % url)
     if ("/account/login" in landed[0] or not landed[0]) and auto and not _production_host(url) and session in vault_profiles(run):
         try:        # a login saved in the vault: sign in by itself, no person involved
@@ -303,10 +304,10 @@ def _check_one(url: str, session: str, run, auto: bool = True) -> tuple:
             pass
         if "/account/login" not in landed[0] and landed[0]:
             return True, "signed in on %s (session %s) by itself, with the saved test login (vault profile %s)" % (url, session, session)
-        return False, ("SIGNED OUT on %s: the saved login (vault profile %s) did not sign in (a changed password, a challenge or a locked account?). Not a stop: record the browser criteria unverified and go on. "
+        return False, ("ENV: SIGNED OUT on %s: the saved login (vault profile %s) did not sign in (a changed password, a challenge or a locked account?). Not a stop: record the browser criteria unverified and go on. "
                        "A person can fix the saved login: agent-browser auth delete %s, then the one-time setup again." % (url, session, session))
     if "/account/login" in landed[0] or not landed[0]:
-        return False, ("SIGNED OUT on %s (session %s). Not a stop: try a saved login (`agent-browser auth list`), otherwise record the browser criteria unverified and go on. "
+        return False, ("ENV: SIGNED OUT on %s (session %s). Not a stop: try a saved login (`agent-browser auth list`), otherwise record the browser criteria unverified and go on. "
                        "Never type a password yourself. No saved login for this session: %s. (Or sign in by hand once in a window: `shipwright browser login --manual --host %s`.)" % (url, session, VAULT_SETUP % {"name": session, "url": url}, url))
     return True, "signed in on %s (session %s), landed on %s" % (url, session, landed[0])
 
@@ -502,6 +503,60 @@ def serve_stop(root) -> str:
             os.kill(pid, 15)
     path.unlink(missing_ok=True)
     return "stopped %s (pid %s)" % (st.get("url"), pid)
+
+
+ALLOWED_BROWSER_HOSTS = ("staging.degreed.com", "degreed.dev", "localhost", "127.0.0.1", "[::1]")   # a host or a parent domain; production is never on it
+
+
+def host_allowed(url: str) -> bool:
+    """True for staging, a *.degreed.dev environment or localhost. Every other host (production included) is refused before a page is opened or a login is tried."""
+    m = re.match(r"https?://(\[[^\]]+\]|[^/:?#]+)", url.strip().lower())
+    if not m or _production_host(url):
+        return False
+    h = m.group(1)
+    return any(h == a or h.endswith("." + a) for a in ALLOWED_BROWSER_HOSTS)
+
+
+def _ready_status(ok: bool, text: str) -> str:
+    if ok:
+        return "ready"
+    if "UNREACHABLE" in text:
+        return "unreachable"
+    if "did not sign in" in text:
+        return "login_failed"
+    return "no_login"
+
+
+def browser_ready(root, profile: str = "", serve: bool = True, run=subprocess.run, serve_fn=None, sleep=time.sleep) -> dict:
+    """One call that makes the browser ready for verification, with nobody to wait for: serve the branch (when the repo's playbook has a `dev_server` and `serve` is true), then check every
+    origin (staging and the served branch) and sign in by itself from the saved vault login. An unreachable origin is retried once. Result: {ready: bool, origins: [{origin, status, text}], text}.
+    A blocked origin is an environment problem (`ENV:`), never a product failure and never a stop: record its browser criteria `unverified` with that reason and go on."""
+    p = _profile_row(profile)
+    session = (p or {}).get("session") or "shipwright"
+    stg = ((p or {}).get("url") or "").rstrip("/")
+    rows, lines = [], []
+    if not stg:
+        return {"ready": False, "origins": [], "text": "ENV: no profile: shipwright profile add NAME --url https://staging.degreed.com --user NAME"}
+    origins = [stg]
+    if serve and (playbook_for(root) or {}).get("dev_server"):
+        s = (serve_fn or serve_up)(root, profile)
+        if s.get("ok"):
+            origins.append(s["url"])
+        else:
+            rows.append({"origin": "(served branch)", "status": "serve_failed", "text": "ENV: could not serve the branch: " + s.get("text", "")})
+    for o in origins:
+        if not host_allowed(o):
+            rows.append({"origin": o, "status": "not_allowed", "text": "ENV: %s is not an allowed host (staging.degreed.com, *.degreed.dev, localhost); nothing was opened" % o})
+            continue
+        ok, text = _check_one(o, session, run)
+        if not ok and "UNREACHABLE" in text:
+            sleep(5)
+            ok, text = _check_one(o, session, run)           # a server that was still starting
+        rows.append({"origin": o, "status": _ready_status(ok, text), "text": text})
+    ready = bool(rows) and all(r["status"] == "ready" for r in rows)
+    lines = ["%s: %s" % (r["status"], r["text"]) for r in rows]
+    head = "READY: %s" % ", ".join(r["origin"] for r in rows) if ready else "NOT READY (environment, not a stop): record the browser criteria on the blocked origins `unverified` with the ENV reason and go on"
+    return {"ready": ready, "origins": rows, "text": head + "\n" + "\n".join(lines)}
 
 
 def _args(args: list, flag: str) -> list:
@@ -1924,6 +1979,10 @@ def main(argv: list) -> int:
             res = serve_up(here, _arg(a, "--profile", ""))
             print(res["text"])
             return 0 if res["ok"] else 1
+        if a[:2] == ["browser", "ready"]:
+            res = browser_ready(_git_toplevel(Path.cwd()), _arg(a, "--profile", ""), serve="--no-serve" not in a)
+            print(json.dumps(res, indent=1) if "--json" in a else res["text"])
+            return 0 if res["ready"] else 1
         if a[:2] == ["browser", "login"]:
             res = browser_login(_arg(a, "--profile", ""), _arg(a, "--host", ""), done="--done" in a, manual="--manual" in a)
             print(res["text"])

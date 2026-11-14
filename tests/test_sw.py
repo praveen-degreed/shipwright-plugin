@@ -2347,7 +2347,7 @@ def test_a_two_step_login_page_gets_the_username_and_continue_before_the_vault_l
     click = next(i for i, c in enumerate(cmds) if " click " in c)
     login = next(i for i, c in enumerate(cmds) if " auth login " in c)
     assert fill < click < login and cmds[fill].endswith("@e6 test-user") and cmds[click].endswith("@e8")
-    assert "--no-navigate" in run.calls[login] and run.calls[login][-2:] == ["--submit-selector", "#continueBtn"] and "password" not in " ".join(cmds[fill:click + 1]).lower()
+    assert "--no-navigate" in run.calls[login] and run.calls[login][-2:] == ["--submit-selector", sw.TWO_STEP_SUBMIT] and "LogIn-1c2" in sw.TWO_STEP_SUBMIT and "password" not in " ".join(cmds[fill:click + 1]).lower()
 
 
 def test_a_one_step_login_page_goes_straight_to_the_vault_login():
@@ -2463,3 +2463,56 @@ def test_the_playbook_for_fe_workspace_declares_a_valid_dev_server_and_lint_reje
     bad["dev_server"]["command"] = ["node", "x.js"]
     problems = sw.lint_playbook(bad, tmp_path)
     assert any("PROXY_REWRITE_LOCAL_ORIGIN" in x for x in problems) and any("{port}" in x for x in problems)
+
+
+def test_host_allowed_is_staging_degreed_dev_and_localhost_only():
+    for ok in ("https://staging.degreed.com", "https://localhost:44330", "https://lxpfepr4501.degreed.dev/x", "https://127.0.0.1:44300", "https://[::1]:44330"):
+        assert sw.host_allowed(ok), ok
+    for bad in ("https://www.degreed.com", "https://degreed.com", "https://staging.degreed.com.evil.example", "https://evil.example", "https://localhost.evil.example", "https://notlocalhost", "", "javascript:alert(1)"):
+        assert not sw.host_allowed(bad), bad
+
+
+def _ready_setup(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    sw.main(["sw", "profile", "add", "stg", "--url", "https://staging.degreed.com", "--user", "qa", "--session", "shipwright-staging", "--default"])
+    monkeypatch.setattr(sw, "playbook_for", lambda root: {"dev_server": {"command": ["x", "{port}"], "ready": "r"}})
+    return tmp_path
+
+
+def test_browser_ready_serves_the_branch_and_signs_in_every_origin_with_no_one_to_wait_for(tmp_path, monkeypatch):
+    root = _ready_setup(tmp_path, monkeypatch)
+    res = sw.browser_ready(root, run=_VaultRunner(), serve_fn=lambda r, p: {"ok": True, "url": "https://localhost:44330"}, sleep=lambda s: None)
+    assert res["ready"] and [o["origin"] for o in res["origins"]] == ["https://staging.degreed.com", "https://localhost:44330"]
+    assert all(o["status"] == "ready" for o in res["origins"]) and res["text"].startswith("READY")
+
+
+def test_browser_ready_reports_an_environment_block_per_origin_and_never_a_stop(tmp_path, monkeypatch):
+    root = _ready_setup(tmp_path, monkeypatch)
+    res = sw.browser_ready(root, run=_VaultRunner(login_works=False), serve_fn=lambda r, p: {"ok": False, "text": "port busy"}, sleep=lambda s: None)
+    by = {o["origin"]: o for o in res["origins"]}
+    assert not res["ready"] and by["https://staging.degreed.com"]["status"] == "login_failed" and by["(served branch)"]["status"] == "serve_failed"
+    assert all(o["text"].startswith("ENV:") for o in res["origins"]) and "not a stop" in res["text"] and "unverified" in res["text"]
+
+
+def test_browser_ready_opens_nothing_on_a_host_that_is_not_allowed(tmp_path, monkeypatch):
+    root = _ready_setup(tmp_path, monkeypatch)
+    run = _VaultRunner()
+    res = sw.browser_ready(root, run=run, serve_fn=lambda r, p: {"ok": True, "url": "https://evil.example"}, sleep=lambda s: None)
+    assert [o["status"] for o in res["origins"]] == ["ready", "not_allowed"] and not any("evil.example" in " ".join(c) for c in run.calls)
+
+
+def test_browser_ready_retries_an_origin_that_was_still_starting_once(tmp_path, monkeypatch):
+    root = _ready_setup(tmp_path, monkeypatch)
+
+    class Starting(_VaultRunner):
+        n = 0
+
+        def __call__(self, cmd, **kw):
+            r = super().__call__(cmd, **kw)
+            if "get" in cmd:
+                Starting.n += 1
+                if Starting.n == 1:
+                    r.stdout = "chrome-error://chromewebdata/"
+            return r
+    res = sw.browser_ready(root, run=Starting(), serve=False, sleep=lambda s: None)
+    assert res["ready"] and res["origins"][0]["status"] == "ready"
