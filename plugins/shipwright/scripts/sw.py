@@ -12,7 +12,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright surface check FILE.json            a ticket's surfaces, work items and open questions, citations verified
     shipwright conform [--base REF]               check the branch's added lines against the repo's cited rules (an automatic gate)
     shipwright design-compare --expected F --actual B   Figma values against browser-computed values within a stated tolerance
-    shipwright browser plan|check|login [--done]   sign-in preflight; `login` saves a staging TEST user's session once (no password stored)
+    shipwright browser plan|check|login [--manual [--done]]   sign-in preflight; logs in by itself from a saved test login (agent-browser vault); `--manual` signs in by hand once
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
@@ -232,7 +232,21 @@ def design_compare(expected: dict, actual: dict, tol_px: float = 1.0, tol_color:
 SHIPWRIGHT_EXPERTS = ("angular-nx-expert", "dotnet-expert", "fastapi-expert")
 
 
-def _check_one(url: str, session: str, run) -> tuple:
+def vault_profiles(run=subprocess.run) -> list:
+    """Names of the logins saved in agent-browser's auth vault (`agent-browser auth list`: one line per profile, `NAME USER URL`). Names only: the password is never read."""
+    try:
+        out = run(["agent-browser", "auth", "list"], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [ln.split()[0] for ln in out.splitlines() if ln.startswith("  ") and ln.split()]
+
+
+VAULT_SETUP = ("one-time setup by a person, once, with the staging TEST user (the password goes straight into agent-browser's vault; the model never sees it):\n"
+               "  agent-browser auth save %(name)s --url %(url)s/account/login --username TEST_USER --password-stdin\n"
+               "after that every run logs in by itself, and again whenever the session expires")
+
+
+def _check_one(url: str, session: str, run, auto: bool = True) -> tuple:
     """(signed_in, text) for one origin: opens /me and looks at where it lands; only a /account/login URL means signed out."""
     base = ["agent-browser", "--session", session, "--restore", session, "--ignore-https-errors"]   # --restore: a login saved by `browser login` is used
     try:
@@ -240,9 +254,20 @@ def _check_one(url: str, session: str, run) -> tuple:
         landed = run(base + ["get", "url"], capture_output=True, text=True, timeout=30).stdout.strip().splitlines()[-1:] or [""]
     except (OSError, subprocess.SubprocessError) as e:
         return False, "could not run agent-browser (%s): install it, or record every browser criterion unverified" % type(e).__name__
+    if ("/account/login" in landed[0] or not landed[0]) and auto and not _production_host(url) and session in vault_profiles(run):
+        try:        # a login saved in the vault: sign in by itself, no person involved
+            run(base + ["auth", "login", session, "--url", url + "/account/login"], capture_output=True, text=True, timeout=120)
+            run(base + ["open", url + "/me"], capture_output=True, text=True, timeout=90)
+            landed = run(base + ["get", "url"], capture_output=True, text=True, timeout=30).stdout.strip().splitlines()[-1:] or [""]
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if "/account/login" not in landed[0] and landed[0]:
+            return True, "signed in on %s (session %s) by itself, with the saved test login (vault profile %s)" % (url, session, session)
+        return False, ("SIGNED OUT on %s: the saved login (vault profile %s) did not sign in (a changed password, a challenge or a locked account?). Not a stop: record the browser criteria unverified and go on. "
+                       "A person can fix the saved login: agent-browser auth delete %s, then the one-time setup again." % (url, session, session))
     if "/account/login" in landed[0] or not landed[0]:
         return False, ("SIGNED OUT on %s (session %s). Not a stop: try a saved login (`agent-browser auth list`), otherwise record the browser criteria unverified and go on. "
-                       "Never sign in for the person; to fix once (about once a day): `shipwright browser login --host %s`, sign in as the staging TEST user in the window that opens, then `shipwright browser login --done --host %s`." % (url, session, url, url))
+                       "Never type a password yourself. No saved login for this session: %s. (Or sign in by hand once in a window: `shipwright browser login --manual --host %s`.)" % (url, session, VAULT_SETUP % {"name": session, "url": url}, url))
     return True, "signed in on %s (session %s), landed on %s" % (url, session, landed[0])
 
 
@@ -288,7 +313,7 @@ def lock_browser_sessions(home=None) -> int:
     return n
 
 
-def browser_login(profile: str = "", host: str = "", done: bool = False, run=subprocess.run, home=None) -> dict:
+def browser_login(profile: str = "", host: str = "", done: bool = False, run=subprocess.run, home=None, manual: bool = False) -> dict:
     """Sign in once, keep the session. The person signs in themselves in a visible window as the staging TEST user; the plugin types nothing and stores no password.
     Without `done`: open the login page headed with `--restore`, so closing the browser saves the cookies. With `done`: check that the session is signed in, close it (saving the state)
     and lock the saved files to the user. Never production."""
@@ -300,6 +325,9 @@ def browser_login(profile: str = "", host: str = "", done: bool = False, run=sub
     if _production_host(url):
         return {"ok": False, "text": "refusing %s: verification never signs in to production; use a staging host and a TEST user" % url}
     base = ["agent-browser", "--session", session, "--restore", session]
+    if not manual and not done:
+        ok, text = _check_one(url, session, run)     # a saved login is used by itself; otherwise the check says what the one-time setup is
+        return {"ok": ok, "text": text}
     try:
         if not done:
             run(base + ["--headed", "--ignore-https-errors", "open", url + "/account/login"], capture_output=True, text=True, timeout=90)
@@ -1728,7 +1756,7 @@ def main(argv: list) -> int:
             print("shipwright browser check " + " ".join("--host " + o for o in origins))
             return 0
         if a[:2] == ["browser", "login"]:
-            res = browser_login(_arg(a, "--profile", ""), _arg(a, "--host", ""), done="--done" in a)
+            res = browser_login(_arg(a, "--profile", ""), _arg(a, "--host", ""), done="--done" in a, manual="--manual" in a)
             print(res["text"])
             return 0 if res["ok"] else 1
         if a[:2] == ["browser", "check"]:
