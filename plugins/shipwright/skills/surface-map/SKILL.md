@@ -16,6 +16,7 @@ Input: the ticket and the triage report if any, read against main of the local r
    item they prove. No cycles. A story or task is usually one to three items.
 3. **Open questions.** Write down every question the work raises. Answer each from the code first (`answer` plus `cite`). Only what the code cannot answer
    (product intent, data you cannot see, a decision that is the human's) gets `ask_human: true`, and each of those takes a recorded default (`shipwright task default`), or `shipwright task need-human` when it is an ask-class decision.
+   **Falsify each answer.** An answer from code is a claim. Before it stands, run a second pass in a fresh context (the `claim-verify` skill, or a subagent given only the question and the cite): try to prove it wrong by opening the cited line, the callers, the history and a counter-example. An answer that does not survive becomes `ask_human: true` with a default, or is corrected; record `"checked": true` on those that survived.
    The file's exact shape (`shipwright surface check` rejects anything else with a message):
    ```json
    {"ticket": "KEY", "summary": "...",

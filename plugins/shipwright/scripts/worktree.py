@@ -1,6 +1,6 @@
 """Worktrees for the work: make one from the latest main, list them, and clean the finished ones. Stdlib only.
 
-    shipwright worktree new KEY --repo NAME [--branch B]   fetch origin, then a worktree on a new branch cut from origin/main (default branch shipwright/KEY)
+    shipwright worktree new KEY --repo NAME [--branch B] [--new]   fetch origin, refuse if the ticket already has a branch or open PR (--new overrides), record the base SHA, then a worktree on a new branch cut from origin/main (default branch shipwright/KEY)
     shipwright worktree list [--repo NAME]                 the worktrees under the worktree root, with branch, PR state and whether they have changes
     shipwright worktree clean [--repo NAME] [--yes]        show the finished ones (PR merged, or closed and pushed; no uncommitted changes); --yes removes them and their local branches
 
@@ -9,6 +9,7 @@ Only worktrees under that root are ever listed or removed, never a clone, never 
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -28,7 +29,24 @@ def _git(cwd, *args, run=subprocess.run, timeout=600):
     return run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=timeout)
 
 
-def new(repo: str, key: str, branch: str = "", run=subprocess.run) -> Path:
+def preflight(clone: Path, key: str, branch: str, run=subprocess.run) -> list:
+    """What already exists for this ticket: a local or remote branch of the same name, or a PR whose head branch or title carries the key.
+    A lookup that cannot run (no gh, no network) finds nothing and never blocks; it is one more reason to look before building."""
+    found = []
+    for ref, what in (("refs/heads/%s" % branch, "local branch"), ("refs/remotes/origin/%s" % branch, "remote branch")):
+        if _git(clone, "rev-parse", "--verify", "--quiet", ref, run=run).returncode == 0:
+            found.append("%s %s exists" % (what, branch))
+    try:
+        r = run(["gh", "pr", "list", "--search", "%s in:title" % key, "--state", "open", "--json", "number,headRefName,url"], cwd=str(clone), capture_output=True, text=True, timeout=60)
+        if r.returncode == 0 and r.stdout.strip():
+            import json
+            found += ["open PR %s (%s)" % (x["url"], x["headRefName"]) for x in json.loads(r.stdout)]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return found
+
+
+def new(repo: str, key: str, branch: str = "", run=subprocess.run, force: bool = False) -> Path:
     """A worktree of the person's own clone for this ticket, on a new branch cut from the freshly fetched origin/main (never from whatever is checked out there).
     The fetch only moves remote-tracking refs; the clone's own branch and files are not touched."""
     if not re.fullmatch(r"[A-Za-z0-9._-]+", repo or ""):
@@ -48,6 +66,9 @@ def new(repo: str, key: str, branch: str = "", run=subprocess.run) -> Path:
         raise ValueError("%s has no origin/main or origin/master after the fetch" % repo)
     path = worktree_root() / ("%s-%s" % (key, repo.lower()))
     branch = branch or "shipwright/%s" % key
+    existing = preflight(clone, key, branch, run=run)
+    if existing and not force:
+        raise ValueError("%s already has work: %s. Continue it instead of starting a second one (--new to start anyway)" % (key, "; ".join(existing)))
     if path.exists():
         raise ValueError("%s already exists: a worktree for %s was made before (continue in it, or `shipwright worktree clean`)" % (path, key))
     worktree_root().mkdir(parents=True, exist_ok=True)
@@ -55,6 +76,9 @@ def new(repo: str, key: str, branch: str = "", run=subprocess.run) -> Path:
     if r.returncode:
         raise ValueError("could not create the worktree (%s from %s): %s" % (branch, base, (r.stderr or r.stdout).strip()[:200]))
     prepare(clone, path, run=run)
+    sha = _git(path, "rev-parse", "HEAD", run=run).stdout.strip()
+    (path / ".shipwright").mkdir(exist_ok=True)
+    (path / ".shipwright" / "base.json").write_text(json.dumps({"base_ref": base, "base_sha": sha}))
     return path
 
 
@@ -141,7 +165,7 @@ def main(a: list) -> int:
     sub = a[0] if a else ""
     try:
         if sub == "new":
-            print(new(arg("--repo"), a[1] if len(a) > 1 and not a[1].startswith("--") else "", arg("--branch")))
+            print(new(arg("--repo"), a[1] if len(a) > 1 and not a[1].startswith("--") else "", arg("--branch"), force="--new" in a))
             return 0
         if sub == "list":
             rows = entries(arg("--repo"))
