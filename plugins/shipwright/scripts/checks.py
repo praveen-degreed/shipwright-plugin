@@ -198,6 +198,16 @@ def lint_playbook(pb: dict, root) -> list:
             p.append("local_env.source must start with an https URL")
         if any(w in json.dumps(le).lower() for w in ("ghp_", "xoxb-", "password=", "token=")):
             p.append("local_env must not carry a credential")
+    ds = pb.get("dev_server")
+    if ds is not None:
+        if not isinstance(ds.get("command"), list) or not ds.get("command") or not any("{port}" in str(x) for x in ds["command"]):
+            p.append("dev_server.command must be a list that carries {port}")
+        if not ds.get("ready"):
+            p.append("dev_server needs `ready` (text the log shows when it is up)")
+        if "PROXY_REWRITE_LOCAL_ORIGIN" in json.dumps(ds.get("env") or {}):
+            p.append("dev_server.env must not set PROXY_REWRITE_LOCAL_ORIGIN (it crashes the dev server on Node 26)")
+        if any(w in json.dumps(ds).lower() for w in ("ghp_", "xoxb-", "password=", "token=")):
+            p.append("dev_server must not carry a credential")
     if not pb.get("gates"):
         p.append("no gates: a playbook with nothing to run locally is not useful (say why in ci_only)")
     bv = pb.get("browser_verify") or {}

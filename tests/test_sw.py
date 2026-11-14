@@ -2368,3 +2368,98 @@ def test_an_origin_that_does_not_load_is_unreachable_not_signed_in():
     ok, text = sw._check_one("https://localhost:44330", "shipwright-staging", run)
     assert not ok and "UNREACHABLE" in text and "Not a stop" in text
     assert not any("auth" in c and "login" in c for c in run.calls)       # no login is tried on a page that did not load
+
+
+def _serve_setup(tmp_path, monkeypatch, url="https://staging.example", port_arg=()):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    sw.main(["sw", "profile", "add", "stg", "--url", url, "--user", "qa", "--default", *port_arg])
+    ds = {"command": ["node", "x.js", "serve", "--port", "{port}"], "env": {"PROXY_HOST": "{profile_url}", "PROXY_LOCAL_PORT": "{port}", "PROXY_REWRITE_LOCAL_ORIGIN": "1"},
+          "ready": "bundle generation complete", "scheme": "https", "start_port": 44330, "skip_ports": [44300], "ready_timeout": 5}
+    monkeypatch.setattr(sw, "playbook_for", lambda root: {"dev_server": ds})
+    root = tmp_path / "wt"
+    root.mkdir()
+    return root
+
+
+class _FakeProc:
+    pid = 4242
+    returncode = None
+
+    def __init__(self, died=False):
+        self.died = died
+
+    def poll(self):
+        return 1 if self.died else None
+
+
+def _fake_popen(calls, text="Application bundle generation complete.\n", died=False):
+    def popen(cmd, cwd=None, env=None, stdout=None, stderr=None, start_new_session=False):
+        calls.append({"cmd": cmd, "cwd": cwd, "env": env, "new_session": start_new_session})
+        stdout.write(text)
+        stdout.flush()
+        return _FakeProc(died)
+    return popen
+
+
+def test_serve_up_starts_the_dev_server_on_a_free_port_proxied_to_the_profile_host(tmp_path, monkeypatch):
+    root = _serve_setup(tmp_path, monkeypatch)
+    calls = []
+    busy = {44300, 44330, 44331}                                                  # a local stack, and two other dev servers
+    res = sw.serve_up(root, popen=_fake_popen(calls), in_use=lambda p: p in busy, sleep=lambda s: None)
+    assert res["ok"] and res["url"] == "https://localhost:44332" and res["port"] == 44332
+    c = calls[0]
+    assert "44332" in c["cmd"] and c["env"]["PROXY_LOCAL_PORT"] == "44332" and c["env"]["PROXY_HOST"] == "https://staging.example"
+    assert "PROXY_REWRITE_LOCAL_ORIGIN" not in c["env"] and c["new_session"] and c["cwd"] == str(root)
+    assert sw._serve_state_path(root).exists()
+
+
+def test_serve_up_never_takes_the_skipped_port_even_when_it_looks_free(tmp_path, monkeypatch):
+    root = _serve_setup(tmp_path, monkeypatch, port_arg=("--serve-port", "44300"))      # the profile asks for the local stack's port
+    res = sw.serve_up(root, popen=_fake_popen([]), in_use=lambda p: False, sleep=lambda s: None)
+    assert res["ok"] and res["port"] == 44301
+
+
+def test_serve_up_reuses_a_server_it_already_started_for_the_worktree(tmp_path, monkeypatch):
+    root = _serve_setup(tmp_path, monkeypatch)
+    calls = []
+    first = sw.serve_up(root, popen=_fake_popen(calls), in_use=lambda p: False, sleep=lambda s: None)
+    monkeypatch.setattr(sw, "_pid_alive", lambda pid: True)
+    second = sw.serve_up(root, popen=_fake_popen(calls), in_use=lambda p: p == first["port"], sleep=lambda s: None)
+    assert second["ok"] and "already serving" in second["text"] and len(calls) == 1
+
+
+def test_serve_up_refuses_a_production_host_and_a_repo_without_a_dev_server(tmp_path, monkeypatch):
+    root = _serve_setup(tmp_path, monkeypatch, url="https://www.degreed.com")
+    calls = []
+    res = sw.serve_up(root, popen=_fake_popen(calls), in_use=lambda p: False, sleep=lambda s: None)
+    assert not res["ok"] and "production" in res["text"] and not calls
+    monkeypatch.setattr(sw, "playbook_for", lambda r: {})
+    assert "no dev_server" in sw.serve_up(root)["text"]
+
+
+def test_serve_up_reports_a_dev_server_that_exits_with_the_last_log_lines(tmp_path, monkeypatch):
+    root = _serve_setup(tmp_path, monkeypatch)
+    res = sw.serve_up(root, popen=_fake_popen([], text="boom: port in use\n", died=True), in_use=lambda p: False, sleep=lambda s: None)
+    assert not res["ok"] and "exited" in res["text"] and "boom: port in use" in res["text"]
+
+
+def test_serve_stop_stops_only_the_recorded_process_group_and_forgets_it(tmp_path, monkeypatch):
+    root = _serve_setup(tmp_path, monkeypatch)
+    sw.serve_up(root, popen=_fake_popen([]), in_use=lambda p: False, sleep=lambda s: None)
+    killed = []
+    monkeypatch.setattr(sw, "_pid_alive", lambda pid: True)
+    monkeypatch.setattr(sw.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
+    assert "stopped" in sw.serve_stop(root) and killed == [(4242, 15)]
+    assert not sw._serve_state_path(root).exists() and "no dev server" in sw.serve_stop(root)
+
+
+def test_the_playbook_for_fe_workspace_declares_a_valid_dev_server_and_lint_rejects_a_bad_one(tmp_path):
+    import copy
+    pb = json.loads((Path(sw.__file__).resolve().parent.parent / "playbooks" / "fe-workspace.json").read_text())
+    ds = pb["dev_server"]
+    assert any("{port}" in x for x in ds["command"]) and ds["env"]["PROXY_LOCAL_PORT"] == "{port}" and 44300 in ds["skip_ports"]
+    bad = copy.deepcopy(pb)
+    bad["dev_server"]["env"]["PROXY_REWRITE_LOCAL_ORIGIN"] = "1"
+    bad["dev_server"]["command"] = ["node", "x.js"]
+    problems = sw.lint_playbook(bad, tmp_path)
+    assert any("PROXY_REWRITE_LOCAL_ORIGIN" in x for x in problems) and any("{port}" in x for x in problems)

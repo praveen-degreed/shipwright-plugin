@@ -12,6 +12,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright surface check FILE.json            a ticket's surfaces, work items and open questions, citations verified
     shipwright conform [--base REF]               check the branch's added lines against the repo's cited rules (an automatic gate)
     shipwright design-compare --expected F --actual B   Figma values against browser-computed values within a stated tolerance
+    shipwright serve up|status|stop   serve this worktree's branch with the repo's dev server (playbook `dev_server`) on a free port; a UI fix is checked on the branch, not on staging
     shipwright browser plan|check|login [--manual [--done]]   sign-in preflight; logs in by itself from a saved test login (agent-browser vault); `--manual` signs in by hand once
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
@@ -390,6 +391,117 @@ def browser_plan(profile: str = "") -> list:
     if p.get("serve_port"):
         out.append("https://localhost:%s" % p["serve_port"])
     return out
+
+
+def _serve_dir() -> Path:
+    return Path(os.environ.get("SHIPWRIGHT_HOME") or Path.home() / ".shipwright") / "serve"
+
+
+def _serve_state_path(root) -> Path:
+    return _serve_dir() / (re.sub(r"[^A-Za-z0-9._-]+", "_", str(Path(root).resolve())).strip("_") + ".json")
+
+
+def port_in_use(port: int) -> bool:
+    """True when something accepts connections on this port (IPv4 or IPv6 loopback)."""
+    import socket
+    for fam, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(fam, socket.SOCK_STREAM) as s:
+                s.settimeout(0.5)
+                if s.connect_ex((host, port)) == 0:
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def free_port(start: int, skip=(), in_use=port_in_use) -> int:
+    """The first port from `start` that nothing listens on and that is not in `skip`. A running local stack or another worktree's dev server keeps its port."""
+    for p in range(start, start + 60):
+        if p not in skip and not in_use(p):
+            return p
+    raise RuntimeError("no free port from %d to %d" % (start, start + 59))
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def serve_status(root, in_use=port_in_use) -> dict:
+    """The dev server this plugin started for this worktree, if it is still up: {url, port, pid, log} or {}."""
+    try:
+        st = json.loads(_serve_state_path(root).read_text())
+    except (OSError, ValueError):
+        return {}
+    return st if _pid_alive(int(st.get("pid") or 0)) and in_use(int(st.get("port") or 0)) else {}
+
+
+def serve_up(root, profile: str = "", popen=subprocess.Popen, in_use=port_in_use, sleep=time.sleep) -> dict:
+    """Serve the worktree's branch with the repo's own dev server (playbook `dev_server`), on a free port, proxied to the profile's host. Reuses one this plugin already started for the worktree.
+    Waits until the log shows the playbook's ready text. Returns {ok, url, port, pid, log, text}. Never production; never reads a credential."""
+    ds = (playbook_for(root) or {}).get("dev_server")
+    if not ds:
+        return {"ok": False, "text": "this repo's playbook has no dev_server entry: serve the branch with the repo's own documented command"}
+    cur = serve_status(root, in_use)
+    if cur:
+        return dict(cur, ok=True, text="already serving %s (pid %s)" % (cur["url"], cur["pid"]))
+    p = _profile_row(profile)
+    host = ((p or {}).get("url") or "").rstrip("/")
+    if not host:
+        return {"ok": False, "text": "no profile: shipwright profile add NAME --url https://staging.degreed.com --user NAME"}
+    if _production_host(host):
+        return {"ok": False, "text": "refusing to proxy a dev server to a production host (%s)" % host}
+    port = free_port(int((p or {}).get("serve_port") or ds.get("start_port") or 44330), tuple(ds.get("skip_ports") or ()), in_use)
+    sub = {"port": str(port), "profile_url": host}
+    cmd = [re.sub(r"\{(\w+)\}", lambda m: sub.get(m.group(1), m.group(0)), x) for x in ds["command"]]
+    env = gate_env(root)                          # the Node the repo pins, the repo's own .bin on PATH
+    env.update({k: re.sub(r"\{(\w+)\}", lambda m: sub.get(m.group(1), m.group(0)), v) for k, v in (ds.get("env") or {}).items()})
+    for bad in ("PROXY_REWRITE_LOCAL_ORIGIN",):
+        env.pop(bad, None)
+    _serve_dir().mkdir(parents=True, exist_ok=True)
+    log = _serve_dir() / (_serve_state_path(root).stem + ".log")
+    import shutil
+    if shutil.which("caffeinate"):
+        cmd = ["caffeinate", "-i"] + cmd              # a sleeping Mac kills a long build
+    fh = open(log, "w")
+    proc = popen(cmd, cwd=str(root), env=env, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+    ready, deadline = ds.get("ready") or "", time.time() + int(ds.get("ready_timeout") or 600)
+    while time.time() < deadline:
+        text = log.read_text(errors="replace") if log.exists() else ""
+        if ready and re.search(ready, text, re.I):
+            url = "%s://localhost:%d" % (ds.get("scheme") or "https", port)
+            st = {"url": url, "port": port, "pid": proc.pid, "log": str(log), "root": str(Path(root).resolve())}
+            _serve_state_path(root).write_text(json.dumps(st))
+            return dict(st, ok=True, text="serving %s (pid %d, log %s)" % (url, proc.pid, log))
+        if proc.poll() is not None:
+            return {"ok": False, "text": "the dev server exited (code %s) before it was ready; last log lines:\n%s" % (proc.returncode, "\n".join(text.splitlines()[-8:]))}
+        sleep(2)
+    try:
+        os.killpg(proc.pid, 15)
+    except OSError:
+        pass
+    return {"ok": False, "text": "the dev server was not ready after %ss (log %s)" % (ds.get("ready_timeout") or 600, log)}
+
+
+def serve_stop(root) -> str:
+    """Stop only the dev server this plugin recorded for this worktree (its process group), then forget it."""
+    path = _serve_state_path(root)
+    try:
+        st = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return "no dev server recorded for this worktree"
+    pid = int(st.get("pid") or 0)
+    if pid and _pid_alive(pid):
+        try:
+            os.killpg(pid, 15)
+        except OSError:
+            os.kill(pid, 15)
+    path.unlink(missing_ok=True)
+    return "stopped %s (pid %s)" % (st.get("url"), pid)
 
 
 def _args(args: list, flag: str) -> list:
@@ -1791,9 +1903,27 @@ def main(argv: list) -> int:
             if not origins:
                 print("no profile: shipwright profile add NAME --url https://staging.degreed.com --user NAME [--serve-port N]")
                 return 1
+            here = _git_toplevel(Path.cwd())
+            srv = serve_status(here)
+            if srv and srv["url"] not in origins:
+                origins.append(srv["url"])            # the branch this plugin is serving here
+            elif not srv and (playbook_for(here) or {}).get("dev_server"):
+                print("the branch is not served yet: shipwright serve up   (a UI fix is checked on the branch, not on staging)")
             print("\n".join(origins))
             print("shipwright browser check " + " ".join("--host " + o for o in origins))
             return 0
+        if a[:1] == ["serve"] and len(a) >= 2 and a[1] in ("up", "status", "stop"):
+            here = _git_toplevel(Path.cwd())
+            if a[1] == "stop":
+                print(serve_stop(here))
+                return 0
+            if a[1] == "status":
+                s = serve_status(here)
+                print("serving %s (pid %s, log %s)" % (s["url"], s["pid"], s["log"]) if s else "not serving")
+                return 0 if s else 1
+            res = serve_up(here, _arg(a, "--profile", ""))
+            print(res["text"])
+            return 0 if res["ok"] else 1
         if a[:2] == ["browser", "login"]:
             res = browser_login(_arg(a, "--profile", ""), _arg(a, "--host", ""), done="--done" in a, manual="--manual" in a)
             print(res["text"])
