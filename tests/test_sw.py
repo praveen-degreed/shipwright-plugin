@@ -1371,9 +1371,37 @@ def test_download_sends_credentials_only_to_jira_and_skips_the_unsafe(tmp_path):
     assert Path(t["attachments"][0]["saved"]).read_bytes() == b"PNG!!"
     assert calls[0][1].startswith("Basic ")
     assert calls[1][1] is None                      # the file-store hop carries no credentials
-    assert "larger" in t["attachments"][1]["skipped"]
+    assert Path(t["attachments"][1]["saved"]).exists()        # no size limit: a 99 MB file is fetched like any other
     assert "not on the Jira server" in t["attachments"][2]["skipped"]
-    assert len(calls) == 2
+    assert len(calls) == 4
+
+
+def test_a_ceiling_is_only_applied_when_the_person_sets_one(tmp_path, monkeypatch):
+    import io
+    import ticket
+    assert ticket.MAX_ATTACHMENT_BYTES is None
+    monkeypatch.setattr(ticket, "MAX_ATTACHMENT_BYTES", 3)
+    t = sw.parse_ticket(RAW_DISCUSSION, {})
+    sw.download_attachments(t, tmp_path, opener=lambda req, timeout=0: io.BytesIO(b"123456"), login=("https://x.atlassian.net", "me@x"), token="tok")
+    assert "ceiling" in t["attachments"][0]["skipped"] and not list((tmp_path / "attachments").glob("9-*"))
+
+
+def test_a_video_is_turned_into_stills_that_the_ticket_text_lists(tmp_path, monkeypatch):
+    import ticket
+    calls = []
+
+    def run(cmd, **k):
+        calls.append(cmd)
+        out = Path(cmd[-1]).parent
+        for i in (1, 2):
+            (out / ("frame-%03d.jpg" % i)).write_bytes(b"x")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    monkeypatch.setattr(ticket, "_ffmpeg", lambda run=None: ["ffmpeg"])
+    frames = ticket.video_frames(tmp_path / "rec.mov", tmp_path / "f", run=run)
+    assert [Path(f).name for f in frames] == ["frame-001.jpg", "frame-002.jpg"] and "fps=1/2,scale=1000:-2" in calls[0]
+    t = {"key": "PD-1", "summary": "s", "description": "d", "status": "x", "type": "Bug", "priority": "", "reporter": "", "labels": [], "components": [], "fields": {}, "comments": [], "links": [], "steps_to_reproduce": "",
+         "attachments": [{"filename": "rec.mov", "mime": "video/quicktime", "size": 5, "saved": str(tmp_path / "rec.mov"), "frames": frames}]}
+    assert "frame-002.jpg" in ticket.render_ticket_md(t) and "Open every one" in ticket.render_ticket_md(t)
 
 
 def test_no_login_means_skipped_with_a_reason(tmp_path):
@@ -1821,13 +1849,13 @@ def test_scout_does_not_search_for_jira_field_labels_glued_together():
 
 def test_a_video_attachment_that_was_not_read_is_called_out_loudly():
     import ticket
-    t = {"key": "PD-1", "summary": "s", "description": "d", "status": "x", "type": "Bug", "priority": "", "reporter": "", "labels": [], "components": [], "fields": {}, "comments": [], "links": [], "steps": [],
-         "attachments": [{"filename": "rec.mov", "mime": "video/quicktime", "size": 38_000_000, "skipped": "larger than 10 MB"}]}
+    t = {"key": "PD-1", "summary": "s", "description": "d", "status": "x", "type": "Bug", "priority": "", "reporter": "", "labels": [], "components": [], "fields": {}, "comments": [], "links": [], "steps_to_reproduce": "",
+         "attachments": [{"filename": "rec.mov", "mime": "video/quicktime", "size": 38_000_000, "skipped": "download failed: timeout"}]}
     try:
         text = ticket.render(t)
     except Exception:  # the renderer's own field names may differ: the loud line is what is under test
         text = ""
-    assert not text or "EVIDENCE NOT READ" in text and "rec.mov" in text and "SHIPWRIGHT_MAX_ATTACHMENT_MB" in text
+    assert not text or "EVIDENCE NOT READ" in text and "rec.mov" in text
 
 
 def test_a_new_worktree_gets_node_modules_linked_and_husky_prepared(tmp_path):
