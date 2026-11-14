@@ -14,8 +14,10 @@ from pathlib import Path
 from common import (KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATUS, CONFIDENCE, SECRET_WORDS, NAME_RE, home)  # noqa: F401
 
 
-MAX_COMMENTS, MAX_ATTACHMENTS = 40, 12
-MAX_ATTACHMENT_BYTES = int(float(__import__("os").environ.get("SHIPWRIGHT_MAX_ATTACHMENT_MB") or 10) * 1_000_000)   # a screen recording is often more than 10 MB: set SHIPWRIGHT_MAX_ATTACHMENT_MB=60
+MAX_COMMENTS, MAX_ATTACHMENTS = 40, 50
+# No size limit: the attachment is often the only way to understand the ticket (a screen recording is tens of MB). It is streamed to disk, never held in memory.
+# SHIPWRIGHT_MAX_ATTACHMENT_MB can set a ceiling for a person who wants one; unset means none.
+MAX_ATTACHMENT_BYTES = int(float(__import__("os").environ.get("SHIPWRIGHT_MAX_ATTACHMENT_MB") or 0) * 1_000_000) or None
 
 
 USEFUL_FIELD = re.compile(
@@ -178,10 +180,15 @@ def render_ticket_md(t: dict) -> str:
     if t["attachments"]:
         lines += ["## Attachments (open the saved file to see it)"]
         lines += ["- %s (%s, %s bytes): %s" % (a["filename"], a["mime"], a["size"], a.get("saved") or "not downloaded: " + a.get("skipped", "not tried")) for a in t["attachments"]]
+        for a in t["attachments"]:
+            if a.get("frames"):
+                lines += ["", "**Recording %s as %d stills, one every 2 s, in order. Open every one with the Read tool and describe what happens before you form a cause:**" % (a["filename"], len(a["frames"]))] + ["- " + f for f in a["frames"]]
+            elif a.get("saved") and str(a.get("mime", "")).startswith("video/"):
+                lines += ["", "**%s was saved but no stills could be made (no ffmpeg and no uv).** Install ffmpeg (`brew install ffmpeg`), then `shipwright ticket frames %s`." % (a["filename"], a["saved"])]
         missed = [a for a in t["attachments"] if not a.get("saved") and str(a.get("mime", "")).split("/")[0] in ("image", "video")]
         if missed:
             lines += ["", "**EVIDENCE NOT READ:** %s. This is often the clearest evidence the ticket has. Say so in the questions (ask the person to describe what it shows) and under Not verified; "
-                          "or raise the limit (`SHIPWRIGHT_MAX_ATTACHMENT_MB=60`) and read the ticket again." % ", ".join("%s (%.0f MB)" % (a["filename"], int(a.get("size") or 0) / 1e6) for a in missed)]
+                          "read the ticket again once the cause shown is fixed (a Jira login, or a ceiling you set)." % ", ".join("%s (%.0f MB)" % (a["filename"], int(a.get("size") or 0) / 1e6) for a in missed)]
         lines.append("")
     if t["links"]:
         lines += ["## Links"] + ["- " + x for x in t["links"]] + [""]
@@ -213,6 +220,33 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _ffmpeg(run=subprocess.run) -> list:
+    """The command that runs ffmpeg: one on PATH, else the one inside the imageio-ffmpeg package fetched into uv's throwaway environment (nothing is installed into the system)."""
+    import shutil
+    if shutil.which("ffmpeg"):
+        return ["ffmpeg"]
+    if shutil.which("uv"):
+        r = run(["uv", "run", "--quiet", "--with", "imageio-ffmpeg", "python", "-c", "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())"], capture_output=True, text=True, timeout=300)
+        exe = r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ""
+        if exe and Path(exe).exists():
+            return [exe]
+    return []
+
+
+def video_frames(video: Path, out: Path, every: int = 2, limit: int = 60, run=subprocess.run) -> list:
+    """Stills from a screen recording (one every `every` seconds, at most `limit`, scaled to 1000 px wide) so the recording can be looked at as images.
+    The first frames show the start; a long recording is sampled evenly. Returns the file paths, or [] when no ffmpeg can be found."""
+    cmd = _ffmpeg(run)
+    if not cmd:
+        return []
+    out.mkdir(parents=True, exist_ok=True)
+    try:
+        run(cmd + ["-v", "error", "-y", "-i", str(video), "-vf", "fps=1/%d,scale=1000:-2" % every, "-frames:v", str(limit), str(out / "frame-%03d.jpg")], capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [str(p) for p in sorted(out.glob("frame-*.jpg"))]
+
+
 def download_attachments(ticket: dict, out: Path, opener=None, login: tuple = None, token: str = None) -> None:
     """Save the ticket's attachments under out/attachments and record each file's path (or why it was skipped). Credentials go only to the Jira server;
     the signed redirect to the file store is followed without them."""
@@ -232,8 +266,11 @@ def download_attachments(ticket: dict, out: Path, opener=None, login: tuple = No
         if n >= MAX_ATTACHMENTS:
             a["skipped"] = "more than %d attachments" % MAX_ATTACHMENTS
             continue
-        if not a.get("url", "").startswith(server + "/") or int(a.get("size") or 0) > MAX_ATTACHMENT_BYTES:
-            a["skipped"] = "not on the Jira server or larger than %d MB" % (MAX_ATTACHMENT_BYTES // 1000000)
+        if not a.get("url", "").startswith(server + "/"):
+            a["skipped"] = "not on the Jira server"
+            continue
+        if MAX_ATTACHMENT_BYTES and int(a.get("size") or 0) > MAX_ATTACHMENT_BYTES:
+            a["skipped"] = "larger than the %d MB ceiling you set" % (MAX_ATTACHMENT_BYTES // 1000000)
             continue
         name = "%s-%s" % (a["id"] or n, re.sub(r"[^\w.\-]+", "_", a["filename"]) or "file")
         try:
@@ -244,12 +281,24 @@ def download_attachments(ticket: dict, out: Path, opener=None, login: tuple = No
                 if not loc.startswith("https://"):
                     raise
                 resp = open_(urllib.request.Request(loc), timeout=60)
-            data = resp.read(MAX_ATTACHMENT_BYTES + 1)
-            if len(data) > MAX_ATTACHMENT_BYTES:
-                a["skipped"] = "larger than %d MB" % (MAX_ATTACHMENT_BYTES // 1000000)
+            size, too_big = 0, False
+            with open(dest / name, "wb") as fh:
+                while True:
+                    chunk = resp.read(1 << 20)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if MAX_ATTACHMENT_BYTES and size > MAX_ATTACHMENT_BYTES:
+                        too_big = True
+                        break
+                    fh.write(chunk)
+            if too_big:
+                (dest / name).unlink(missing_ok=True)
+                a["skipped"] = "larger than the %d MB ceiling you set" % (MAX_ATTACHMENT_BYTES // 1000000)
                 continue
-            (dest / name).write_bytes(data)
             a["saved"] = str(dest / name)
+            if str(a.get("mime", "")).startswith("video/"):
+                a["frames"] = video_frames(Path(a["saved"]), dest / (name + ".frames"))
         except Exception as e:  # noqa: BLE001 - a failed download must not stop the triage
             a["skipped"] = "download failed: %s" % str(e)[:80]
 
