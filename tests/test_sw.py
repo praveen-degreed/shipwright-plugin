@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -2516,3 +2517,14 @@ def test_browser_ready_retries_an_origin_that_was_still_starting_once(tmp_path, 
             return r
     res = sw.browser_ready(root, run=Starting(), serve=False, sleep=lambda s: None)
     assert res["ready"] and res["origins"][0]["status"] == "ready"
+
+
+def test_stage_rules_are_in_the_skills_and_reviewers_differ_from_the_implementer():
+    root = Path(__file__).resolve().parent.parent / "plugins" / "shipwright"
+    txt = lambda f: (root / f).read_text()
+    assert "Falsify each answer" in txt("skills/surface-map/SKILL.md")
+    assert "One section per layer" in txt("skills/plan/SKILL.md")
+    assert "confidence" in txt("agents/independent-reviewer.md") and "70" in txt("agents/independent-reviewer.md")
+    assert "fake-device-for-media-stream" in txt("skills/browser-verify/SKILL.md")
+    model = lambda f: re.search(r"^model: (\w+)", txt(f), re.M).group(1)
+    assert model("agents/independent-reviewer.md") != model("agents/implementer.md")

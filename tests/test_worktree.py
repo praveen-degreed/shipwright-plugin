@@ -47,7 +47,7 @@ def test_new_cuts_a_worktree_from_the_freshly_fetched_main_and_leaves_the_clone_
     assert path == repos / "worktrees" / "PD-7-repo" and (path / "newer.txt").read_text() == "two"
     assert git(path, "branch", "--show-current") == "shipwright/PD-7"
     assert git(clone, "branch", "--show-current") == "my-own-feature" and not (clone / "newer.txt").exists()
-    with pytest.raises(ValueError, match="already exists"):
+    with pytest.raises(ValueError, match="already has work"):
         wt.new("Repo", "PD-7")
     with pytest.raises(ValueError):
         wt.new("../evil", "PD-7")
@@ -104,3 +104,29 @@ def test_new_fetches_only_main_so_a_stale_lock_on_another_remote_ref_does_not_st
     assert subprocess.run(["git", "fetch", "-q", "origin"], cwd=clone, capture_output=True).returncode != 0   # a full fetch fails, as it did for the person
     path = wt.new("Repo", "PD-9")
     assert (path / "n.txt").read_text() == "n"
+
+
+def test_new_records_the_base_sha(world):
+    import json
+    _o, _r, clone = world
+    path = wt.new("Repo", "PD-8")
+    rec = json.loads((path / ".shipwright" / "base.json").read_text())
+    assert rec["base_ref"] == "origin/main" and rec["base_sha"] == git(path, "rev-parse", "HEAD")
+
+
+def test_new_refuses_when_the_ticket_already_has_an_open_pr_and_new_overrides(world):
+    def gh_pr(cmd, **k):
+        if cmd[0] == "gh":
+            return subprocess.CompletedProcess(cmd, 0, stdout='[{"number":1,"headRefName":"other","url":"https://x/pr/1"}]', stderr="")
+        return subprocess.run(cmd, **k)
+    with pytest.raises(ValueError, match="open PR https://x/pr/1"):
+        wt.new("Repo", "PD-9", run=gh_pr)
+    assert wt.new("Repo", "PD-9", run=gh_pr, force=True).exists()
+
+
+def test_a_gh_that_cannot_run_never_blocks_a_new_worktree(world):
+    def no_gh(cmd, **k):
+        if cmd[0] == "gh":
+            raise OSError("no gh")
+        return subprocess.run(cmd, **k)
+    assert wt.new("Repo", "PD-10", run=no_gh).exists()

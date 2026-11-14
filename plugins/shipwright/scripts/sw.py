@@ -7,7 +7,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright worktree new KEY --repo NAME | list | clean [--yes]   a worktree from the latest main for the work, and removing the finished ones (merged PR, no changes)
     shipwright stack where|ls|status|up|down|rm       a full local environment through the team's local-stack tool (SHIPWRIGHT_LOCAL_STACK) (needs a named human; shared remote database)
-    shipwright task init [--ui]|triage|approve|repro-test|gates|integrity|review|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|default|need-human|handoff|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui]|triage|approve|repro-test|gates|integrity|review|title-check|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|default|need-human|handoff|done|pr|show   per-worktree task state the hooks enforce
     shipwright pack check|status PACK.json         a cited repo knowledge pack (symbols verified near the cited line); status shows staleness
     shipwright surface check FILE.json            a ticket's surfaces, work items and open questions, citations verified
     shipwright conform [--base REF]               check the branch's added lines against the repo's cited rules (an automatic gate)
@@ -855,6 +855,10 @@ def _task_cmd(a: list) -> int:
             t["playbook"] = pb["repo"]
             t["local_env"] = bool(pb.get("local_env"))
             t["pr_title_pattern"] = pb.get("pr_title_pattern", "")
+        try:
+            t["base"] = json.loads((Path(_git_toplevel(Path.cwd()) or Path.cwd()) / ".shipwright" / "base.json").read_text())
+        except (OSError, ValueError):
+            pass
             t["repo_review_skills"] = repo_review_skills(pb, Path.cwd())
         ts.save(Path.cwd(), t)
         print("task %s (%s) started in %s; scope %s; gates %s%s; end-to-end verification: %s" % (a[2], kind, Path.cwd(), scope or "any", sorted(gates) or "none", "; playbook %s" % pb["repo"] if pb else "; no playbook for this repo", ts.verify_mode(t) or "not required"))
@@ -937,6 +941,13 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
                 ts.save(root, t)
                 raise ValueError("the test passes before any fix, so it does not show the bug: the diagnosis or the test is wrong; back to triage")
         t["repro_test"] = a[2]
+    elif sub == "title-check":
+        title = _arg(a, "--title") or (a[2] if len(a) > 2 else "")
+        if not title.startswith(t["ticket"]):
+            raise ValueError("the title must start with the ticket key, e.g. '%s: ...'" % t["ticket"])
+        if t.get("pr_title_pattern") and not re.search(t["pr_title_pattern"], title):
+            raise ValueError("the title %r does not match this repo's PR title rule %s" % (title, t["pr_title_pattern"]))
+        print("title ok: %s" % title)
     elif sub == "fix-round":
         issue = _arg(a, "--issue")
         if not issue:
@@ -2043,6 +2054,16 @@ def main(argv: list) -> int:
                 for x in problems:
                     print("  - " + x, file=sys.stderr)
                 return 1
+            if a[0] == "surface":
+                shas = {}
+                for sf in doc.get("surfaces", []):
+                    rp = roots.get(sf.get("repo", ""))
+                    if rp and sf.get("repo") not in shas:
+                        h = subprocess.run(["git", "-C", rp, "rev-parse", "HEAD"], capture_output=True, text=True)
+                        if h.returncode == 0:
+                            shas[sf["repo"]] = h.stdout.strip()
+                doc["commits"] = shas
+                Path(a[2]).write_text(json.dumps(doc, indent=2))
             print("accepted: %s" % (doc.get("area") or doc.get("ticket")))
             return 0
         if a[:2] == ["playbook", "check"] and len(a) >= 3:
