@@ -241,6 +241,41 @@ def vault_profiles(run=subprocess.run) -> list:
     return [ln.split()[0] for ln in out.splitlines() if ln.startswith("  ") and ln.split()]
 
 
+TWO_STEP_SUBMIT = "#continueBtn"   # the Degreed login button is `type="button"`, which agent-browser's default submit selectors (type=submit) miss
+
+
+def vault_username(name: str, run=subprocess.run) -> str:
+    """The username saved with a vault profile (second word of its `auth list` line). A username is not a secret; the password is never read."""
+    try:
+        out = run(["agent-browser", "auth", "list"], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    for ln in out.splitlines():
+        w = ln.split()
+        if ln.startswith("  ") and len(w) > 1 and w[0] == name:
+            return w[1]
+    return ""
+
+
+def _two_step_prelude(base: list, url: str, user: str, run) -> bool:
+    """Some login pages ask for the username, then Continue, and only then show the password box (staging does). `auth login` waits for both boxes at once and times out there.
+    If the page shows a username box and a Continue button but no password box, fill the username (not a secret) and press Continue, so the password box is on the page when
+    `auth login --no-navigate` runs. Returns True when it did this."""
+    if not user:
+        return False
+    run(base + ["open", url + "/account/login"], capture_output=True, text=True, timeout=90)
+    run(base + ["wait", "4000"], capture_output=True, text=True, timeout=30)
+    snap = run(base + ["snapshot", "-i"], capture_output=True, text=True, timeout=30).stdout
+    boxes = re.findall(r'textbox "([^"]+)".*?ref=(e\d+)', snap)
+    cont = re.search(r'button "(?:Continue|Next)".*?ref=(e\d+)', snap)
+    if not boxes or not cont or any("password" in label.lower() for label, _ in boxes):
+        return False
+    run(base + ["fill", "@" + boxes[0][1], user], capture_output=True, text=True, timeout=30)
+    run(base + ["click", "@" + cont.group(1)], capture_output=True, text=True, timeout=30)
+    run(base + ["wait", "4000"], capture_output=True, text=True, timeout=30)
+    return True
+
+
 VAULT_SETUP = ("one-time setup by a person, once, with the staging TEST user (the password goes straight into agent-browser's vault; the model never sees it):\n"
                "  agent-browser auth save %(name)s --url %(url)s/account/login --username TEST_USER --password-stdin\n"
                "after that every run logs in by itself, and again whenever the session expires")
@@ -256,7 +291,8 @@ def _check_one(url: str, session: str, run, auto: bool = True) -> tuple:
         return False, "could not run agent-browser (%s): install it, or record every browser criterion unverified" % type(e).__name__
     if ("/account/login" in landed[0] or not landed[0]) and auto and not _production_host(url) and session in vault_profiles(run):
         try:        # a login saved in the vault: sign in by itself, no person involved
-            run(base + ["auth", "login", session, "--url", url + "/account/login"], capture_output=True, text=True, timeout=120)
+            two = _two_step_prelude(base, url, vault_username(session, run), run)   # username, Continue, then the password box
+            run(base + ["auth", "login", session, "--url", url + "/account/login"] + (["--no-navigate", "--submit-selector", TWO_STEP_SUBMIT] if two else []), capture_output=True, text=True, timeout=120)
             run(base + ["open", url + "/me"], capture_output=True, text=True, timeout=90)
             landed = run(base + ["get", "url"], capture_output=True, text=True, timeout=30).stdout.strip().splitlines()[-1:] or [""]
         except (OSError, subprocess.SubprocessError):

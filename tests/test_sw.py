@@ -2274,8 +2274,8 @@ def test_the_browser_agents_start_agent_browser_with_the_restore_key():
 class _VaultRunner:
     """A fake agent-browser: signed out until `auth login` runs (if the vault has the profile and the login works)."""
 
-    def __init__(self, vault=("shipwright-staging",), login_works=True):
-        self.calls, self.vault, self.login_works, self.in_ = [], vault, login_works, False
+    def __init__(self, vault=("shipwright-staging",), login_works=True, snap=""):
+        self.calls, self.vault, self.login_works, self.in_, self.snap = [], vault, login_works, False, snap
 
     def __call__(self, cmd, **kw):
         self.calls.append(cmd)
@@ -2289,6 +2289,8 @@ class _VaultRunner:
             r.stdout = "Auth profiles:\n" + "".join("  %s test-user https://staging.degreed.com/account/login\n" % n for n in self.vault) if self.vault else "No auth profiles saved\n"
         elif "auth" in cmd and "login" in cmd:
             self.in_ = self.login_works
+        elif "snapshot" in cmd:
+            r.stdout = self.snap
         elif "get" in cmd:
             r.stdout = "https://staging.degreed.com/me" if self.in_ else "https://staging.degreed.com/account/login?ReturnUrl=/me"
         return r
@@ -2330,3 +2332,26 @@ def test_browser_login_is_automatic_by_default_and_manual_only_on_request(tmp_pa
     assert res["ok"] and not any("--headed" in c for c in run.calls)       # no window, no person
     run2 = _VaultRunner(vault=())
     assert not sw.browser_login(host="https://staging.degreed.com", run=run2)["ok"] and not any("--headed" in c for c in run2.calls)
+
+
+_TWO_STEP = ('- textbox "What is your email or username?" [required, ref=e6]\n- button "Continue" [ref=e8]\n- textbox [ref=e5]\n')
+_ONE_STEP = ('- textbox "Email" [required, ref=e1]\n- textbox "Password" [required, ref=e2]\n- button "Continue" [ref=e3]\n')
+
+
+def test_a_two_step_login_page_gets_the_username_and_continue_before_the_vault_login():
+    run = _VaultRunner(snap=_TWO_STEP)
+    ok, _ = sw._check_one("https://staging.degreed.com", "shipwright-staging", run)
+    assert ok
+    cmds = [" ".join(c) for c in run.calls]
+    fill = next(i for i, c in enumerate(cmds) if " fill " in c)
+    click = next(i for i, c in enumerate(cmds) if " click " in c)
+    login = next(i for i, c in enumerate(cmds) if " auth login " in c)
+    assert fill < click < login and cmds[fill].endswith("@e6 test-user") and cmds[click].endswith("@e8")
+    assert "--no-navigate" in run.calls[login] and run.calls[login][-2:] == ["--submit-selector", "#continueBtn"] and "password" not in " ".join(cmds[fill:click + 1]).lower()
+
+
+def test_a_one_step_login_page_goes_straight_to_the_vault_login():
+    run = _VaultRunner(snap=_ONE_STEP)
+    ok, _ = sw._check_one("https://staging.degreed.com", "shipwright-staging", run)
+    assert ok and not any(" fill " in " ".join(c) or " click " in " ".join(c) for c in run.calls)
+    assert "--no-navigate" not in next(c for c in run.calls if "auth" in c and "login" in c)
