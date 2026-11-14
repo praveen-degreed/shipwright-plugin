@@ -551,6 +551,16 @@
    "inferred": true
   }
  ],
+ "dev_server": {
+  "command": ["node", "node_modules/nx/dist/bin/nx.js", "serve", "app-lxp", "--port", "{port}", "--no-tui"],
+  "env": {"PROXY_HOST": "{profile_url}", "PROXY_LOCAL_PORT": "{port}"},
+  "ready": "bundle generation complete",
+  "scheme": "https",
+  "start_port": 44330,
+  "skip_ports": [44300],
+  "ready_timeout": 600,
+  "note": "The classic login page loads its scripts from PROXY_LOCAL_PORT (default 44300), so the port the proxy is told must be the port served. PROXY_REWRITE_LOCAL_ORIGIN=1 crashes the dev server on Node 26: never set it."
+ },
  "local_env": {
   "provider": "local-stack",
   "up": "python3 -I tools/local-stack/stack.py up <task> [--dotnet <ref>] [--fe <ref>] [--py <ref>] [--db dev|staging]",
