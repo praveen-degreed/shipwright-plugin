@@ -611,6 +611,11 @@ def node_bin_for(root, nvm_dir=None):
     return str(have[same[-1]]) if same else None
 
 
+def _gate_ok(g) -> bool:
+    import taskstate
+    return taskstate.gate_ok(g)
+
+
 def _failed_ids(text: str) -> list:
     return sorted(set(re.findall(r"^FAILED (\S+)", text or "", re.M)))
 
@@ -1355,7 +1360,7 @@ def final_handoff(t: dict, day: str) -> str:
     out += ["", "**Needs you**"] + (needs or ["- nothing"])
     out += ["", "**Verified**"]
     gates = t.get("gates") or {}
-    out += ["- gates: " + (", ".join("%s %s" % (n, ("pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if ts.gate_ok(g) else "FAIL"))) for n, g in sorted(gates.items())) or "none run")]
+    out += ["- gates: " + (", ".join("%s %s" % (n, ("pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if _gate_ok(g) else "FAIL"))) for n, g in sorted(gates.items())) or "none run")]
     ok = [(k, v) for k, v in sorted(checks.items()) if (v or {}).get("result") in ("pass", "fail")]
     out += ["- criteria: " + (", ".join("AC%s %s on %s" % (k, v["result"], v.get("env", "?")) for k, v in ok) or "none checked end to end")]
     rv = {k: (t.get(k) or {}).get("verdict", "") for k in ("claim_check", "plan_review", "review", "ux_review")}
@@ -1369,7 +1374,7 @@ def final_handoff(t: dict, day: str) -> str:
 def pr_body(t: dict) -> str:
     c = t.get("criteria") or {}
     lines = ["Ticket: %s" % t["ticket"], "", "## Acceptance criteria (approved by %s)" % c.get("approved_by", "?"), c.get("text", ""), "", "## Gates"]
-    lines += ["- %s: %s" % (n, "pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) also on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if ts.gate_ok(g) else "FAIL")) for n, g in sorted((t.get("gates") or {}).items())] or ["- none configured"]
+    lines += ["- %s: %s" % (n, "pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) also on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if _gate_ok(g) else "FAIL")) for n, g in sorted((t.get("gates") or {}).items())] or ["- none configured"]
     lines += ["", "## Review", "- independent review: %s" % (t.get("review") or {}).get("verdict", "none")]
     if t.get("repro_test"):
         lines += ["", "## Failing test first", "- %s" % t["repro_test"]]
@@ -1406,7 +1411,7 @@ def evidence_block(t: dict, sha: str) -> str:
         lines += ["", "**Not verified**"] + ["- AC%s: %s" % (k, v.get("evidence", "")) for k, v in sorted(checks.items()) if v.get("result") == "unverified"] if any(v.get("result") == "unverified" for v in checks.values()) else []
     gates = t.get("gates") or {}
     if gates:
-        lines += ["", "**Gates**"] + ["- %s: %s" % (n, ("pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if ts.gate_ok(g) else "FAIL"))) for n, g in sorted(gates.items())]
+        lines += ["", "**Gates**"] + ["- %s: %s" % (n, ("pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if _gate_ok(g) else "FAIL"))) for n, g in sorted(gates.items())]
     br = t.get("blast_radius") or {}
     if br.get("file"):
         lines += ["", "**Blast radius:** safety fact proven to level %s%s" % (br.get("level"), " (UNPROVEN: needs a human look)" if br.get("unproven") else "")]

@@ -58,3 +58,14 @@ def test_not_applicable_without_pytest_failures(tmp_path):
     sw = load("sw")
     assert sw.baseline_check(tmp_path, "origin/main", "make test", "boom", {}) is None
     assert sw.baseline_check(tmp_path, "origin/main", "pytest -q", "no failed lines here", {}) is None
+
+
+def test_pr_body_handoff_and_evidence_show_a_baseline_gate_as_a_pass_with_a_note():
+    sw, ts = load("sw"), load("taskstate")
+    t = ts.new_task("PD-1", "bug", [], {})
+    t["gates"] = {"unit-tests": {"cmd": "pytest", "exit": 1, "baseline": {"ok": True, "base": "origin/main", "failures": ["a::b"], "also_failing_on_base": ["a::b"]}},
+                  "conformance": {"cmd": "x", "exit": 1}}
+    assert "unit-tests pass (baseline: 1 pre-existing failure(s)" in sw.evidence_block(t, "abc1234") or "unit-tests: pass (baseline" in sw.evidence_block(t, "abc1234")
+    assert "conformance FAIL" in sw.evidence_block(t, "abc1234") or "conformance: FAIL" in sw.evidence_block(t, "abc1234")
+    assert "pass (baseline" in sw.pr_body(t) and "conformance: FAIL" in sw.pr_body(t)
+    assert "pass (baseline" in sw.final_handoff(t, "2026-11-15")
