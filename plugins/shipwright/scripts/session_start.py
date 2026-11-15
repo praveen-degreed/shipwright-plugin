@@ -20,12 +20,23 @@ def lessons() -> str:
         return ""
 
 
+SETUP_HINT = ("Shipwright has not been set up on this machine yet. Tell the person once, in one line, that `/shipwright:setup` checks the machine and "
+              "walks them through the few one-time steps (logins, test user); do not start it unasked and do not repeat this.")
+
+
+def needs_setup() -> bool:
+    home = os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")
+    return not os.path.exists(os.path.join(home, ".setup-done"))
+
+
 def decide(event: dict):
     try:
         _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
     except taskstate.TaskStateError as e:
         return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": taskstate.state_warning(e)}}
     if not t or t.get("status") != "active":
+        if needs_setup():
+            return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": SETUP_HINT}}
         return None
     ph, nxt = taskstate.phase(t)
     text = "Shipwright task %s (%s) is in the %s phase; scope %s. Next: %s" % (t.get("ticket"), t.get("kind"), ph, t.get("scope") or "not set yet", nxt)

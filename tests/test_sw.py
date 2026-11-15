@@ -403,9 +403,24 @@ def test_pr_refuses_protected_branch(tmp_path):
 def test_session_start_reports_active_task(tmp_path, monkeypatch):
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))   # not the real runs of whoever runs the tests
     ss = _load("session_start")
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / ".setup-done").write_text("ok\n")
     assert ss.decide({"cwd": str(tmp_path)}) is None
     taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))
     assert "PD-1" in ss.decide({"cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
+
+
+def test_fresh_install_gets_the_setup_hint_until_doctor_marks_ready(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(home))
+    ss = _load("session_start")
+    assert "/shipwright:setup" in ss.decide({"cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
+    doctor = _load("doctor")
+    monkeypatch.setattr(doctor, "checks", lambda *a, **k: [{"name": "git", "level": "required", "state": "missing", "detail": "", "fix": "x"}])
+    assert doctor.main(["--mark-ready"]) == 1 and not (home / ".setup-done").exists()
+    monkeypatch.setattr(doctor, "checks", lambda *a, **k: [{"name": "git", "level": "required", "state": "ok", "detail": "", "fix": ""}])
+    assert doctor.main(["--mark-ready"]) == 0 and (home / ".setup-done").exists()
+    assert ss.decide({"cwd": str(tmp_path)}) is None
 
 
 def test_edits_refused_until_criteria_approved_then_bug_tests_first(tmp_path):
