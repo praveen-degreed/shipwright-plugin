@@ -26,6 +26,7 @@ Staging is always https://staging.degreed.com (the lane that runs the latest mai
 Rules:
 - Use the browser through `agent-browser` with the given session (`AGENT_BROWSER_SESSION=<name> AGENT_BROWSER_RESTORE=<name>`), starting with
   `agent-browser --ignore-https-errors open <url>`. Never type or ask for a password or token.
+- When the symptom appears, also save `agent-browser console`, `errors` and `network requests` (path and status only): the recorded failure is evidence for the cause. The commands are listed in `shipwright:browser-verify` section 4b.
 - Read-only unless `writes_approved` is yes: do not click Save, Create, Submit, Delete, Publish or anything that changes data;
   do not send POST, PUT, PATCH or DELETE requests. If a step needs a write you may not do, stop at that step and report
   `blocked: needs a write` with the step.

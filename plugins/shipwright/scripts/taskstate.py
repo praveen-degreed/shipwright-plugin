@@ -102,7 +102,7 @@ def step_states(t: dict) -> list:
         "triage": bool(t.get("triage")) and bool(t.get("claim_check") or t.get("kind") != "bug"),
         "plan": bool(c) and bool((t.get("plan_review") or {}).get("verdict")),
         "test first": bool(t.get("repro_test")) or t.get("kind") != "bug",
-        "build": bool(need) and all((gates.get(g) or {}).get("exit") == 0 for g in need),
+        "build": bool(need) and all(gate_ok(gates.get(g)) for g in need),
         "verify": bool(checks) and len(checks) >= len(criteria_items(c)) and (t.get("blast_radius") or {}).get("file") is not None,
         "review": bool((t.get("review") or {}).get("verdict")),
         "pr": bool(t.get("pr_url")) or t.get("status") == "done",
@@ -119,6 +119,12 @@ def step_states(t: dict) -> list:
     return out
 
 
+def gate_ok(r) -> bool:
+    """A gate passes with exit 0, or when it failed only on tests that also fail on the base branch (recorded by `shipwright task gates`)."""
+    r = r or {}
+    return r.get("exit") == 0 or bool((r.get("baseline") or {}).get("ok"))
+
+
 def snapshot(root, t: dict) -> dict:
     """What a display needs about a task, in one small document (written next to the task folder on every save)."""
     import time
@@ -133,7 +139,7 @@ def snapshot(root, t: dict) -> dict:
         "route_why": ", ".join((t.get("route") or {}).get("reasons") or [])[:120], "updated": int(time.time()),
         "steps": [{"name": n, "state": st} for n, st in step_states(t)],
         "criteria": [{"n": i, "text": it[:110], "result": (checks.get(str(i)) or {}).get("result", "pending")} for i, it in enumerate(items, 1)],
-        "gates": [{"name": g, "status": "pass" if (gates.get(g) or {}).get("exit") == 0 else ("fail" if g in gates else "pending")} for g in t.get("required_gates") or []],
+        "gates": [{"name": g, "status": "pass" if gate_ok(gates.get(g)) else ("fail" if g in gates else "pending")} for g in t.get("required_gates") or []],
         "reviews": {"claims": (t.get("claim_check") or {}).get("verdict", ""), "plan": rv("plan_review"), "code": rv("review"), "ux": rv("ux_review"),
                     "blast radius": ("level %s" % t["blast_radius"].get("level")) if (t.get("blast_radius") or {}).get("file") else ""},
         "pr": t.get("pr_url") or "", "defaults": len(t.get("defaults") or []),
@@ -235,7 +241,7 @@ def unmet(t: dict) -> list:
         r = (t.get("gates") or {}).get(g)
         if r is None:
             out.append("gate '%s' has not run (shipwright task gates)" % g)
-        elif r.get("exit") != 0:
+        elif not gate_ok(r):
             out.append("gate '%s' failed (exit %s)" % (g, r.get("exit")))
     if verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         out.append("the plan has not been reviewed by a fresh-context plan-reviewer (shipwright task plan-review)")
@@ -323,7 +329,7 @@ def phase(t: dict) -> tuple:
     if t.get("kind") == "bug" and not t.get("repro_test"):
         return "test-first", "Use the shipwright:implement skill step 2: write the failing test, watch it fail, `shipwright task repro-test PATH`."
     gates = t.get("gates") or {}
-    if any((gates.get(g) or {}).get("exit") != 0 for g in t.get("required_gates", [])):
+    if any(not gate_ok(gates.get(g)) for g in t.get("required_gates", [])):
         return "implement", "Use the shipwright:implement skill and the repo's own experts; then `shipwright task gates` until every gate passes."
     if verify_mode(t) == "api" and any("API request" in x for x in ui_unmet(t)):
         return "verify-api", "Spawn the shipwright:api-verifier agent: each approved criterion checked with a real request against the running service (local or staging, never production), then `shipwright task criteria-check --ac N --result pass|fail|unverified --evidence FILE --env URL` per criterion. A fail goes back to the implementer as a fix brief."

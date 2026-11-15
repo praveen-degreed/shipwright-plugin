@@ -38,6 +38,12 @@ def main() -> int:
     out = decide(event if isinstance(event, dict) else {})
     if out:
         print(json.dumps(out))
+    else:
+        try:
+            import resume
+            resume.mark_clean_stop()   # a normal end of turn: anything unfinished is waiting for the person, not cut off
+        except Exception:  # noqa: BLE001
+            pass
     return 0
 
 

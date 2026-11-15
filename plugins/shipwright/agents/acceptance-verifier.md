@@ -23,6 +23,7 @@ How to run it, in order:
 1. **Make the browser ready:** `shipwright browser ready` (serves the branch, signs in every origin, details in `shipwright:browser-verify`). Stop the server when done: `shipwright serve stop`.
 2. **Pick the origin** the criterion needs (the served branch for a fix; staging only shows the bug).
 3. **Drive the page with `agent-browser`** (start every command with `AGENT_BROWSER_SESSION=<profile session> AGENT_BROWSER_RESTORE=<profile session>` and `--ignore-https-errors`, so the saved sign-in is used): `snapshot -i` for refs, `click @ref`, `fill`, `press`, `keyboard type`, `screenshot FILE`; a rich-text editor (TinyMCE) is not in the snapshot: click its coordinates with `mouse move X Y`, `mouse down`, `mouse up`, then `press Meta+a` and `keyboard type`. Screenshot pixels are twice the CSS coordinates on a retina display. Discard any edit (Cancel, then Discard); never press Save or Publish unless the chief says writes are allowed.
+   For an accessibility, label or "nothing else changed" criterion use `a11y` and `diff screenshot --baseline` (`shipwright:browser-verify` section 4b); `console` and `errors` show a page that broke while the criterion looked fine.
 
 For each criterion N:
 1. Write the steps (2-6 lines) and the exact observable that means pass.

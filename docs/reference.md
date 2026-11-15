@@ -42,7 +42,7 @@ Restart Claude Code after installing or updating (`claude plugin update shipwrig
 Needs: Python 3.9+ (standard library only; `shipwright doctor` checks all of this); the Jira CLI (`jira`, logged in, `JIRA_API_TOKEN` set); `gh` (logged in); for browser checks `agent-browser`; for the local stack docker or colima, `pwsh`, `az`.
 
 ## Use
-In a Claude Code session: `/shipwright:ship KEY` routes a bug to the `bug` workflow and a story or task to `feature`.
+First time on a machine: `/shipwright:setup` (checks it and walks you through the one-time steps; a fresh install suggests it). In a Claude Code session: `/shipwright:ship KEY` routes a bug to the `bug` workflow and a story or task to `feature`.
 
 The work runs in your session, in the foreground, so every question and step is in front of you.
 
@@ -52,9 +52,10 @@ shipwright worktree new KEY --repo NAME | list | clean [--yes]
 shipwright checkout NAME (fetches main, prints how to read it through git; no folder) | lookup release|commit|history|suspects|before | scout KEY | trace routes|find
 shipwright stack where|ls|status|use|main|up|down|release ...          # the local stack tool shipped in the plugin
 shipwright profile add|list|use|remove                                  # the saved test user and staging URL (never a secret)
-shipwright doctor [--json]                                              # is this machine ready: required and optional tools, logins, repo clones (never prints a secret)
+shipwright doctor [--json] [--mark-ready]                                          # is this machine ready: required and optional tools, logins, repo clones (never prints a secret)
 shipwright resolve "QUESTION" --repo NAME [--terms a,b] [--ticket KEY]   # code, history, knowledge notes and ticket comments for the answer, before asking a person (reads only)
 shipwright status [--json] [--all]                                       # where the deliveries stand (what the mod shows)
+shipwright resume [KEY] [--json]                                       # unfinished or cut-off work (an API error, a closed terminal), where it stood and how to continue; the session start and prompt hooks resume cut-off work by themselves
 shipwright browser plan [--profile NAME]                                # the origins to check up front (staging, and localhost when the profile has --serve-port)
 shipwright browser check [--profile NAME] [--host URL ...]                # is the browser signed in, per host? Never signs in; signed out is not a stop (criteria go unverified)
 shipwright task init|triage|approve|repro-test|gates|criteria-check|default|need-human|review|pr|pr-update|done ...
@@ -66,8 +67,8 @@ Ticket text is redacted before the model reads it: `shipwright triage start KEY`
 `shipwright task pr --title "KEY: ..." --body-file FILE` puts the write-up into the repo's PR template. The local stack: `docs/local-stack-setup.md`.
 
 ## What is inside
-- **15 skills:** the workflows `bug`, `feature` and the entry `ship`; `triage`, `claim-verify`, `investigate` (read-only check of a feature or task), `surface-map`, `plan`, `implement`, `blast-radius`, `drift-check`, `local-verify`, `figma-verify`, `pr-review` (the shared last step), `learn`.
-- **15 agents:** `chief`, `reproducer`, `repo-mapper`, `plan-reviewer`, the stack experts `angular-nx-expert`, `dotnet-expert` and `fastapi-expert`, `implementer`, `test-author`, `independent-reviewer`, `interrogator`, and the verifiers `api-verifier`, `acceptance-verifier`, `design-verifier`, `ux-critic`.
+- **16 skills:** `setup` (first-run machine setup), the workflows `bug`, `feature` and the entry `ship`; `triage`, `claim-verify`, `investigate` (read-only check of a feature or task), `surface-map`, `plan`, `implement`, `blast-radius`, `drift-check`, `local-verify`, `figma-verify`, `pr-review` (the shared last step), `learn`.
+- **16 agents:** `chief`, `reproducer`, `repo-mapper`, `plan-reviewer`, the stack experts `angular-nx-expert`, `dotnet-expert`, `fastapi-expert` and `llm-expert` (prompts, guardrails, agents, evals), `implementer`, `test-author`, `independent-reviewer`, `interrogator`, and the verifiers `api-verifier`, `acceptance-verifier`, `design-verifier`, `ux-critic`.
 - **Hooks:** `guard` (blocks merge, close, mark-ready, auto-merge, force pushes and pushes to a protected branch; approving and commenting on reviews are allowed), `scope`, `finish_gate`, `session_start`, `prompt_hint`, `post_task`, and a check after an edit of a knowledge note. If a task's `task.json` cannot be read, every hook says the task is not being enforced instead of going quiet (writes are atomic, the last good copy is `task.json.bak`, and `shipwright task` commands take a lock).
 - **A live view** (`plugins/shipwright/hooks/live.tsx`, a Claude Code mod, with its own tests): a status line (`ship AIDATASCI-5116 · verify-ui · AC 3/4 · 2 agents`) and `/shipwright-live`, a side pane that shows the delivery in this session: the steps (triage, plan, test first, build, verify, review, PR) with where it is now, each acceptance criterion with its result, the gates and reviews, the subagents working right now (from `$.agent.list()`), the last decisions from the scratchpad, the PR link and the next step. It reads `shipwright status --json`, which reads the snapshot every `shipwright task` command writes to `~/.shipwright/tasks/KEY/state.json`; The pane opens by itself the first time a task is seen working (once per task; closing it keeps it closed; a pane opened unasked needs a wide terminal, about 110 columns or more, otherwise `/shipwright-live` seats it). Claude Code asks once whether to turn mods on.
 - **Scripts** (`plugins/shipwright/scripts`, standard library only): the CLI `sw.py` and its modules, the task state, the worktree and stack tools, the investigation helpers (checkout, lookup, scout and trace, which read your clones at origin/main through git), the checkers.

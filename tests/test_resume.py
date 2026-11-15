@@ -1,0 +1,73 @@
+"""A run cut off by an API error is found on disk and resumed by the next session, and one that ended cleanly is not restarted."""
+import importlib.util
+import json
+import os
+import time
+from pathlib import Path
+
+PLUG = Path(__file__).resolve().parent.parent / "plugins" / "shipwright" / "scripts"
+
+
+def load(name):
+    import sys
+    sys.path.insert(0, str(PLUG))
+    sp = importlib.util.spec_from_file_location(name, PLUG / (name + ".py"))
+    m = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(m)
+    return m
+
+
+def triage_run(home, key, age_s=60, status=None):
+    d = home / "tasks" / key
+    d.mkdir(parents=True)
+    pad = d / "scratchpad.md"
+    pad.write_text("# s\n- triage done\n- NEXT: wait for the decision, then task init\n")
+    t = time.time() - age_s
+    os.utime(pad, (t, t))
+    if status:
+        (d / "state.json").write_text(json.dumps({"ticket": key, "status": status, "phase": "x", "updated": int(t)}))
+
+
+def test_a_triage_run_with_no_task_is_found_with_its_next_line(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    triage_run(tmp_path, "PD-9")
+    r = load("resume")
+    rows = r.unfinished()
+    assert [x["ticket"] for x in rows] == ["PD-9"] and "wait for the decision" in rows[0]["next"]
+    assert "/shipwright:ship PD-9" in r.render_one(rows[0])
+
+
+def test_finished_and_empty_folders_are_not_listed(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    triage_run(tmp_path, "PD-1", status="done")
+    (tmp_path / "tasks" / "PD-2" / "replay").mkdir(parents=True)
+    assert load("resume").unfinished() == []
+
+
+def test_cut_off_work_resumes_automatically_but_a_clean_stop_does_not(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    (tmp_path / ".setup-done").write_text("ok")
+    triage_run(tmp_path, "PD-9", age_s=600)
+    r, ss = load("resume"), load("session_start")
+    assert [x["ticket"] for x in r.interrupted()] == ["PD-9"]
+    text = ss.decide({"cwd": str(tmp_path / "elsewhere")})["hookSpecificOutput"]["additionalContext"]
+    assert "RESUME IT AUTOMATICALLY" in text and "shipwright resume PD-9" in text
+    r.mark_clean_stop()   # a normal end of turn after the last activity: it is waiting for the person
+    assert r.interrupted() == []
+    text = ss.decide({"cwd": str(tmp_path / "elsewhere")})["hookSpecificOutput"]["additionalContext"]
+    assert "AUTOMATICALLY" not in text and "PD-9" in text
+
+
+def test_continue_and_a_ticket_key_both_point_at_the_saved_work(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    triage_run(tmp_path, "PD-9", age_s=600)
+    ph = load("prompt_hint")
+    cwd = str(tmp_path / "elsewhere")
+    a = ph.decide({"prompt": "continue", "cwd": cwd})["hookSpecificOutput"]["additionalContext"]
+    b = ph.decide({"prompt": "https://x.atlassian.net/browse/PD-9", "cwd": cwd})["hookSpecificOutput"]["additionalContext"]
+    assert "shipwright resume PD-9" in a and "shipwright resume PD-9" in b
+
+
+def test_the_ship_skill_says_how_to_resume():
+    t = " ".join((PLUG.parent / "skills" / "ship" / "SKILL.md").read_text().split())
+    assert "## Resuming a run that was cut off" in t and "never run `shipwright task init` again" in t and "NEXT:" in t
