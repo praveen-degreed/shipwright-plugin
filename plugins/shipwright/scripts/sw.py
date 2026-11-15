@@ -2182,6 +2182,9 @@ def main(argv: list) -> int:
         if a[:1] == ["doctor"]:
             import doctor
             return doctor.main(a[1:])
+        if a[:1] == ["resume"]:
+            import resume
+            return resume.main(a[1:])
         if a[:1] == ["status"]:
             import status as status_mod
             return status_mod.main(a[1:])

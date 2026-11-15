@@ -37,6 +37,11 @@ SYSTEM_EVENT = re.compile(r"\[SYSTEM NOTIFICATION|<task-notification>|<system-re
 COMMAND = re.compile(r"`?shipwright\s+(task|triage|delivery|playbook|pack|surface|design-compare|conform|lesson|repos|profile)\b", re.IGNORECASE)
 
 
+def taskstate_home():
+    from pathlib import Path
+    return Path(os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright"))
+
+
 def out(text: str) -> dict:
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
 
@@ -61,6 +66,18 @@ def decide(event: dict):
         return out("The user asked Shipwright to deliver %s. Do NOT just answer: invoke the `shipwright:ship` skill now (Skill tool, with the request as args) and run it end to end in this session "
                    "as the chief. You may spawn subagents. Ask only the one batch of questions (at triage for a bug, at the start for a feature), then run to the draft PR. A ticket may be an epic, story, task or bug: the skill routes it. If no ticket key was "
                    "given, treat the request as a new feature with a working name and ask for the Jira key only if one exists." % what)
+    try:
+        import resume
+        cut = [r["ticket"] for r in resume.interrupted(3)]
+    except Exception:  # noqa: BLE001
+        cut = []
+    if cut and not keys and re.match(r"\s*(continue|resume|go on|carry on|keep going|proceed|retry|try again)\b", prompt, re.I):
+        return out("The person wants the cut-off Shipwright work continued (%s). Run `shipwright resume %s`, read the files it lists and carry on from the recorded next step with the shipwright:ship skill, "
+                   "without asking and without starting over." % (", ".join(cut), cut[0]))
+    saved = [k for k in keys if (taskstate_home() / "tasks" / k).is_dir() or (taskstate_home() / "investigations" / k).is_dir()]
+    if saved:
+        return out("Saved Shipwright work exists for %s (an earlier session stopped, for example on an API error). Resume it now, do not start over and do not ask: run `shipwright resume %s`, read the files it lists, and continue "
+                   "from the recorded next step with the shipwright:ship skill. Never run `shipwright task init` again if a task exists." % (", ".join(saved), saved[0]))
     if keys:
         return out("The prompt mentions ticket %s and there is no active Shipwright task. If the user wants it worked on (not just a question), use the shipwright:ship skill: "
                    "it starts the task and the hooks enforce the order. If they only want it investigated or a fix proposed, use shipwright:investigate (read-only)." % ", ".join(keys))

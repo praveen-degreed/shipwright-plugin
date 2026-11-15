@@ -55,6 +55,7 @@ shipwright profile add|list|use|remove                                  # the sa
 shipwright doctor [--json] [--mark-ready]                                          # is this machine ready: required and optional tools, logins, repo clones (never prints a secret)
 shipwright resolve "QUESTION" --repo NAME [--terms a,b] [--ticket KEY]   # code, history, knowledge notes and ticket comments for the answer, before asking a person (reads only)
 shipwright status [--json] [--all]                                       # where the deliveries stand (what the mod shows)
+shipwright resume [KEY] [--json]                                       # unfinished or cut-off work (an API error, a closed terminal), where it stood and how to continue; the session start and prompt hooks resume cut-off work by themselves
 shipwright browser plan [--profile NAME]                                # the origins to check up front (staging, and localhost when the profile has --serve-port)
 shipwright browser check [--profile NAME] [--host URL ...]                # is the browser signed in, per host? Never signs in; signed out is not a stop (criteria go unverified)
 shipwright task init|triage|approve|repro-test|gates|criteria-check|default|need-human|review|pr|pr-update|done ...
