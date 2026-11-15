@@ -35,6 +35,12 @@ def _state(d: Path) -> dict:
 
 def _closed(d: Path) -> bool:
     """A scratchpad whose last line starts with DONE: records that the ticket ended on purpose, with no task and no PR."""
+    try:
+        hand = (d / "handoff.md").read_text(errors="replace")
+    except OSError:
+        hand = ""
+    if "Final handoff" in hand or re.search(r"^\*\*Done\b", hand, re.M):
+        return True   # `task handoff --final` wrote it, or an older run closed it with "Done."
     lines = _lines(d / "scratchpad.md")
     return bool(lines) and re.match(r"-?\s*(\d{4}-\d{2}-\d{2}\s*)?(\[\w+\]\s*)?DONE:", lines[-1]) is not None
 

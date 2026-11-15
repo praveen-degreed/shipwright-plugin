@@ -81,3 +81,12 @@ def test_a_ticket_closed_on_purpose_is_not_offered_again(tmp_path, monkeypatch):
     with open(tmp_path / "tasks" / "PD-5" / "scratchpad.md", "a") as f:
         f.write("- 2026-11-15 [decision] DONE: works as designed, owner chose to close with no change\n")
     assert r.unfinished() == []
+
+
+def test_a_final_handoff_closes_a_run_even_without_state(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    triage_run(tmp_path, "PD-6")
+    triage_run(tmp_path, "PD-7")
+    (tmp_path / "tasks" / "PD-6" / "handoff.md").write_text("## Final handoff (2026-11-15)\n\n**Outcome:** draft PR\n")
+    (tmp_path / "tasks" / "PD-7" / "handoff.md").write_text("# PD-7 handoff\n**Done.** capped at 4\n")
+    assert load("resume").unfinished() == []
