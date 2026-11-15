@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -30,6 +31,12 @@ def _state(d: Path) -> dict:
         return json.loads((d / "state.json").read_text())
     except (OSError, ValueError):
         return {}
+
+
+def _closed(d: Path) -> bool:
+    """A scratchpad whose last line starts with DONE: records that the ticket ended on purpose, with no task and no PR."""
+    lines = _lines(d / "scratchpad.md")
+    return bool(lines) and re.match(r"-?\s*(\d{4}-\d{2}-\d{2}\s*)?(\[\w+\]\s*)?DONE:", lines[-1]) is not None
 
 
 def _next_line(scratch: list) -> str:
@@ -67,6 +74,8 @@ def unfinished(max_age_days: int = 14, now: float = None) -> list:
             continue
         if not st and not (d / "scratchpad.md").exists():
             continue   # a folder with no run in it (test leftovers, replay results only)
+        if _closed(d):
+            continue   # ended without a PR on purpose (works as designed, duplicate, handed to the owner)
         info = describe(d.name, now)
         if info["age_s"] is None or info["age_s"] > max_age_days * 86400:
             continue
