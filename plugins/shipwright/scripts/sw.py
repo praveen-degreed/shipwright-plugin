@@ -611,6 +611,37 @@ def node_bin_for(root, nvm_dir=None):
     return str(have[same[-1]]) if same else None
 
 
+def _failed_ids(text: str) -> list:
+    return sorted(set(re.findall(r"^FAILED (\S+)", text or "", re.M)))
+
+
+def baseline_check(root, base: str, real: str, out: str, env: dict):
+    """A pytest gate that fails only on tests that also fail on the base branch is not this change's failure. Re-runs just the failing tests on a clean export of the base; new failures still block. Returns a record, or None when this does not apply."""
+    import shlex
+    import shutil
+    import tempfile
+    if "pytest" not in real:
+        return None
+    ids = _failed_ids(out)
+    if not ids:
+        return None
+    tmp = tempfile.mkdtemp(prefix="sw-base-")
+    try:
+        ar = subprocess.run(["git", "-C", str(root), "archive", base], capture_output=True)
+        if ar.returncode != 0:
+            return None
+        subprocess.run(["tar", "-x", "-C", tmp], input=ar.stdout, check=True)
+        keep = [t for t in shlex.split(real) if not (t.endswith(".py") or "::" in t)]
+        cmd = " ".join(shlex.quote(t) for t in keep + ids)
+        r = subprocess.run(cmd, shell=True, cwd=tmp, capture_output=True, text=True, env=env)
+        on_base = _failed_ids(r.stdout + r.stderr)
+        return {"ok": set(ids) <= set(on_base), "base": base, "failures": ids, "also_failing_on_base": sorted(set(ids) & set(on_base))}
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def gate_env(root) -> dict:
     """The environment gates run in: a Python repo's own venv (in the worktree or in the person's clone) first on PATH, so a bare `pytest` is the repo's and not "command not found" (exit 127)."""
     env = dict(os.environ)
@@ -1121,9 +1152,20 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
                 t["gates"][name] = {"cmd": cmd, "exit": 0, "at": int(time.time()), "tail": "skipped: " + why, "skipped": True}
                 print("%s: pass (skipped: %s)" % (name, why))
                 continue
-            r = subprocess.run(real, shell=True, cwd=root, capture_output=True, text=True, env=gate_env(root))
+            genv = gate_env(root)
+            r = subprocess.run(real, shell=True, cwd=root, capture_output=True, text=True, env=genv)
             t["gates"][name] = {"cmd": real, "exit": r.returncode, "at": int(time.time()), "tail": (r.stdout + r.stderr)[-400:]}
-            print("%s: %s" % (name, "pass" if r.returncode == 0 else "FAIL (exit %d)" % r.returncode))
+            if r.returncode != 0:
+                bl = baseline_check(root, base, real, r.stdout + r.stderr, genv)
+                if bl:
+                    t["gates"][name]["baseline"] = bl
+            bl = t["gates"][name].get("baseline")
+            if r.returncode == 0:
+                print("%s: pass" % name)
+            elif bl and bl["ok"]:
+                print("%s: pass with baseline (%d failing test(s), all also failing on %s; none new)" % (name, len(bl["failures"]), bl["base"]))
+            else:
+                print("%s: FAIL (exit %d)%s" % (name, r.returncode, (" (%d of %d failing test(s) are new on this branch)" % (len(set(bl["failures"]) - set(bl["also_failing_on_base"])), len(bl["failures"]))) if bl else ""))
         for line in run_llm_evals(root, t, pb, files or changed_files(root, base)):
             print(line)
         print(_integrity_gate(root, t, base))
@@ -1313,7 +1355,7 @@ def final_handoff(t: dict, day: str) -> str:
     out += ["", "**Needs you**"] + (needs or ["- nothing"])
     out += ["", "**Verified**"]
     gates = t.get("gates") or {}
-    out += ["- gates: " + (", ".join("%s %s" % (n, "pass" if g.get("exit") == 0 else "FAIL") for n, g in sorted(gates.items())) or "none run")]
+    out += ["- gates: " + (", ".join("%s %s" % (n, ("pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if ts.gate_ok(g) else "FAIL"))) for n, g in sorted(gates.items())) or "none run")]
     ok = [(k, v) for k, v in sorted(checks.items()) if (v or {}).get("result") in ("pass", "fail")]
     out += ["- criteria: " + (", ".join("AC%s %s on %s" % (k, v["result"], v.get("env", "?")) for k, v in ok) or "none checked end to end")]
     rv = {k: (t.get(k) or {}).get("verdict", "") for k in ("claim_check", "plan_review", "review", "ux_review")}
@@ -1327,7 +1369,7 @@ def final_handoff(t: dict, day: str) -> str:
 def pr_body(t: dict) -> str:
     c = t.get("criteria") or {}
     lines = ["Ticket: %s" % t["ticket"], "", "## Acceptance criteria (approved by %s)" % c.get("approved_by", "?"), c.get("text", ""), "", "## Gates"]
-    lines += ["- %s: %s" % (n, "pass" if g.get("exit") == 0 else "FAIL") for n, g in sorted((t.get("gates") or {}).items())] or ["- none configured"]
+    lines += ["- %s: %s" % (n, "pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) also on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if ts.gate_ok(g) else "FAIL")) for n, g in sorted((t.get("gates") or {}).items())] or ["- none configured"]
     lines += ["", "## Review", "- independent review: %s" % (t.get("review") or {}).get("verdict", "none")]
     if t.get("repro_test"):
         lines += ["", "## Failing test first", "- %s" % t["repro_test"]]
@@ -1364,7 +1406,7 @@ def evidence_block(t: dict, sha: str) -> str:
         lines += ["", "**Not verified**"] + ["- AC%s: %s" % (k, v.get("evidence", "")) for k, v in sorted(checks.items()) if v.get("result") == "unverified"] if any(v.get("result") == "unverified" for v in checks.values()) else []
     gates = t.get("gates") or {}
     if gates:
-        lines += ["", "**Gates**"] + ["- %s: %s" % (n, "pass" if g.get("exit") == 0 else "FAIL") for n, g in sorted(gates.items())]
+        lines += ["", "**Gates**"] + ["- %s: %s" % (n, ("pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if ts.gate_ok(g) else "FAIL"))) for n, g in sorted(gates.items())]
     br = t.get("blast_radius") or {}
     if br.get("file"):
         lines += ["", "**Blast radius:** safety fact proven to level %s%s" % (br.get("level"), " (UNPROVEN: needs a human look)" if br.get("unproven") else "")]
