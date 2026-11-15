@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """shipwright doctor: is this machine ready to run Shipwright? Read-only; it never prints a token or a password (a secret is reported only as "set" or "not set").
 
-    shipwright doctor [--json]      each check is ok, warn (a workflow is limited) or MISSING (the plugin cannot work); exit 1 only when a required one is missing
+    shipwright doctor [--json] [--mark-ready]      each check is ok, warn (a workflow is limited) or MISSING (the plugin cannot work); exit 1 only when a required one is missing; --mark-ready records ~/.shipwright/.setup-done when nothing required is missing (the setup skill's last step; it stops the first-run hint at session start)
 
 Standard library only."""
 
@@ -79,7 +79,15 @@ def render(rows: list) -> str:
 def main(a: list) -> int:
     rows = checks()
     print(json.dumps(rows) if "--json" in a else render(rows))
-    return 1 if any(r["state"] == "missing" for r in rows) else 0
+    bad = any(r["state"] == "missing" for r in rows)
+    if "--mark-ready" in a and not bad:
+        home = Path(os.environ.get("SHIPWRIGHT_HOME") or Path.home() / ".shipwright")
+        try:
+            home.mkdir(parents=True, exist_ok=True)
+            (home / ".setup-done").write_text("ok\n")
+        except OSError:
+            pass
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
