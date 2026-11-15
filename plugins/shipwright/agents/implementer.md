@@ -24,3 +24,5 @@ Report: files changed, commands run with their exit codes, anything you could no
 done; the chief verifies.
 
 **Stay inside your task.** Read only what your brief names: the task's own folder (`~/.shipwright/tasks/<KEY>/`), the worktree and the repo's files. Never open another ticket's folder under `~/.shipwright/tasks` or `~/.shipwright/investigations`, another task's worktree, or another PR's diff: that carries one task's conclusions into another and spoils the review.
+
+Comments in what you write: none unless a non-obvious why, then one short single-line comment. No ticket keys, no section banners, nothing that restates the next line or the test name, no method-level doc summary unless the repo's rules require one. Read the repo's review rule files the brief names before you write.
