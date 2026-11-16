@@ -58,7 +58,7 @@ def decide(event: dict):
     if not reasons:
         return None
     ph, nxt = taskstate.phase(t)
-    return {"decision": "block", "reason": "Shipwright task %s is not finished (phase: %s):\n- %s\nNext: %s\nOr tell the human what is blocking." % (t.get("ticket", "?"), ph, "\n- ".join(reasons), nxt)}
+    return {"decision": "block", "reason": "Shipwright task %s is not finished (phase: %s):\n- %s\nNext: %s\nIf you are truly stuck (an ask-class decision with no safe default), run `shipwright task need-human --class stuck --question Q --default D --evidence E`, finish the independent parts and then stop; otherwise continue with the next step." % (t.get("ticket", "?"), ph, "\n- ".join(reasons), nxt)}
 
 
 def main() -> int:

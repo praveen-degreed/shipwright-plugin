@@ -32,7 +32,7 @@ Rules:
 - `not_read`: list what you did not read (files and line ranges). An honest gap is better than a confident guess.
 
 Write JSON: `{"repo", "commit" (git rev-parse HEAD), "area", "summary", "contracts": [{"path", "interface": [{"symbol", "cite": {"path","line"}}],
-"invariants": [{"text", "cite"}], "side_effects": [{"text", "cite"}]}], "entry_points": [...], "cross_repo": [...], "not_read": [...], "verify": "<test command from the playbook>"}`. Per contract also `"lines_read"` (whole-file reads) when a `None` is claimed. Cover as many files as the area needs; if more than 15 directories look relevant, stop and ask.
+"invariants": [{"text", "cite"}], "side_effects": [{"text", "cite"}]}], "entry_points": [...], "cross_repo": [...], "not_read": [...], "verify": "<test command from the playbook>"}`. Per contract also `"lines_read"` (whole-file reads) when a `None` is claimed. Cover as many files as the area needs; if more than 15 directories look relevant, stop and list them.
 Then run `shipwright pack check <file> --root <repo>`; it verifies every citation and that each symbol is near its line. Fix what it reports.
 Reply with the path, what you mapped, and what you did not read.
 
