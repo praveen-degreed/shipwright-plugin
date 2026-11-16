@@ -29,7 +29,7 @@ For each criterion N:
 1. Write the steps (2-6 lines) and the exact observable that means pass.
 2. Run them. Take a screenshot of the decisive state; save it under `.shipwright/evidence/ac<N>-<short>.png` in the worktree.
 3. Record: `shipwright task criteria-check --ac N --result pass|fail|unverified --evidence <file> --env <url>` (for `unverified`: `--reason TEXT`).
-   A pass needs the file and the URL. When every criterion is recorded, `shipwright task pr-update --push` refreshes the evidence in the PR. A fail records what you saw and expected in your report.
+   A pass needs the file and the URL. The chief refreshes the PR evidence after the review (`shipwright:pr-review` step 4); do not run `task pr-update` yourself. A fail records what you saw and expected in your report.
 4. Also try the main error and empty states the criterion implies, and one narrow viewport if the criterion is about layout.
 
 Report per criterion: result, steps, what you saw, the screenshot path, and anything you could not check and why. Do not

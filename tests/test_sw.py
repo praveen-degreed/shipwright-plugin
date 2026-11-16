@@ -256,7 +256,7 @@ def test_finish_gate_blocks_once_and_loop_guard_allows(tmp_path):
     taskstate.save(tmp_path, taskstate.new_task("PD-1", "feature", [], {}))
     assert finish_gate.decide({"cwd": str(tmp_path)})["decision"] == "block"
     assert finish_gate.decide({"cwd": str(tmp_path), "stop_hook_active": True}) is None
-    assert finish_gate.decide({"cwd": str(tmp_path / "..")}) is None
+    assert finish_gate.decide({"cwd": str(tmp_path / ".."), "stop_hook_active": True}) is None   # (from another folder a task touched in the last 20 minutes is still gated: tests/test_stop_gate_any_task.py)
 
 
 def test_finish_gate_allows_when_done(tmp_path):

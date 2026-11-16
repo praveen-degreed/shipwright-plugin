@@ -1,6 +1,6 @@
 # Plan standards
 
-Adapted from the Elephant-Goldfish Model (Apache-2.0, see THIRD_PARTY_NOTICES.md). A plan is checked against these before it goes to the human.
+Adapted from the Elephant-Goldfish Model (Apache-2.0, see THIRD_PARTY_NOTICES.md). A plan is checked against these before it is recorded and the build starts.
 
 ## The test
 A competent engineer, or a fresh agent session, who does not know this codebase could read the plan and produce the right
@@ -14,13 +14,13 @@ security, scale limits). A small bug fix with an accepted triage report is exemp
 
 ## Zero-Decision Rule (every plan)
 The plan leaves no design or architecture choice to the implementer. If the implementer would have to pick a schema, design an
-API path, choose a dependency or decide an edge case, the plan fails: decide it now and write it down, or ask the human.
+API path, choose a dependency or decide an edge case, the plan fails: decide it now and write it down as a default (`task default`), or, for an ask-class decision, record it with `task need-human` and keep the default; never leave it open.
 The plan states: exact repo-relative files to create, modify or delete (this becomes the scope allowlist; a glob only for generated
 output); the precise change per file; phases that each leave the code building and testable; the test cases (happy and edge)
 that will be written; and the checkable acceptance criteria.
 
 ## Zoom-out check (before approval)
-- **Context:** can a reader tell what we are achieving and why? If not, stop and ask.
+- **Context:** can a reader tell what we are achieving and why? If not, resolve it from the ticket and the code, write it into the plan, or record the gap as a default.
 - **Root problem:** the plan fixes the cause, not a local band-aid, and fits the project's stated architecture.
 - **Simplicity:** no speculative features (YAGNI), no optimisation before a proven bottleneck, the fewest components on the data path,
   no architectural dead end.

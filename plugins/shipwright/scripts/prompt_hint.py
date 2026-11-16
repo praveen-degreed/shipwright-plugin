@@ -64,7 +64,7 @@ def decide(event: dict):
     if MENTION.search(COMMAND.sub("", prompt)) and (keys or prompt.lstrip().lower().startswith("shipwright")):   # talking about the plugin in passing is not a request
         what = ", ".join(keys) if keys else "the request in the prompt"
         return out("The user asked Shipwright to deliver %s. Do NOT just answer: invoke the `shipwright:ship` skill now (Skill tool, with the request as args) and run it end to end in this session "
-                   "as the chief. You may spawn subagents. Ask only the one batch of questions (at triage for a bug, at the start for a feature), then run to the draft PR. A ticket may be an epic, story, task or bug: the skill routes it. If no ticket key was "
+                   "as the chief. You may spawn subagents. Record every decision with its default (an ask-class one with `task need-human`), ask nothing mid-run, then run to the draft PR. A ticket may be an epic, story, task or bug: the skill routes it. If no ticket key was "
                    "given, treat the request as a new feature with a working name and ask for the Jira key only if one exists." % what)
     try:
         import resume
