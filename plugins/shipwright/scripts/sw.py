@@ -1961,6 +1961,9 @@ def _arg(args: list, flag: str, default=None):
 def main(argv: list) -> int:
     a = argv[1:]
     try:
+        if a[:2] == ["triage", "brief"] and len(a) >= 3:
+            import discussion
+            return discussion.main(["brief"] + a[2:])
         if a[:2] == ["triage", "start"] and len(a) >= 3:
             ticket = fetch_ticket(a[2])
             out = Path(_arg(a, "--out") or home() / "triage" / ticket["key"].lower())
