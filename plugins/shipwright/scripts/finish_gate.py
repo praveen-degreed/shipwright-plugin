@@ -8,9 +8,36 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import taskstate  # noqa: E402
+
+
+REAL_STOPS = ("stuck", "access-unrecoverable")   # a need of these classes is a genuine reason to stop
+
+
+def recent_task(max_age_s: int = 1200, now: float = None):
+    """The task a delivery in progress is working on, wherever this session's working directory is: the chief often works from one folder and runs the task in a worktree, so the walk up from the cwd finds nothing. Looks at the snapshots every `shipwright task` command writes."""
+    now = now or time.time()
+    home = Path(os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright"))
+    best = None
+    for f in (home / "tasks").glob("*/state.json"):
+        try:
+            snap = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if snap.get("status") != "active" or now - snap.get("updated", 0) > max_age_s or not snap.get("worktree"):
+            continue
+        if best is None or snap.get("updated", 0) > best.get("updated", 0):
+            best = snap
+    if best is None:
+        return None, None
+    try:
+        return taskstate.find_task(best["worktree"])
+    except (taskstate.TaskStateError, OSError):
+        return None, None
 
 
 def decide(event: dict):
@@ -21,6 +48,10 @@ def decide(event: dict):
     except taskstate.TaskStateError as e:
         return {"decision": "block", "reason": taskstate.state_warning(e)}
     if not t:
+        _root, t = recent_task()
+    if not t:
+        return None
+    if any(n.get("class") in REAL_STOPS for n in taskstate.open_needs(t)):
         return None
     taskstate.refresh_repo_review(t, _root)
     reasons = taskstate.unmet(t)
