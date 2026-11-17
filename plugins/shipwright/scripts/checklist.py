@@ -8,10 +8,14 @@
     shipwright step verify "CLAIM" --result confirmed|refuted|unconfirmed EVIDENCE... [--instead T] [--missing T] [--item N] [KEY]
     shipwright step skip N --reason TEXT [KEY]           only items marked skippable
     shipwright step block N --reason TEXT [KEY]          only items marked blockable: the flow stops here, the reason goes to the person
+    shipwright step block N --ask CLASS --reason TEXT    any item: the next step needs a decision only a person may take
+                                                         (CLASS: auth, schema, prompts, personal-data, production, deploy, merge, product)
 
 EVIDENCE (repeatable, combined freely):
     --cite PATH:LINE --quote TEXT [--repo DIR] [--ref REF]   the quote must be on that line (+/-2); REF reads through git (e.g. origin/main)
-    --run CMD --expect fail|pass [--symptom TEXT] [--cwd DIR] [--timeout S]
+    --run CMD --expect fail|pass [--symptom TEXT] [--cwd DIR] [--timeout S] [--static]
+                                                             --static: the command reads the code instead of running it
+                                                             (recorded, and refused where an item says it must execute)
                                                              runs it; a fail must show the symptom in its output, and a missing
                                                              command, a missing test runner or a timeout is never a valid fail
     --file PATH                                              exists, has content, has the item's sections
@@ -48,6 +52,7 @@ NOT_A_RED = (124, 126, 127)            # timeout, not executable, not found: the
 DID_NOT_RUN = re.compile(r"No module named '?(pytest|jest|unittest|nose)|can't open file|command not found|No such file or directory: '[^']*(pytest|jest|npm|npx|dotnet)"
                          r"|no tests ran|No tests found|ERROR: file or directory not found|Unknown command|is not recognized as an internal", re.IGNORECASE)
 CLOSED = ("done", "skipped")
+ASK_CLASSES = ("auth", "schema", "prompts", "personal-data", "production", "deploy", "merge", "product")
 
 
 class StepError(ValueError):
@@ -160,7 +165,9 @@ def _brief(e: dict) -> str:
     if k == "cite":
         return "%s:%s \"%s\"%s" % (e["path"], e["line"], e["quote"][:80], " @" + e["ref"] if e.get("ref") else "")
     if k == "run":
-        return "`%s` exit %s (expected %s)" % (e["cmd"][:100], e["exit"], e["expect"])
+        cmd = e["cmd"] if len(e["cmd"]) <= 240 else e["cmd"][:120] + " ... " + e["cmd"][-110:]
+        return "`%s` exit %s (expected %s%s)%s" % (cmd, e["exit"], e["expect"], ", symptom %r" % e["symptom"][:80] if e.get("symptom") else "",
+                                                   " [static: reads the code, does not run it]" if e.get("static") else "")
     if k == "file":
         return e["path"]
     if k == "worktree":
@@ -408,7 +415,10 @@ def gather(a: list, s: dict, sections=(), run=subprocess.run) -> list:
     fails = [i for i, x in enumerate(expects) if x == "fail"]
     for i, (c, x) in enumerate(zip(runs, expects)):
         sym = symptoms[fails.index(i)] if x == "fail" and fails.index(i) < len(symptoms) else ""
-        out.append(check_run(c, x, cwds[i] if i < len(cwds) else (cwds[-1] if cwds else wt), int(_val(a, "--timeout", RUN_TIMEOUT)), run, wt, sym))
+        e = check_run(c, x, cwds[i] if i < len(cwds) else (cwds[-1] if cwds else wt), int(_val(a, "--timeout", RUN_TIMEOUT)), run, wt, sym)
+        if "--static" in a:
+            e["static"] = True
+        out.append(e)
     out += [check_file(p, sections) for p in _vals(a, "--file")]
     out += [check_worktree(p, run) for p in _vals(a, "--worktree")]
     if "--commit" in a:
@@ -495,6 +505,7 @@ def show(key: str, s: dict) -> str:
     extra = [w for w, f in (("skip", "skippable"), ("block", "blockable")) if sp.get(f)]
     if extra:
         lines.append("  or: shipwright step %s %d --reason TEXT" % ("|".join(extra), it["id"]))
+    lines.append("  needs a person's decision (%s)? shipwright step block %d --ask CLASS --reason TEXT" % ("/".join(ASK_CLASSES), it["id"]))
     lines.append("  unclear? shipwright step verify \"CLAIM\" --result confirmed|refuted|unconfirmed --cite PATH:LINE --quote T | --run CMD --expect E")
     for e in it["evidence"]:
         lines.append("  %s %s%s" % ("ok " if e.get("ok") else "no ", _brief(e), "" if e.get("ok") else "  (%s)" % e.get("why", "")))
@@ -524,8 +535,18 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
     stray = [e["kind"] for e in new if e["kind"] not in allowed]
     if stray:
         raise StepError("item %d does not take %s evidence (it needs: %s)" % (n, ", ".join(sorted(set(stray))), ", ".join(sp["need"])))
+    if sp.get("executes"):
+        for e in new:
+            if e["kind"] == "run" and e.get("static") and e.get("ok"):
+                e["ok"], e["why"] = False, "this item needs a command that executes the code; a static read of it does not prove behaviour"
     cur["evidence"] += new
     left = unmet_needs(sp, cur["evidence"], s)
+    if not left and sp.get("brief_check"):
+        why = brief_problem(key)
+        if why:
+            left = ["brief"]
+            cur["evidence"].append({"kind": "brief", "ok": False, "why": why})
+            journal(key, "[%d %s] not closed: %s" % (n, cur["title"], why))
     if not left:
         cur["status"], cur["closed"] = "done", _today()
         if sp.get("fresh"):
@@ -536,6 +557,22 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
             journal(key, "[%d %s] evidence rejected: %s (%s)" % (n, cur["title"], _brief(e), e.get("why", "")))
     save(key, s)
     return show(key, s)
+
+
+def brief_problem(key: str) -> str:
+    """Why a Jira ticket's discussion brief does not pass `triage brief KEY --check`, or "" (a pasted report has no discussion)."""
+    tj = home() / "triage" / key.lower() / "ticket.json"
+    try:
+        if json.loads(tj.read_text()).get("source") == "pasted text":
+            return ""
+    except (OSError, ValueError):
+        pass
+    brief = home() / "investigations" / key / "discussion.md"
+    if not brief.exists():
+        return "no discussion brief: run `shipwright triage brief %s`, answer it, and `--check` it" % key
+    import discussion
+    problems = discussion.check(brief.read_text())
+    return ("`shipwright triage brief %s --check` fails: %s" % (key, "; ".join(problems[:3]))) if problems else ""
 
 
 def verify(key: str, s: dict, claim: str, a: list, run=subprocess.run) -> str:
@@ -573,16 +610,21 @@ def verify(key: str, s: dict, claim: str, a: list, run=subprocess.run) -> str:
     return show(key, s)
 
 
-def close_without(key: str, s: dict, n: int, how: str, reason: str) -> str:
+def close_without(key: str, s: dict, n: int, how: str, reason: str, ask: str = "") -> str:
     cur = current(s)
     if cur is None or cur["id"] != n:
         raise StepError("only the current item can be %s" % ("skipped" if how == "skip" else "blocked"))
     sp = spec(s, n)
     flag = "skippable" if how == "skip" else "blockable"
-    if not sp.get(flag):
+    if ask and (how != "block" or ask not in ASK_CLASSES):
+        raise StepError("--ask goes with block, and its class is one of: %s" % ", ".join(ASK_CLASSES))
+    if not ask and not sp.get(flag):
         raise StepError("item %d is not %s: it closes only on evidence (%s)" % (n, flag, ", ".join(sp["need"])))
     if len((reason or "").strip()) < 20:
         raise StepError("--reason must say why, in a sentence (what was tried, what stopped it)")
+    if ask:   # the decision and the default you would take go to the person; nothing past this item is built
+        reason = "needs a person (%s): %s" % (ask, reason.strip())
+        cur["ask"] = ask
     cur["status"], cur["reason"], cur["closed"] = ("skipped" if how == "skip" else "blocked"), redact.text(reason.strip()), _today()
     journal(key, "[%d %s] %s: %s" % (n, cur["title"], cur["status"], cur["reason"]))
     save(key, s)
@@ -677,7 +719,7 @@ def main(a: list, run=subprocess.run) -> int:
             if sub == "done":
                 print(done(key, s, n, rest[1:], run))
             else:
-                print(close_without(key, s, n, sub, _val(rest, "--reason")))
+                print(close_without(key, s, n, sub, _val(rest, "--reason"), _val(rest, "--ask") if sub == "block" else ""))
         else:
             print(__doc__, file=sys.stderr)
             return 2

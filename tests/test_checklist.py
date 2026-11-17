@@ -49,6 +49,10 @@ def close_until(n, wt, tmp_path):
     """Close items 1..n-1 with real evidence (the cheapest form each accepts)."""
     if not cl.exists("PD-1"):
         step("start", "PD-1")
+    tj = cl.home() / "triage" / "pd-1" / "ticket.json"   # a pasted report: no Jira discussion for item 2 to check
+    if not tj.exists():
+        tj.parent.mkdir(parents=True, exist_ok=True)
+        tj.write_text('{"key": "PD-1", "summary": "f returns 1", "source": "pasted text"}')
     f = tmp_path / "ticket.json"
     f.write_text('{"key": "PD-1", "summary": "f returns 1, should return 2"}')
     claims = tmp_path / "claims.md"
@@ -67,7 +71,8 @@ def close_until(n, wt, tmp_path):
         9: ["--worktree", str(wt)],
         10: ["--run", red + " # the test", "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(wt)],
     }
-    for i in range(1, n):
+    cur = cl.current(state())
+    for i in range(cur["id"] if cur else n, n):       # resume from the current item
         assert step("done", str(i), "PD-1", *plan[i]) == 0, i
     return red
 
@@ -231,7 +236,7 @@ def test_every_step_lands_in_the_scratchpad(repo, tmp_path):
     close_until(4, repo, tmp_path)
     pad = (cl.task_dir("PD-1") / "scratchpad.md").read_text().splitlines()
     assert pad[0].endswith("started the bug checklist (15 items)")
-    assert any("[3 A command that goes red on this bug] done:" in l and "exit 1 (expected fail)" in l for l in pad)
+    assert any("[3 A command that goes red on this bug] done:" in l and "exit 1 (expected fail, symptom 'AssertionError')" in l for l in pad)
 
 
 def test_a_pasted_report_becomes_a_redacted_ticket_with_a_local_key(tmp_path, capsys):
@@ -245,3 +250,44 @@ def test_a_pasted_report_becomes_a_redacted_ticket_with_a_local_key(tmp_path, ca
     assert "[email]" in t["description"] and "jane.doe" not in t["description"]
     assert t["steps_to_reproduce"] and t["source"] == "pasted text"
     assert sw.next_local_key() == "NEW-2"
+
+
+def test_a_jira_ticket_closes_item_2_only_when_its_discussion_brief_checks(repo, tmp_path, capsys):
+    close_until(2, repo, tmp_path)
+    (cl.home() / "triage" / "pd-1" / "ticket.json").write_text('{"key": "PD-1", "summary": "f returns 1"}')   # from Jira
+    note = "Expected f() to return 2; it returns 1 for every caller."
+    step("done", "2", "PD-1", "--note", note)
+    assert state()["items"][1]["status"] == "open" and "no discussion brief" in state()["items"][1]["evidence"][-1]["why"]
+    brief = cl.home() / "investigations" / "PD-1" / "discussion.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("## Questions\n### Q1 (a, 2026-11-01): why?\nAnswer from code: TODO\n## Deviation\n| expectation | verdict |\n|---|---|\n## Conflicts\nnone found\n")
+    step("done", "2", "PD-1", "--note", note)
+    assert state()["items"][1]["status"] == "open" and "--check` fails" in state()["items"][1]["evidence"][-1]["why"]
+    brief.write_text("## Questions\n### Q1 (a, 2026-11-01): why?\nAnswer from code: a.py:2\n## Deviation\n| expectation | verdict |\n|---|---|\n| f is 2 | deviates |\n## Conflicts\nnone found\n")
+    step("done", "2", "PD-1", "--note", note)
+    assert state()["items"][1]["status"] == "done"
+
+
+def test_an_undecided_ask_class_fix_blocks_any_item_and_stops_the_run(repo, tmp_path, capsys):
+    close_until(9, repo, tmp_path)
+    assert step("block", "9", "PD-1", "--reason", "fix deletes personal data and nobody has decided") == 1   # item 9 is not blockable on its own
+    assert step("block", "9", "PD-1", "--ask", "vibes", "--reason", "fix deletes personal data and nobody has decided") == 1
+    assert "one of: auth" in capsys.readouterr().err
+    assert step("block", "9", "PD-1", "--ask", "personal-data", "--reason", "The fix deletes personal data; options A or B; default A.") == 0
+    it = state()["items"][8]
+    assert it["status"] == "blocked" and it["ask"] == "personal-data" and it["reason"].startswith("needs a person (personal-data)")
+    assert cl.is_blocked("PD-1")
+    assert "needs a person (personal-data)" in (cl.task_dir("PD-1") / "scratchpad.md").read_text()
+
+
+def test_a_static_loop_is_recorded_as_static_and_the_bugs_test_must_execute(repo, tmp_path):
+    close_until(3, repo, tmp_path)
+    static = "! grep -q 'return 2' a.py && echo 'f RETURNS 1' && exit 1"
+    step("done", "3", "PD-1", "--run", static, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static")
+    it = state()["items"][2]
+    assert it["status"] == "done" and it["evidence"][0]["static"]
+    pad = (cl.task_dir("PD-1") / "scratchpad.md").read_text()
+    assert "[static: reads the code, does not run it]" in pad and "symptom 'f RETURNS 1'" in pad and "grep -q 'return 2' a.py" in pad
+    close_until(10, repo, tmp_path)
+    step("done", "10", "PD-1", "--run", static, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static")
+    assert state()["items"][9]["status"] == "open" and "executes the code" in state()["items"][9]["evidence"][-1]["why"]

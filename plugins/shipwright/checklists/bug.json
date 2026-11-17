@@ -14,15 +14,16 @@
     {
       "id": 2,
       "title": "Expected and actual, in two lines",
-      "do": "Write what is wrong and what correct looks like, in the ticket's own terms. With a Jira ticket, run `shipwright triage brief KEY`, answer every question the discussion asks from the code or the ticket, and run `shipwright triage brief KEY --check` until it passes; say in the note who decided what and when. If the ticket answers neither expected nor actual, say so: that is the first thing the loop must pin down.",
+      "do": "Write what is wrong and what correct looks like, in the ticket's own terms. With a Jira ticket, run `shipwright triage brief KEY`, answer every question the discussion asks from the code or the ticket, and run `shipwright triage brief KEY --check` until it passes (the item does not close before it does); say in the note who decided what and when. If the ticket answers neither expected nor actual, say so: that is the first thing the loop must pin down.",
       "need": [
         "note"
-      ]
+      ],
+      "brief_check": true
     },
     {
       "id": 3,
       "title": "A command that goes red on this bug",
-      "do": "Before reading code for a theory, build one command that drives the bug's code path and asserts the user's exact symptom, and run it. In this order: a failing test at whatever seam reaches it, a curl or HTTP script against a running service, a CLI call with a fixture, a headless browser script, a replay of a captured request or log, a throwaway harness, a fuzz loop, a `git bisect run` harness, a diff between two versions. It must fail now for the reported reason, the same way every run, in seconds. If nothing reachable goes red, that is not a stop and never a question: try every other surface (the environment the ticket names, staging, the local stack, a replay with the real code or model), then skip this item with every attempt and what stopped it. The fix may still go ahead if it is small and reversible, on a recorded default, and the PR's first lines say 'not reproduced on X; checked Y, could not check Z'.",
+      "do": "Before reading code for a theory, build one command that drives the bug's code path and asserts the user's exact symptom, and run it. In this order: a failing test at whatever seam reaches it, a curl or HTTP script against a running service, a CLI call with a fixture, a headless browser script, a replay of a captured request or log, a throwaway harness, a fuzz loop, a `git bisect run` harness, a diff between two versions. It must fail now for the reported reason, the same way every run, in seconds. If nothing reachable goes red, that is not a stop and never a question: try every other surface (the environment the ticket names, staging, the local stack, a replay with the real code or model), then skip this item with every attempt and what stopped it. The fix may still go ahead if it is small and reversible, on a recorded default, and the PR's first lines say 'not reproduced on X; checked Y, could not check Z'. A loop that only reads the code (a grep, a diff of two procedures) is weaker than one that runs it: mark it with --static so the PR says so.",
       "need": [
         "run:fail"
       ],
@@ -79,7 +80,7 @@
     {
       "id": 9,
       "title": "Worktree from the latest main",
-      "do": "`shipwright worktree new KEY --repo NAME` (one per repo the fix touches), then `shipwright task init KEY --kind bug --route TICKET.md` (exactly once: it overwrites an existing record) and `shipwright task triage proposal.md` in it. Never work on main or in the person's own checkout.",
+      "do": "Before this item: if the fix is ask-class (auth, schema, prompts, personal data, production, deploy, merge, product) and no person has decided it, block this item with `shipwright step block 9 --ask CLASS --reason TEXT` (the decision, the options, the default you would take): nothing is built past an undecided ask-class change. Otherwise: `shipwright worktree new KEY --repo NAME` (one per repo the fix touches), then `shipwright task init KEY --kind bug --route TICKET.md` (exactly once: it overwrites an existing record) and `shipwright task triage proposal.md` in it. Never work on main or in the person's own checkout.",
       "need": [
         "worktree"
       ],
@@ -93,7 +94,8 @@
         "run:fail"
       ],
       "blockable": true,
-      "hint": "--run \"<the test command>\" --expect fail --symptom \"<the assertion or error that is the bug>\" --cwd <worktree>"
+      "hint": "--run \"<the test command>\" --expect fail --symptom \"<the assertion or error that is the bug>\" --cwd <worktree>",
+      "executes": true
     },
     {
       "id": 11,
