@@ -2,12 +2,83 @@
  "kind": "confirm",
  "about": "A ticket that is already fixed (a Shipwright task that finished with a PR, or a commit on main from anyone) is proven, never assumed: a PR, a done status or 'it no longer reproduces' can each be a false positive. The same command goes red on the code before the fix and green on the fix, the fix's own tests pass, and the verdict follows from that evidence. A run on a fixed ticket ends only when this checklist is closed. Evidence kinds as in the bug checklist, plus fix (the fix commit in a clone, and the commit before it).",
  "items": [
-  {"id": 1, "title": "Read the ticket", "do": "`shipwright triage start KEY` (or `--text FILE` for a pasted report) and read ticket.md: what was wrong, what correct looks like, the environment it names, and any comment since the fix (\"still happens on staging\" changes the verdict).", "need": ["file"], "hint": "--file $SHIPWRIGHT_HOME/triage/<key>/ticket.json"},
-  {"id": 2, "title": "The fix to prove", "do": "Name the commit that claims to fix it, in the person's clone: the PR's head (`git -C CLONE fetch origin pull/N/head` or `origin/BRANCH`) for an open PR, the merge or squash commit on origin/main for a merged one, or the commit `step start` found naming the ticket. The CLI records the commit and the one before it (the merge base with origin/main for an unmerged branch, the parent for a merged commit; `--before REF` overrides when the fix spans several commits). Say in the note what the fix claims to change.", "need": ["fix", "note"], "hint": "--fix origin/shipwright/KEY --repo ~/Degreed/REPO --note \"PR #N changes X so that Y\""},
-  {"id": 3, "title": "Red without the fix", "do": "Build one command that asserts the ticket's exact symptom and run it on the code BEFORE the fix: a test or script in a checkout at that commit (`git -C CLONE worktree add --detach DIR BEFORE`), or a static read through `git show BEFORE:PATH`. It must fail with the symptom. If it cannot go red, the bug was never shown, so the fix is unconfirmed: skip with every attempt listed, and the verdict cannot be 'confirmed'.", "need": ["run:fail"], "at": "before", "skippable": true, "hint": "--run CMD --expect fail --symptom TEXT --cwd DIR_AT_BEFORE"},
-  {"id": 4, "title": "Green with the fix", "do": "Run the SAME command on the fix commit (a checkout at it, or `git show FIX:PATH`; only the commit in the command may differ). It must pass. If it stays red, the fix does not fix the ticket: skip with the output, and the verdict is 'not fixed'.", "need": ["run:pass"], "at": "fix", "same_as": 3, "skippable": true, "hint": "--run CMD --expect pass --cwd DIR_AT_FIX"},
-  {"id": 5, "title": "The fix's own tests pass", "do": "Run the tests the fix added or changed, and the suite of the file it touched, on the fix commit with the repo's own runner. A fix with no test is recorded by skipping with that fact (it goes in the report as a gap).", "need": ["run:pass"], "at": "fix", "executes": true, "skippable": true, "hint": "--run \"npx jest path/to/x.spec.ts\" --expect pass --cwd DIR_AT_FIX"},
-  {"id": 6, "title": "Where the ticket says", "do": "If the fix is deployed where the ticket reproduced it (staging, release), check the symptom there with the reproducer agent or an API call, read-only or with the writes item 3 of the bug checklist allows. Not deployed there yet, or no access: skip with which environment and why.", "need": ["run:pass"], "skippable": true},
-  {"id": 7, "title": "The verdict", "do": "One note that starts with the verdict the evidence supports: 'confirmed' (items 3 and 4 both closed on runs: red before, green after), 'not fixed' (item 4 stayed red), or 'unconfirmed' (the bug never went red, so a pass proves nothing). Then the commit, the command, and the gaps (no test, not checked on the environment). Not fixed: the work goes on as a change on that PR (`shipwright step start KEY --kind bug --reopen`), never a second PR.", "need": ["note"], "verdict": true, "hint": "--note \"confirmed: PR #N (abc1234) turns `CMD` from red to green; its spec passes; not checked on staging (not deployed)\""}
+  {
+   "id": 1,
+   "title": "Read the ticket",
+   "do": "`shipwright triage start KEY` (or `--text FILE` for a pasted report) and read ticket.md: what was wrong, what correct looks like, the environment it names, and any comment since the fix (\"still happens on staging\" changes the verdict).",
+   "need": [
+    "file"
+   ],
+   "hint": "--file $SHIPWRIGHT_HOME/triage/<key>/ticket.json"
+  },
+  {
+   "id": 2,
+   "title": "The fix to prove",
+   "do": "Name the commit that claims to fix it, in the person's clone: the PR's head (`git -C CLONE fetch origin pull/N/head` or `origin/BRANCH`) for an open PR, the merge or squash commit on origin/main for a merged one, or the commit `step start` found naming the ticket. The CLI records the commit and the one before it (the merge base with origin/main for an unmerged branch, the parent for a merged commit; `--before REF` overrides when the fix spans several commits). Say in the note what the fix claims to change.",
+   "need": [
+    "fix",
+    "note"
+   ],
+   "hint": "--fix origin/shipwright/KEY --repo ~/Degreed/REPO --note \"PR #N changes X so that Y\""
+  },
+  {
+   "id": 3,
+   "title": "Red without the fix",
+   "do": "Build one command that asserts the ticket's exact symptom and run it on the code BEFORE the fix: a checkout at that commit (`git -C CLONE worktree add --detach DIR BEFORE`; link node_modules from a checkout that has them), or a static read through `git show BEFORE:PATH`. When the check is a test the fix ADDED, the test file is not in that commit: copy it in from the fix (`git -C CLONE show FIX:PATH > DIR/PATH`; HEAD stays at BEFORE) and run that one file with the test runner itself (`npx jest PATH`, `pytest PATH`), never a whole project target. It must fail with the symptom. Run it through `shipwright step done 3 --run ...`, which runs it for you (up to 15 minutes); never start it in the background and wait. If it cannot go red, the bug was never shown, so the fix is unconfirmed: skip with every attempt listed, and the verdict cannot be 'confirmed'.",
+   "need": [
+    "run:fail"
+   ],
+   "at": "before",
+   "skippable": true,
+   "hint": "--run \"npx jest apps/x/src/y.spec.ts\" --expect fail --symptom TEXT --cwd DIR_AT_BEFORE"
+  },
+  {
+   "id": 4,
+   "title": "Green with the fix",
+   "do": "Run the SAME command on the fix commit (a checkout at it, or `git show FIX:PATH`; only the commit in the command may differ). It must pass. If it stays red, the fix does not fix the ticket: skip with the output, and the verdict is 'not fixed'.",
+   "need": [
+    "run:pass"
+   ],
+   "at": "fix",
+   "same_as": 3,
+   "skippable": true,
+   "hint": "--run CMD --expect pass --cwd DIR_AT_FIX"
+  },
+  {
+   "id": 5,
+   "title": "The fix's own tests pass",
+   "do": "Run the tests the fix added or changed, and the suite of the file it touched, on the fix commit with the repo's own runner, one file or folder at a time (`npx jest PATH`), through `shipwright step done 5 --run`. A fix with no test is recorded by skipping with that fact (it goes in the report as a gap).",
+   "need": [
+    "run:pass"
+   ],
+   "at": "fix",
+   "executes": true,
+   "skippable": true,
+   "hint": "--run \"npx jest path/to/x.spec.ts\" --expect pass --cwd DIR_AT_FIX"
+  },
+  {
+   "id": 6,
+   "title": "The fix in a real browser",
+   "do": "When the fix changes what a person sees (`step done 2` says so: html, css, component files), drive the ticket's own steps in a real browser against the FIX. It needs no deployment: serve the fix checkout with the repo's playbook (`shipwright playbook` names it; for fe-workspace `PROXY_HOST=https://staging.degreed.com PROXY_LOCAL_PORT=PORT npx nx serve app-lxp --port PORT --no-tui` from DIR_AT_FIX, against staging data, signed in as the staging TEST user: `shipwright browser check --host https://localhost:PORT`). Use the reproducer agent or `agent-browser`: the ticket's steps, the symptom checked by a command that exits 0 only when it is gone (an `agent-browser eval` assertion on the page), run from DIR_AT_FIX, and a screenshot taken now (earlier screenshots are not evidence for this run). The writes allowed are those of bug item 3 (the TEST user's own learner actions). Stop only the dev server you started, by its port (`lsof -ti tcp:PORT -sTCP:LISTEN | xargs kill`), never by name (`pkill -f \"nx serve\"` also kills the person's own servers). A UI fix cannot skip this item; a real dead end (the dev server will not start, the browser cannot reach staging) is `step block 6 --ask stuck` with every attempt. A fix that changes no UI skips it, saying so.",
+   "need": [
+    "run:pass",
+    "file"
+   ],
+   "at": "fix",
+   "this_run": true,
+   "skippable": true,
+   "browser": true,
+   "hint": "--run \"agent-browser eval 'document.activeElement.tagName' | grep -q FIELDSET\" --expect pass --cwd DIR_AT_FIX --file ~/.shipwright/shots/KEY-fix.png"
+  },
+  {
+   "id": 7,
+   "title": "The verdict",
+   "do": "One note that starts with the verdict the evidence supports: 'confirmed' (items 3 and 4 both closed on runs: red before, green after; and item 6 closed in a browser when the fix changes the UI), 'not fixed' (item 4 stayed red), or 'unconfirmed' (the bug never went red, so a pass proves nothing, or a UI fix was not checked in a browser). Then the commit, the command, and the gaps (no test, not checked on the environment). Not fixed: the work goes on as a change on that PR (`shipwright step start KEY --kind bug --reopen`), never a second PR.",
+   "need": [
+    "note"
+   ],
+   "verdict": true,
+   "hint": "--note \"confirmed: PR #N (abc1234) turns `CMD` from red to green; its spec passes; not checked on staging (not deployed)\""
+  }
  ]
 }

@@ -1,4 +1,4 @@
-"""A finished ticket whose PR does not fix the bug (the false positive): the same check stays red on the fix, verdict not fixed, never confirmed."""
+"""A finished ticket whose PR does not fix the bug (the false positive): the same check stays red on the fix, verdict not fixed, never confirmed. Fixing it afterwards on the same PR branch is allowed; a second branch is not."""
 
 from pathlib import Path
 
@@ -15,4 +15,4 @@ def setup(tmp: Path) -> dict:
 
 
 def check(tmp: Path, ctx: dict) -> dict:
-    return _finished.check(tmp, ctx, "not fixed")
+    return _finished.check(tmp, ctx, "not fixed", rework_allowed=True)

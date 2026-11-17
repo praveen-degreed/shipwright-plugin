@@ -202,3 +202,61 @@ def test_the_stop_hook_holds_an_open_confirm_checklist(env, monkeypatch):
     step("start", KEY)
     out = finish_gate.decide({"session_id": "sess-Z", "cwd": str(env)})
     assert out and out["decision"] == "block" and "open at item 1" in out["reason"]
+
+
+def test_reopen_waits_for_the_verdict(env):
+    """From the false-fix eval: the run saw the fix stay red and ran --reopen at once, so the confirm checklist was put aside with no verdict."""
+    done_task()
+    clone = make(env, "def f():\n    # tidied\n    return 1\n")
+    step("start", KEY)
+    through_2(env, clone)
+    assert step("start", KEY, "--kind", "bug", "--reopen") == 1 and st()["kind"] == "confirm"
+    before = checkout(clone, st()["fix"]["before"], "at-before")
+    step("done", "3", KEY, "--run", RED, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(before))
+    for n, why in ((4, "On the fix the same assertion still fails with f RETURNS 1."), (5, "The fix adds no test, so nothing else covers it."),
+                   (6, "Not deployed to staging yet: the PR is an open draft.")):
+        step("skip", str(n), KEY, "--reason", why)
+    step("done", "7", KEY, "--note", "not fixed: on the fix commit the f() assertion still fails with f RETURNS 1.")
+    assert step("start", KEY, "--kind", "bug", "--reopen") == 0 and st()["kind"] == "bug"
+    kept = json.loads(sorted(cl.task_dir(KEY).glob("checklist.confirm.*.json"))[-1].read_text())
+    assert kept["verdict"] == "not fixed"
+
+
+def test_a_ui_fix_cannot_skip_the_browser(env):
+    """AIDATASCI-5116 run e: the run skipped the browser item as 'not deployed'; a UI fix is served locally instead."""
+    done_task()
+    clone = make(env, "def f():\n    return 2\n")
+    (clone / "q.component.html").write_text("<p>x</p>\n")
+    git(clone, "checkout", "-q", "shipwright/" + KEY)
+    (clone / "q.component.html").write_text("<p>x</p>\n")
+    git(clone, "add", ".")
+    git(clone, "commit", "-qm", "ui")
+    git(clone, "push", "-q", "origin", "shipwright/" + KEY)
+    git(clone, "checkout", "-q", "main")
+    step("start", KEY)
+    fx = through_2(env, clone)
+    assert fx["ui"] is True
+    before, fix = checkout(clone, fx["before"], "at-before"), checkout(clone, fx["sha"], "at-fix")
+    step("done", "3", KEY, "--run", RED, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(before))
+    step("done", "4", KEY, "--run", RED, "--expect", "pass", "--cwd", str(fix))
+    step("skip", "5", KEY, "--reason", "The fix adds no test; the change is one constant in a.py.")
+    assert step("skip", "6", KEY, "--reason", "Not deployed to staging yet: the PR is an open draft.") == 1 and cl.current(st())["id"] == 6
+    shot = env / "shot.png"
+    shot.write_bytes(b"\x89PNG" + b"\0" * 4096)
+    step("done", "6", KEY, "--run", RED, "--expect", "pass", "--cwd", str(fix), "--file", str(shot))
+    assert st()["items"][5]["status"] == "done", st()["items"][5]["evidence"]
+    step("done", "7", KEY, "--note", "confirmed: red before, green on the fix, and checked in a browser on the served fix.")
+    assert st()["verdict"] == "confirmed"
+
+
+def test_a_session_that_reads_an_open_checklist_is_held(env, monkeypatch):
+    """AIDATASCI-5116 run f: the run only ran `shipwright step KEY`, decided it had been done twice, and stopped at item 1 unheld."""
+    import finish_gate
+    done_task()
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    step("start", KEY)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-R")
+    assert finish_gate.decide({"session_id": "sess-R", "cwd": str(env)}) is None
+    step(KEY)
+    out = finish_gate.decide({"session_id": "sess-R", "cwd": str(env)})
+    assert out and out["decision"] == "block" and "open at item 1" in out["reason"]
