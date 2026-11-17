@@ -155,3 +155,17 @@ def test_without_clones_a_quote_is_still_required_but_not_checked(tmp_path, monk
     md = "### Q1 [behaviour] (Ann, 2026-10-06): why?\nAlready answered on the ticket: no\nAnswer from code: %s\n\n## Deviation\n| expectation | verdict |\n|---|---|\n| x | deviates |\n## Conflicts\nnone found\n"
     assert m.check(md % 'Organization_DeleteUser.sql:617 "/* aicoach / Maestro */"') == []
     assert any("in quotes" in p for p in m.check(md % "Organization_DeleteUser.sql:617"))
+
+
+def test_a_question_must_keep_its_labels_or_it_is_never_checked(tmp_path, monkeypatch):
+    """Eval run 2026-11-17: the agent wrote the right answers but deleted 'Already answered on the ticket:' and 'Answer from code:',
+    so the later-reply and quote checks found nothing to read and --check passed."""
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(tmp_path))
+    m = load()
+    tail = "\n## Deviation\n| expectation | verdict |\n|---|---|\n| x | deviates |\n## Conflicts\nnone found\n"
+    head = "### Q1 [ownership] (Ann, 2026-11-01): Which team owns it?\nLater replies that may answer it (read each):\n- 2026-11-03, Bob: we don't own it\n"
+    bare = head + "yes: Bob, 2026-11-03\ncannot answer from code: no CODEOWNERS\n" + tail
+    probs = m.check(bare)
+    assert any("keep the line label(s) 'Already answered on the ticket:' and 'Answer from code:'" in p for p in probs), probs
+    good = head + "Already answered on the ticket: yes: Bob, 2026-11-03\nAnswer from code: cannot answer from code: no CODEOWNERS\n" + tail
+    assert m.check(good) == []

@@ -52,6 +52,28 @@ def _next_line(scratch: list) -> str:
     return ""
 
 
+PR_URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
+
+
+def finished(key: str) -> dict:
+    """A task that ended on purpose: {"status", "pr"}, or {} when the work is not finished. A finished task is reported, never restarted."""
+    d = home() / "tasks" / key
+    st = _state(d)
+    if st.get("status") not in ("done", "closed", "merged") and not _closed(d):
+        return {}
+    pr = st.get("pr") or ""
+    if not pr:
+        for f in ("handoff.md", "scratchpad.md"):
+            try:
+                m = PR_URL.search((d / f).read_text(errors="replace"))
+            except OSError:
+                m = None
+            if m:
+                pr = m.group(0)
+                break
+    return {"status": st.get("status") or "closed", "pr": pr}
+
+
 def _checklist(key: str) -> dict:
     """The ticket's guided checklist, or what to do when a bug has none yet: the checklist decides the next step, not an older NEXT line."""
     d = home() / "tasks" / key
@@ -70,7 +92,7 @@ def _checklist(key: str) -> dict:
             nxt = "checklist item %s (%s) is blocked: %s. If the person has now decided: `shipwright step unblock %s --decision TEXT` with their words, then go on; otherwise the run ends here" % (cur["id"], titles.get(cur["id"], ""), cur.get("reason", ""), cur["id"])
         else:
             nxt = "checklist item %s (%s): `shipwright step %s` shows what closes it" % (cur["id"], titles.get(cur["id"], ""), key)
-        return {"kind": s.get("kind", ""), "closed": closed, "total": len(items), "next": nxt}
+        return {"kind": s.get("kind", ""), "closed": closed, "total": len(items), "next": nxt, "item": cur["id"] if cur else 0}
     try:
         tk = json.loads((home() / "triage" / key.lower() / "ticket.json").read_text())
     except (OSError, ValueError):
@@ -91,10 +113,16 @@ def describe(key: str, now: float = None) -> dict:
     files = [str(p) for p in (inv / "proposal.md", d / "proposal.md", d / "plan.md", d / "scratchpad.md", d / "handoff.md", d / "review.md") if p.exists()]
     touched = max([p.stat().st_mtime for p in map(Path, files)] + [st.get("updated", 0)] or [0])
     wt = st.get("worktree") or ""
+    done = finished(key)
     cl = _checklist(key)
+    stray = bool(done and cl and cl.get("total") and 0 < cl.get("item", 0) <= 9)
+    if done and (not cl.get("total") or stray):
+        cl = {}   # a finished task is reported, not restarted; a checklist started on it that never reached the build does not override its PR
     return {"checklist": cl, "earlier_next": (st.get("next") or _next_line(scratch)) if cl else "",
         "ticket": key, "kind": st.get("kind") or cl.get("kind", ""), "status": st.get("status", "triage (no task yet)"), "phase": st.get("phase", "triage"),
-        "next": cl.get("next") or st.get("next") or _next_line(scratch), "worktree": wt, "worktree_exists": bool(wt) and Path(wt).exists(),
+        "finished": done, "stray_checklist": stray,
+        "next": ("finished (%s)%s: nothing to resume; change it only if the person asks for a change" % (done["status"], (": " + done["pr"]) if done.get("pr") else "")) if done and not cl
+                else (cl.get("next") or st.get("next") or _next_line(scratch)), "worktree": wt, "worktree_exists": bool(wt) and Path(wt).exists(),
         "files": files, "scratchpad_tail": [l[:200] for l in scratch[-6:]], "age_s": int(now - touched) if touched else None,
     }
 
@@ -159,7 +187,11 @@ def render_one(i: dict) -> str:
         L.append("  worktree: %s%s" % (i["worktree"], "" if i["worktree_exists"] else "  (MISSING: recreate with `shipwright worktree new`)"))
     L += ["  read first: " + f for f in i["files"]]
     L += ["  scratchpad: " + l for l in i["scratchpad_tail"]]
-    if cl:
+    if i.get("stray_checklist"):
+        L.append("  note: a checklist was started after this task finished and stopped before the build; it is not needed unless the person asks for a change")
+    if i.get("finished") and not cl:
+        L.append("  continue: nothing to do. Report the PR above; review comments or a requested change are new work on that PR, never a fresh start")
+    elif cl:
         L.append("  continue: follow shipwright:bug from the next step above (read those files first; never run `shipwright task init` again if a task exists)")
     else:
         L.append("  continue: /shipwright:ship %s  (read those files first; do not start over, do not run `shipwright task init` again if a task exists; start from the next step)" % i["ticket"])

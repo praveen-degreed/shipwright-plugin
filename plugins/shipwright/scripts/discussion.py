@@ -236,6 +236,10 @@ def check(md: str) -> list:
     todo = [n for n in todo if "Fill EVERY" not in md.splitlines()[n - 1]]
     if todo:
         p.append("%d unfilled TODO(s), first at line %d" % (len(todo), todo[0]))
+    for blk in re.finditer(r"^### (Q\d+)[^\n]*\n(.*?)(?=^### |^## |\Z)", md, re.M | re.S):   # the labels are what the checks below read: a question without them is never checked
+        missing = [lab for lab in ("Already answered on the ticket:", "Answer from code:") if not re.search(r"^" + re.escape(lab), blk.group(2), re.M)]
+        if missing:
+            p.append("%s: keep the line label(s) %s and write the answer after them" % (blk.group(1), " and ".join("'%s'" % x for x in missing)))
     for m in re.finditer(r"^### (Q\d+)[^\n]*\n(?:[^\n]*\n)*?Answer from code: ([^\n]*)", md, re.M):
         ans = m.group(2)
         if "TODO" in ans:
