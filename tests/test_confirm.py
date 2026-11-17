@@ -260,3 +260,14 @@ def test_a_session_that_reads_an_open_checklist_is_held(env, monkeypatch):
     step(KEY)
     out = finish_gate.decide({"session_id": "sess-R", "cwd": str(env)})
     assert out and out["decision"] == "block" and "open at item 1" in out["reason"]
+
+
+def test_the_hold_says_to_run_subagents_in_the_foreground(env, monkeypatch):
+    """PD-138395 run k: the reproducer agent ran in the background; the run could not wait and ended at item 3."""
+    import finish_gate
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-F")
+    done_task()
+    step("start", KEY)
+    reason = finish_gate.decide({"session_id": "sess-F", "cwd": str(env)})["reason"]
+    assert "background agent" in reason and "foreground" in reason
+    assert "never in the background" in (ROOT / "plugins/shipwright/skills/bug/SKILL.md").read_text()

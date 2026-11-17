@@ -931,8 +931,10 @@ def session_hold(session_id: str) -> str:
         key = s.get("ticket") or f.parent.name
         sp = spec(s, cur["id"])
         out = ["Shipwright checklist %s is open at item %d (%s); a run does not end on an open item." % (key, cur["id"], cur["title"]),
-               "Never end a turn to wait for a background job: in a headless run that ends the run. Run the check in the foreground through "
-               "`shipwright step done %d %s --run CMD ...` (it runs it, up to 15 minutes); a slow check is narrowed (one test file with the runner itself), not backgrounded." % (cur["id"], key)]
+               "Never end a turn to wait for a background job or a background agent: in a headless run that ends the run. Run the check in the foreground through "
+               "`shipwright step done %d %s --run CMD ...` (it runs it, up to 15 minutes); a slow check is narrowed (one test file with the runner itself), not backgrounded. "
+               "A subagent (the reproducer, claim-verify) is started in the foreground (never run_in_background) so its result comes back in this turn; "
+               "one already running in the background is waited for, or its files are read, never left." % (cur["id"], key)]
         if sp.get("skippable"):
             out.append("Not reproduced, or blocked on access or a write, is not a stop: try the other surfaces, then `shipwright step skip %d %s --reason TEXT` listing every attempt, and go on." % (cur["id"], key))
         out.append("A decision only a person may take, or a real dead end: `shipwright step block %d %s --ask CLASS --reason TEXT` (classes: %s); the reason goes in the final message." % (cur["id"], key, ", ".join(ASK_CLASSES)))
