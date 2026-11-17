@@ -575,7 +575,15 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
 def off_main(e: dict, run=subprocess.run) -> str:
     """Why a run before the worktree exists may not be measuring origin/main, or "": a static read must name a ref; a run from a git checkout must be on origin/main."""
     if e.get("static"):
-        if not re.search(r"git\s+(-C\s+\S+\s+)?(show|grep|log|diff|cat-file)\b.*(origin/|refs/remotes/|@\{u\})", e["cmd"]):
+        text = e["cmd"]
+        for tok in re.findall(r"(?:^|\s)((?:/|\./|~/)?[\w./~-]+\.(?:sh|bash|py))\b", e["cmd"]):   # a script the command runs: read what it does
+            f = Path(os.path.expanduser(tok))
+            f = f if f.is_absolute() else Path(e.get("cwd") or os.getcwd()) / f
+            try:
+                text += "\n" + f.read_text(errors="replace")[:20000]
+            except OSError:
+                pass
+        if not re.search(r"git\s+(-C\s+\S+\s+)?(show|grep|log|diff|cat-file)\b.*(origin/|refs/remotes/|@\{u\})", text):
             return "a static read before the worktree must read origin/main through git (git show origin/main:PATH, git grep PATTERN origin/main): a working tree may be on another branch"
         return ""
     top = _git(["rev-parse", "--show-toplevel"], e.get("cwd") or os.getcwd(), run)

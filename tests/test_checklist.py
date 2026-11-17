@@ -357,3 +357,16 @@ def test_status_lists_a_checklist_with_no_task_and_marks_it_blocked(repo, tmp_pa
     assert row["status"] == "blocked" and row["phase"] == "checklist" and row["human_stops"] == 1
     assert row["checklist"] == {"kind": "bug", "closed": 8, "total": 15, "item": 9, "blocked": True,
                                 "now": "item 9 blocked: Worktree from the latest main"}
+
+
+def test_a_static_script_that_reads_origin_main_itself_is_accepted(repo, tmp_path):
+    """Run 4 on PD-132025: red.sh ran `git show origin/main:...` inside; only the command line was read, so it was refused."""
+    close_until(3, repo, tmp_path)
+    tree = tmp_path / "tree.sh"                                       # a script that greps the working tree is still refused
+    tree.write_text("#!/bin/sh\ngrep -q 'return 1' a.py && echo 'f RETURNS 1' && exit 1\n")
+    step("done", "3", "PD-1", "--run", "sh %s" % tree, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static")
+    assert "must read origin/main through git" in state()["items"][2]["evidence"][-1]["why"]
+    script = tmp_path / "red.sh"
+    script.write_text("#!/bin/sh\n! git show \"origin/main:a.py\" | grep -q 'return 2' && echo 'f RETURNS 1' && exit 1\n")
+    step("done", "3", "PD-1", "--run", "sh %s" % script, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static")
+    assert state()["items"][2]["status"] == "done"
