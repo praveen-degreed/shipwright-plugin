@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-QUOTE = re.compile(r'^>\s*"(.+?)"\s*[—–-]+\s*([\w.\-]+):(\S+)\s*$', re.M)
+QUOTE = re.compile(r'^>\s*"(.+?)"\s*[—–-]+\s*([\w.\-]+):(\S(?:.*\S)?)\s*$', re.M)   # a path may contain spaces ("Stored Procedures/X.sql")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gitref  # noqa: E402
 

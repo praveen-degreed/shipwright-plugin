@@ -80,3 +80,23 @@ def test_the_shipped_notes_are_well_formed():
             fm = knowledge._front(p.read_text())
             assert fm and all(k in fm for k in knowledge.NEED), p
 
+
+
+def test_every_note_is_in_the_index_and_every_maestro_note_quotes_its_source():
+    """The Maestro pack (2026-11-17): the investigator finds notes through index.md, and a pack note without a quote cannot be checked against origin/main."""
+    d = Path(__file__).resolve().parents[1] / "plugins" / "shipwright" / "knowledge"
+    index = (d / "index.md").read_text()
+    notes = [p for p in d.rglob("*.md") if p.name not in ("README.md", "index.md", "hot.md")]
+    for p in notes:
+        assert "[%s]" % p.relative_to(d).as_posix() in index, p
+    pack = [p for p in notes if p.parent.name == "maestro"]
+    assert len(pack) >= 20
+    for p in pack:
+        assert knowledge.QUOTE.search(p.read_text()), p
+    assert "maestro/who-owns-maestro-code.md" in (d / "hot.md").read_text()
+
+
+def test_a_quote_whose_path_has_a_space_is_still_checked(tmp_path, monkeypatch):
+    """`Stored Procedures/X.sql` paths were skipped by the quote pattern, so those quotes were never verified."""
+    line = '> "exec agents.Conversations_DeleteForUsers" - Degreed:trunk/Degreed.SqlDb/dbo/Stored Procedures/DeleteUser.sql'
+    assert knowledge.QUOTE.findall(line) == [("exec agents.Conversations_DeleteForUsers", "Degreed", "trunk/Degreed.SqlDb/dbo/Stored Procedures/DeleteUser.sql")]
