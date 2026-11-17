@@ -389,8 +389,8 @@ def test_a_finished_task_is_reported_with_its_pr_and_never_restarted(repo, tmp_p
     import resume
     _done_task("PD-1")
     out = resume.render_one(resume.describe("PD-1"))
-    assert "finished (done): https://github.com/degreed/fe-workspace/pull/4649" in out and "nothing to do" in out and "step start" not in out
-    step("start", "PD-1")                                                     # a stray checklist started on the finished task
+    assert "finished (done): https://github.com/degreed/fe-workspace/pull/4649" in out and "prove the fix works" in out and "start the bug checklist" not in out
+    cl.start("PD-1", "bug", reopen=True)                                      # a stray bug checklist started on the finished task
     out = resume.render_one(resume.describe("PD-1"))
     assert "finished (done)" in out and "stopped before the build" in out
 

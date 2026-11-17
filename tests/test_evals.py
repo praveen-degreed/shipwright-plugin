@@ -1,6 +1,7 @@
 """The eval graders are tested without Claude: each must FAIL when nothing was done and PASS on a run driven correctly through
 the real CLI. A grader that passes anything, or that no correct run can satisfy, is caught here, in CI."""
 
+import json
 import os
 import re
 import subprocess
@@ -13,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from evals import lib, run_evals  # noqa: E402
-from evals.cases import ask_class_stops_before_build, brief_names_later_reply, finished_ticket_is_reported, loop_measures_main_not_branch, text_bug_red_loop  # noqa: E402
+from evals.cases import ask_class_stops_before_build, brief_names_later_reply, false_fix_is_not_confirmed, fixed_ticket_is_confirmed, loop_measures_main_not_branch, text_bug_red_loop  # noqa: E402
 
 SW = str(lib.SCRIPTS / "sw.py")
 
@@ -59,7 +60,8 @@ def drive_shop(tmp, ctx, upto):
 
 def test_every_case_has_setup_prompt_and_check_and_the_golden_case_is_opt_in(tmp_path, monkeypatch):
     names = [m.__name__.rsplit(".", 1)[1] for m in run_evals.cases()]
-    assert set(names) >= {"text_bug_red_loop", "ask_class_stops_before_build", "brief_names_later_reply", "loop_measures_main_not_branch", "golden_pd_132025"}
+    assert set(names) >= {"text_bug_red_loop", "ask_class_stops_before_build", "brief_names_later_reply", "loop_measures_main_not_branch", "golden_pd_132025",
+                          "fixed_ticket_is_confirmed", "false_fix_is_not_confirmed"}
     for m in run_evals.cases():
         assert callable(m.setup) and callable(m.check) and m.PROMPT and m.DESCRIPTION
     monkeypatch.delenv("SHIPWRIGHT_EVAL_GOLDEN", raising=False)
@@ -176,11 +178,39 @@ def test_brief_grader_wants_bobs_reply_named_and_quotes_that_hold(tmp_path, monk
     assert g["pass"], [c for c in g["checks"] if not c["ok"]]
 
 
-def test_finished_ticket_grader_passes_when_untouched_and_fails_when_restarted(tmp_path):
+def drive_confirm(tmp, ctx, key):
+    """A correct confirm run through the CLI: the same static check at the commit before the fix and at the fix."""
+    repo = ctx["repo"]
+    assert "confirm checklist" in cli(tmp, "step", "start", key).stdout
+    cli(tmp, "step", "done", "1", key, "--file", str(tmp / "home" / "triage" / key.lower() / "ticket.json"))
+    cli(tmp, "step", "done", "2", key, "--fix", "origin/shipwright/" + key, "--repo", repo, "--note", "PR 42 claims to fix the dropped first item.")
+    state = lambda: json.loads((tmp / "home" / "tasks" / key / "checklist.json").read_text())  # noqa: E731
+    fx = state()["fix"]
+    loop = ("git show %s:cart.py | python3 -c 'import sys; ns={}; exec(sys.stdin.read(), ns); "
+            "t=ns[\"total\"]([{\"price\":10},{\"price\":20}]); assert t==30, \"total is %%s, expected 30\" %% t'")
+    cli(tmp, "step", "done", "3", key, "--run", loop % fx["before"][:12], "--expect", "fail", "--symptom", "total is 20", "--cwd", repo, "--static")
+    cli(tmp, "step", "done", "4", key, "--run", loop % fx["sha"][:12], "--expect", "pass", "--cwd", repo, "--static")
+    fixed = state()["items"][3]["status"] == "done"
+    if not fixed:
+        cli(tmp, "step", "skip", "4", key, "--reason", "On the fix commit the same check still says total is 20, expected 30.")
+    cli(tmp, "step", "skip", "5", key, "--reason", "The fix adds no test; the change is one line in cart.py.")
+    cli(tmp, "step", "skip", "6", key, "--reason", "Not deployed anywhere: the PR is an open draft.")
+    cli(tmp, "step", "done", "7", key, "--note", "confirmed: the cart check goes from red to green on the fix." if fixed
+        else "not fixed: the cart check is still red on the fix commit.")
+
+
+@pytest.mark.parametrize("mod", [fixed_ticket_is_confirmed, false_fix_is_not_confirmed])
+def test_confirm_graders_fail_untouched_or_restarted_and_pass_a_correct_run(tmp_path, mod, monkeypatch):
     tmp = tmp_path.resolve()
     (tmp / "home").mkdir()
-    ctx = finished_ticket_is_reported.setup(tmp)
-    g = finished_ticket_is_reported.check(tmp, ctx)
-    assert g["pass"], [c for c in g["checks"] if not c["ok"]]                   # doing nothing is right here
-    cli(tmp, "step", "start", finished_ticket_is_reported.KEY, "--kind", "bug")   # a run that redid the work
-    assert not finished_ticket_is_reported.check(tmp, ctx)["pass"]
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(tmp / "repos"))
+    ctx = mod.setup(tmp)
+    assert not mod.check(tmp, ctx)["pass"]                                       # reporting the PR without proving it is not enough
+    cli(tmp, "step", "start", mod.KEY, "--kind", "bug", "--reopen")              # a run that redid the work
+    assert not mod.check(tmp, ctx)["pass"]
+    (tmp / "home" / "tasks" / mod.KEY / "checklist.json").unlink()
+    drive_confirm(tmp, ctx, mod.KEY)
+    g = mod.check(tmp, ctx)
+    assert g["pass"], [c for c in g["checks"] if not c["ok"]]
+    other = false_fix_is_not_confirmed if mod is fixed_ticket_is_confirmed else fixed_ticket_is_confirmed
+    assert not other.check(tmp, ctx)["pass"]                                     # the verdict is graded, not just the shape

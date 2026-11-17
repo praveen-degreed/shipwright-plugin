@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """shipwright step: one ordered checklist per ticket, worked one item at a time, each item closed only on evidence the code has checked.
 
-    shipwright step start KEY [--kind bug] [--force] [--cause-only]   begin the checklist for a ticket (--cause-only: the person asked only for the cause; the run may stop after item 8)
+    shipwright step start KEY [--kind bug|confirm] [--force] [--cause-only] [--reopen]   begin the checklist for a ticket (--cause-only: the person asked only for the cause; the run may stop after item 8)
+        a ticket that is already fixed (a finished Shipwright task, or commits on origin/main naming it) gets the confirm checklist instead of the
+        bug one: the fix is proven red-before, green-after, never assumed. --reopen: a requested change on that fix (or a fix proven not to work).
     shipwright step [KEY]                                the current item: what to do and what closes it
     shipwright step list [KEY]                           every item with its state
     shipwright step done N [KEY] EVIDENCE...             add evidence to the current item; it closes when its needs are met
@@ -107,17 +109,76 @@ def exists(key: str) -> bool:
     return bool(key) and state_path(key).is_file()
 
 
-def start(key: str, kind: str = "bug", force: bool = False, cause_only: bool = False) -> dict:
+def repos_root() -> Path:
+    return Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
+
+
+def main_commits(key: str, run=subprocess.run, days: int = 365) -> list:
+    """Commits on origin/main in the person's clones whose message names KEY: someone may already have fixed it. ["repo sha subject", ...]"""
+    out, seen = [], set()
+    root = repos_root()
+    try:
+        dirs = sorted(d for d in root.iterdir() if (d / ".git").exists())
+    except OSError:
+        return out
+    word = re.compile(r"(?<![\w-])%s(?![\w])" % re.escape(key), re.I)
+    for d in dirs:
+        try:
+            common = _git(["rev-parse", "--git-common-dir"], str(d), run).stdout.strip()
+            common = str((d / common).resolve()) if common else str(d)
+            if common in seen:
+                continue                    # a second worktree of a clone already searched
+            seen.add(common)
+            r = run(["git", "log", "origin/main", "-i", "--grep", key, "--since=%d.days" % days, "--format=%h %s", "-n", "5"],
+                    cwd=str(d), capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        out += ["%s %s" % (d.name, l) for l in (r.stdout or "").splitlines() if word.search(l)]
+    return out
+
+
+def already_fixed(key: str, run=subprocess.run) -> str:
+    """Why KEY looks fixed already (a finished Shipwright task with its PR, or commits on origin/main naming it), or "". Looking fixed is a claim to prove, not a result."""
+    try:
+        import resume
+        f = resume.finished(key)
+    except Exception:  # noqa: BLE001
+        f = {}
+    if f:
+        return "Shipwright already finished %s (%s%s)" % (key, f.get("status", "done"), ", " + f["pr"] if f.get("pr") else "")
+    hits = main_commits(key, run)
+    if hits:
+        return "origin/main already has commits naming %s: %s" % (key, "; ".join(hits[:3]))
+    return ""
+
+
+def start(key: str, kind: str = "", force: bool = False, cause_only: bool = False, reopen: bool = False, run=subprocess.run) -> dict:
+    """Begin KEY's checklist. A bug that looks fixed gets the confirm checklist instead (the note on the returned state says why), unless --reopen."""
     if not KEY_RE.match(key or ""):
         raise StepError("%r is not a ticket key like PD-12345 (pasted text gets one from `shipwright triage start --text FILE`)" % key)
-    if exists(key) and not force:
-        raise StepError("%s already has a checklist (shipwright step %s shows where it stands; --force starts over)" % (key, key))
+    kind, note = kind or "bug", ""
+    if kind == "bug" and not reopen and not cause_only:
+        why = already_fixed(key, run)
+        if why:
+            kind = "confirm"
+            note = ("%s. Looking fixed is a claim, not a result: started the confirm checklist instead, and the run ends only when it is closed "
+                    "(red before the fix, green on it, a verdict). A change the person asked for on that fix, or a fix proven not to work: "
+                    "`shipwright step start %s --kind bug --reopen`, as work on the same PR." % (why, key))
+    if exists(key):
+        old = load(key)
+        if old.get("kind") == kind and not force:
+            raise StepError("%s already has a %s checklist (shipwright step %s shows where it stands; --force starts over)" % (key, kind, key))
+        keep = task_dir(key) / ("checklist.%s.%s.json" % (old.get("kind", "old"), time.strftime("%Y%m%d%H%M%S")))
+        state_path(key).rename(keep)        # kept, never deleted: its evidence may close items of the new one
+        journal(key, "[checklist] the earlier %s checklist was kept as %s" % (old.get("kind", ""), keep.name))
     tpl = template(kind)
     s = {"ticket": key, "kind": kind, "started": _today(), "started_ts": time.time(), "items": [
         {"id": it["id"], "title": it["title"], "status": "open", "evidence": []} for it in tpl["items"]], "verifications": [],
          **({"cause_only": True} if cause_only else {})}
     save(key, s)
-    journal(key, "[checklist] started the %s checklist (%d items)" % (kind, len(s["items"])))
+    journal(key, "[checklist] started the %s checklist (%d items)%s" % (kind, len(s["items"]), ": " + note.split(". Looking")[0] if note else ""))
+    if note:
+        s["note"] = note
     return s
 
 
@@ -184,6 +245,8 @@ def _brief(e: dict) -> str:
         return e.get("url", "")
     if k == "clean":
         return "no added line contains %r" % e["pattern"]
+    if k == "fix":
+        return "fix %s (%s) in %s, before it %s%s" % (e.get("sha", "?")[:9], e.get("ref", ""), e.get("repo", ""), e.get("before", "?")[:9], ", merged" if e.get("merged") else "")
     return e.get("text", "")[:160]
 
 
@@ -389,6 +452,79 @@ def check_clean(pattern: str, wt: str, run=subprocess.run) -> dict:
     return e
 
 
+def _rev(ref: str, cwd: str, run=subprocess.run) -> str:
+    r = _git(["rev-parse", "--verify", "-q", ref + "^{commit}"], cwd, run)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def check_fix(ref: str, repo: str, before: str = "", run=subprocess.run) -> dict:
+    """The commit that claims to fix the ticket, and the commit before it: the merge base with origin/main for an unmerged branch, the parent for a commit on main."""
+    repo = str(Path(os.path.expanduser(repo or os.getcwd())).resolve())
+    e = {"kind": "fix", "ref": ref, "repo": repo, "ok": False}
+    sha = _rev(ref, repo, run)
+    if not sha:
+        e["why"] = "%s is not a commit in %s (fetch it first: git -C %s fetch origin pull/N/head, or origin BRANCH)" % (ref, repo, repo)
+        return e
+    merged = _git(["merge-base", "--is-ancestor", sha, "origin/main"], repo, run).returncode == 0
+    if before:
+        b = _rev(before, repo, run)
+    elif merged:
+        b = _rev(sha + "^", repo, run)
+    else:
+        b = _git(["merge-base", sha, "origin/main"], repo, run).stdout.strip()
+    if not b or b == sha:
+        e["why"] = "no commit before the fix could be found (pass --before REF)"
+        return e
+    e.update(sha=sha, before=b, merged=merged, ok=True)
+    return e
+
+
+REFISH = re.compile(r"(?<![\w/.-])([0-9a-f]{7,40}|(?:origin|refs|upstream)/[\w./-]+)(?![\w/-])")
+SHOW_REF = re.compile(r"git\s+(?:-C\s+\S+\s+)?(?:show|grep\s+.*?|ls-tree\s+(?:-r\s+)?(?:--name-only\s+)?|diff\s+)([^\s:'\"]+)(?::|\s|$)")
+
+
+def _refs_in(cmd: str) -> list:
+    return list(dict.fromkeys(REFISH.findall(cmd) + SHOW_REF.findall(cmd)))
+
+
+def off_ref(e: dict, sha: str, repo: str, run=subprocess.run) -> str:
+    """Why a run did not measure commit SHA, or "": a static read must name SHA (or a ref at it) through git; a run must be in a checkout whose HEAD is SHA."""
+    if e.get("static"):
+        if any(_rev(r, repo, run) == sha for r in _refs_in(e["cmd"])):
+            return ""
+        return "a static read must read that commit through git (git show %s:PATH), and none of the refs in the command is %s" % (sha[:9], sha[:9])
+    cwd = e.get("cwd") or os.getcwd()
+    if _git(["rev-parse", "--show-toplevel"], cwd, run).returncode != 0:
+        return "it ran outside a git checkout, so nothing shows which code it measured: run it in a checkout at %s (git -C REPO worktree add --detach DIR %s)" % (sha[:9], sha[:9])
+    head = _git(["rev-parse", "HEAD"], cwd, run).stdout.strip()
+    if head != sha:
+        return "it ran on %s, not %s: run it in a checkout at that commit (git -C REPO worktree add --detach DIR %s)" % (head[:9] or "?", sha[:9], sha[:9])
+    return ""
+
+
+def same_command(a: str, b: str, shas: tuple, repo: str, run=subprocess.run) -> bool:
+    """The two commands are one command apart from the commit they read."""
+    def norm(c):
+        for r in _refs_in(c):
+            if _rev(r, repo, run) in shas:
+                c = c.replace(r, "<COMMIT>")
+        return " ".join(c.split())
+    return norm(a) == norm(b)
+
+
+VERDICTS = ("confirmed", "not fixed", "unconfirmed")
+
+
+def verdict_for(s: dict) -> str:
+    """The verdict the confirm checklist's evidence supports: red before and green after confirms; red before and still red is not fixed; never red proves nothing."""
+    st = {it["id"]: it["status"] for it in s["items"]}
+    if st.get(3) == "done" and st.get(4) == "done":
+        return "confirmed"
+    if st.get(3) == "done" and st.get(4) == "skipped":
+        return "not fixed"
+    return "unconfirmed"
+
+
 def check_note(text: str) -> dict:
     t = (text or "").strip()
     return {"kind": "note", "text": redact.text(t), "ok": len(t) >= 20, **({} if len(t) >= 20 else {"why": "a note needs at least a sentence"})}
@@ -431,6 +567,7 @@ def gather(a: list, s: dict, sections=(), run=subprocess.run) -> list:
         out.append(check_commit(wt, run))
     out += [check_pr(u, wt, run) for u in _vals(a, "--pr")]
     out += [check_clean(p, wt, run) for p in _vals(a, "--clean")]
+    out += [check_fix(r, _val(a, "--repo"), _val(a, "--before"), run) for r in _vals(a, "--fix")]
     out += [check_note(t) for t in _vals(a, "--note")]
     return out
 
@@ -496,6 +633,10 @@ def show(key: str, s: dict) -> str:
     done = sum(1 for x in s["items"] if x["status"] in CLOSED)
     head = "%s · %s checklist · %d/%d closed" % (key, s["kind"], done, len(s["items"]))
     if it is None:
+        if s.get("kind") == "confirm":
+            return head + "\nAll items are closed: verdict %s. Report it with the commit and the command; %s" % (
+                s.get("verdict") or verdict_for(s), "nothing else to do." if (s.get("verdict") or verdict_for(s)) == "confirmed"
+                else "the fix needs work on the same PR: `shipwright step start %s --kind bug --reopen`." % key)
         return head + "\nAll items are closed. Finish with `shipwright task done`."
     sp = spec(s, it["id"])
     lines = [head, "", "%s %d. %s" % ("BLOCKED" if it["status"] == "blocked" else "NOW", it["id"], it["title"]), "  do: " + sp["do"]]
@@ -552,6 +693,31 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
                 why = off_main(e, run)
                 if why:
                     e["ok"], e["why"] = False, why
+    fx = s.get("fix") or {}
+    if sp.get("at"):
+        for e in new:
+            if e["kind"] == "run" and e.get("ok"):
+                if not fx:
+                    e["ok"], e["why"] = False, "no fix commit is recorded yet (item 2)"
+                    continue
+                why = off_ref(e, fx["before" if sp["at"] == "before" else "sha"], fx["repo"], run)
+                if why:
+                    e["ok"], e["why"] = False, why
+    if sp.get("same_as") and fx:
+        ref_runs = [e for e in item(s, sp["same_as"])["evidence"] if e["kind"] == "run" and e.get("ok")]
+        for e in new:
+            if e["kind"] == "run" and e.get("ok") and ref_runs and not any(same_command(e["cmd"], r["cmd"], (fx["sha"], fx["before"]), fx["repo"], run) for r in ref_runs):
+                e["ok"], e["why"] = False, "this must be the same command item %d ran red (only the commit may differ), or a green proves nothing about that red" % sp["same_as"]
+    if sp.get("verdict"):
+        want = verdict_for(s)
+        for e in new:
+            if e["kind"] == "note" and e.get("ok"):
+                said = next((v for v in VERDICTS if e["text"].lower().lstrip("*_ ").startswith(v)), "")
+                if said != want:
+                    e["ok"], e["why"] = False, ("the note must start with the verdict the evidence supports: %r (%s)" % (want, {
+                        "confirmed": "item 3 went red before the fix and item 4 green on it",
+                        "not fixed": "item 3 went red and item 4 was skipped: the fix does not turn it green",
+                        "unconfirmed": "item 3 never went red, so a green on the fix proves nothing"}[want]))
     if sp.get("executes"):
         for e in new:
             if e["kind"] == "run" and e.get("static") and e.get("ok"):
@@ -565,6 +731,11 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
             cur["evidence"].append({"kind": "brief", "ok": False, "why": why})
             journal(key, "[%d %s] not closed: %s" % (n, cur["title"], why))
     if not left:
+        for e in new:
+            if e["kind"] == "fix" and e.get("ok"):
+                s["fix"] = {k: e[k] for k in ("repo", "ref", "sha", "before", "merged")}
+        if sp.get("verdict"):
+            s["verdict"] = verdict_for(s)
         cur["status"], cur["closed"] = "done", _today()
         if sp.get("fresh"):
             cur["fingerprint"] = fingerprint(worktree(s), run)
@@ -773,7 +944,9 @@ def main(a: list, run=subprocess.run) -> int:
         rest = a[1:] if sub != "show" or (a and a[0] == "show") else a
         if sub == "start":
             key = next((x for x in rest if KEY_RE.match(x)), "")
-            s = start(key, _val(rest, "--kind", "bug"), "--force" in rest, "--cause-only" in rest)
+            s = start(key, _val(rest, "--kind", ""), "--force" in rest, "--cause-only" in rest, "--reopen" in rest, run)
+            if s.get("note"):
+                print(s["note"] + "\n")
             print(show(key, s))
             return 0
         if sub == "verify":
