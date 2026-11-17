@@ -86,7 +86,10 @@ def _checklist(key: str) -> dict:
         closed = sum(1 for x in items if x.get("status") in ("done", "skipped"))
         cur = next((x for x in items if x.get("status") not in ("done", "skipped")), None)
         titles = {x.get("id"): x.get("title", "") for x in items}
-        if cur is None:
+        if cur is None and s.get("kind") == "confirm":
+            nxt = "the fix was checked: verdict %s. Report it with the PR, the commit and the command%s" % (s.get("verdict", "?"), "" if s.get("verdict") == "confirmed"
+                  else "; the fix needs work on the same PR: `shipwright step start %s --kind bug --reopen`" % key)
+        elif cur is None:
             nxt = "every checklist item is closed: `shipwright task done`, then the final message"
         elif cur.get("status") == "blocked":
             nxt = "checklist item %s (%s) is blocked: %s. If the person has now decided: `shipwright step unblock %s --decision TEXT` with their words, then go on; otherwise the run ends here" % (cur["id"], titles.get(cur["id"], ""), cur.get("reason", ""), cur["id"])
@@ -115,13 +118,14 @@ def describe(key: str, now: float = None) -> dict:
     wt = st.get("worktree") or ""
     done = finished(key)
     cl = _checklist(key)
-    stray = bool(done and cl and cl.get("total") and 0 < cl.get("item", 0) <= 9)
+    stray = bool(done and cl and cl.get("kind") == "bug" and cl.get("total") and 0 < cl.get("item", 0) <= 9)
     if done and (not cl.get("total") or stray):
         cl = {}   # a finished task is reported, not restarted; a checklist started on it that never reached the build does not override its PR
     return {"checklist": cl, "earlier_next": (st.get("next") or _next_line(scratch)) if cl else "",
         "ticket": key, "kind": st.get("kind") or cl.get("kind", ""), "status": st.get("status", "triage (no task yet)"), "phase": st.get("phase", "triage"),
         "finished": done, "stray_checklist": stray,
-        "next": ("finished (%s)%s: nothing to resume; change it only if the person asks for a change" % (done["status"], (": " + done["pr"]) if done.get("pr") else "")) if done and not cl
+        "next": ("finished (%s)%s: prove the fix works before the run ends: `shipwright step start %s` (it starts the confirm checklist: the same command red before the fix and green on it, then a verdict); "
+                 "a change the person asked for is `--kind bug --reopen` on the same PR" % (done["status"], (": " + done["pr"]) if done.get("pr") else "", key)) if done and not cl
                 else (cl.get("next") or st.get("next") or _next_line(scratch)), "worktree": wt, "worktree_exists": bool(wt) and Path(wt).exists(),
         "files": files, "scratchpad_tail": [l[:200] for l in scratch[-6:]], "age_s": int(now - touched) if touched else None,
     }
@@ -188,9 +192,11 @@ def render_one(i: dict) -> str:
     L += ["  read first: " + f for f in i["files"]]
     L += ["  scratchpad: " + l for l in i["scratchpad_tail"]]
     if i.get("stray_checklist"):
-        L.append("  note: a checklist was started after this task finished and stopped before the build; it is not needed unless the person asks for a change")
+        L.append("  note: a bug checklist was started after this task finished and stopped before the build; `shipwright step start` keeps it aside and starts the confirm checklist")
     if i.get("finished") and not cl:
-        L.append("  continue: nothing to do. Report the PR above; review comments or a requested change are new work on that PR, never a fresh start")
+        L.append("  continue: confirm the fix (`shipwright step start %s`), then report the PR and the verdict; review comments or a requested change are new work on that PR, never a fresh start or a second PR" % i["ticket"])
+    elif cl.get("kind") == "confirm":
+        L.append("  continue: follow the confirm checklist from the next step above (`shipwright step %s`); the run ends when it is closed" % i["ticket"])
     elif cl:
         L.append("  continue: follow shipwright:bug from the next step above (read those files first; never run `shipwright task init` again if a task exists)")
     else:
