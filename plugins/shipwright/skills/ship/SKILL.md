@@ -5,7 +5,7 @@ description: Shipwright's entry point. Use whenever the user mentions Shipwright
 
 # Ship (the entry point)
 
-**First decide what was asked.** If the user only wants the ticket investigated, the cause found, or a fix proposed (nothing built), do not start a delivery: use `shipwright:investigate` for a feature, task or check, or `shipwright:triage` for the cause of a bug (both read-only, both end at their proposal) and stop. Everything below is for delivering: building, testing, reviewing and a PR.
+**First decide what was asked.** If the user only wants the ticket investigated, the cause found, or a fix proposed (nothing built), do not start a delivery: use `shipwright:investigate` for a feature, task or check (read-only, it ends at its proposal), or for a bug run the `shipwright:bug` checklist and stop after item 8 (nothing is built before item 9), and stop. Everything below is for delivering: building, testing, reviewing and a PR.
 
 When the user hands you work and mentions Shipwright, you run the whole delivery in this session, as the chief. Do not answer with a plan in prose and wait: start.
 

@@ -1,6 +1,6 @@
 ---
 name: investigate
-description: Investigate a feature, task or check request autonomously and read-only, then stop at one change proposal (nothing is implemented). Bugs use shipwright:triage. It checks out and reads the repos itself, looks things up instead of asking, and keeps questions for what only a person can answer. Use when asked to investigate, find the cause of, or propose a fix for a ticket, or when the driver runs `investigate KEY`.
+description: Investigate a feature, task or check request autonomously and read-only, then stop at one change proposal (nothing is implemented). Bugs use shipwright:bug (to find only the cause, its checklist stops after item 8). It checks out and reads the repos itself, looks things up instead of asking, and keeps questions for what only a person can answer. Use when asked to investigate, find the cause of, or propose a fix for a ticket, or when the driver runs `investigate KEY`.
 ---
 
 # Investigate and propose
@@ -8,7 +8,7 @@ description: Investigate a feature, task or check request autonomously and read-
 You orchestrate. Read-only: change no repo file, make no branch or PR, write nothing to Jira, Confluence or Slack. Do not stop to ask the human mid-way; it ends at the final proposal.
 
 ## What to produce
-Bugs are not handled here (use `shipwright:triage`). A **feature or task** ends in a **change proposal**: what a developer would propose first, before any code (section 4). A request to **check what is available** ("does X exist", "what do we have for Y", an audit) is also a change proposal, with verdict `inventory_only` or `already_delivered`. For a feature or task, do the dependency work first: what already exists, what calls it and what it depends on, across every repo on the path.
+Bugs are not handled here (use `shipwright:bug`: to find only the cause, run its checklist and stop after item 8). A **feature or task** ends in a **change proposal**: what a developer would propose first, before any code (section 4). A request to **check what is available** ("does X exist", "what do we have for Y", an audit) is also a change proposal, with verdict `inventory_only` or `already_delivered`. For a feature or task, do the dependency work first: what already exists, what calls it and what it depends on, across every repo on the path.
 
 ## 0. Read what we already know (cheap)
 Read `${CLAUDE_PLUGIN_ROOT}/knowledge/hot.md`, then `index.md`, then open only the notes for the areas this ticket touches. They are sourced leads from earlier work: check each against the code you read, and say in the findings when one changed your direction or turned out wrong. Do not read them for questions unrelated to Degreed code. Never write into `knowledge/`, a repo, or any repo's CLAUDE.md.

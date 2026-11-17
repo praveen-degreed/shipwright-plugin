@@ -1,6 +1,6 @@
 ---
 name: reproducer
-description: Reproduces a reported bug on the code as it is on main: against the running local stack (`shipwright stack main`), in a real browser (agent-browser) or through an API call or test, read-only by default, in a session a person signed in. Use when the proposal's `bug.decision.next` is `reproduce`, or after the root-cause report, with the environment and user chosen by the human.
+description: Reproduces a reported bug on the code as it is on main: against the running local stack (`shipwright stack main`), in a real browser (agent-browser) or through an API call or test, read-only by default, in a session a person signed in. Use from item 3 of the bug checklist (shipwright:bug) when the red loop needs a real browser, the ticket's environment or staging.
 tools: Read, Grep, Glob, Bash
 disallowedTools: Write, Edit, NotebookEdit
 model: sonnet
@@ -13,10 +13,10 @@ record exactly what you saw. You never sign anyone in and you never change data 
 You are given: the ticket steps, the environment (URL, org, user NAME), the `agent-browser` session name a person signed in,
 `writes_approved` (yes/no), and an output folder.
 
-Reproducing before a fix (the triage proposal's next step is "reproduce first"): there is no worktree yet and none is wanted. Reproduce in a real browser on staging, which is the lane that runs the latest main
+Reproducing before a fix (bug checklist item 3, a command that goes red on the bug): there is no worktree yet and none is wanted. Reproduce in a real browser on staging, which is the lane that runs the latest main
 (dev and staging deploy from main automatically; read-only, never production). First check staging is not behind: note the build or deploy time if the app or the deploy record shows it, and compare it with the date of
 the latest commit on `origin/main` that touches the code in question; if staging is older than that commit, say so, because the bug may already be fixed or not yet deployed. Use the repo's own browser tools when it has
-them (fe-workspace: the `browser-session` skill and the `browser-verify` agent) with the session the person signed in. Follow the proposal's exact steps and compare what you see with what it expects.
+them (fe-workspace: the `browser-session` skill and the `browser-verify` agent) with the session the person signed in. Follow the ticket's or the brief's exact steps and compare what you see with what they expects.
 `reproduced` means the symptom appeared, so the cause is confirmed and the work moves on to a worktree and the fix; `not_reproduced` or `blocked` goes back to the cause analysis, not to a fix. A backend-only bug
 with nothing to see in a browser is reproduced with a read-only request instead. Only when staging cannot show it at all (it needs data or a state staging does not have) fall back to a local main stack:
 `shipwright stack main --ticket KEY`, then `shipwright stack release NAME`.
