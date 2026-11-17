@@ -50,7 +50,7 @@
     {
       "id": 6,
       "title": "What changed and what was recorded",
-      "do": "Recent commits on the code from item 5 (`shipwright lookup suspects FILES --terms a,b`, 60 days, widen to 6 months), and the recorded failure in Datadog when it is connected (the query, a count, first seen; never a raw value from a log). Name the commit, or say what you searched and that nothing explains it.",
+      "do": "Recent commits on the code from item 5 (`shipwright lookup suspects FILES --terms a,b`, 60 days, widen to 6 months), and the recorded failure in Datadog when it is connected (the query, a count, first seen; never a raw value from a log). Name the commit, or say what you searched and that nothing explains it. When one path does something another does not, find the commit that made them differ: `git log -S '<a line one path has and the other lacks>' origin/main -- FILE` on each file.",
       "need": [
         "note"
       ]
@@ -67,7 +67,7 @@
     {
       "id": 8,
       "title": "Cause rechecked in a fresh context",
-      "do": "Run `shipwright:claim-verify` in a fresh subagent given only the write-up and the repo paths. Each claim comes back confirmed, wrong or unverified, with evidence. Save the report and record it with `shipwright task claim-check` once the task exists. A key claim that is wrong sends you back with `shipwright step verify ... --result refuted --item 7`.",
+      "do": "Run `shipwright:claim-verify` in a fresh subagent given only the write-up and the repo paths. Each claim comes back confirmed, wrong or unverified, with evidence. Save the report and record it with `shipwright task claim-check` once the task exists. A key claim that is wrong sends you back with `shipwright step verify ... --result refuted --item 7`. The report is written in this run: one from before the checklist started is refused, because the claims are rechecked on today's code.",
       "need": [
         "file"
       ],
@@ -75,12 +75,13 @@
         "claim",
         "verdict"
       ],
-      "hint": "--file $SHIPWRIGHT_HOME/investigations/<key>/claims.md"
+      "hint": "--file $SHIPWRIGHT_HOME/investigations/<key>/claims.md",
+      "this_run": true
     },
     {
       "id": 9,
       "title": "Worktree from the latest main",
-      "do": "Before this item: if the fix is ask-class (auth, schema, prompts, personal data, production, deploy, merge, product) and no person has decided it, block this item with `shipwright step block 9 --ask CLASS --reason TEXT` (the decision, the options, the default you would take): nothing is built past an undecided ask-class change. Otherwise: `shipwright worktree new KEY --repo NAME` (one per repo the fix touches), then `shipwright task init KEY --kind bug --route TICKET.md` (exactly once: it overwrites an existing record) and `shipwright task triage proposal.md` in it. Never work on main or in the person's own checkout.",
+      "do": "Before this item: if the fix is ask-class (auth, schema, prompts, personal data, production, deploy, merge, product) and no person has decided it, block this item with `shipwright step block 9 --ask CLASS --reason TEXT` (the decision, the options, the default you would take): nothing is built past an undecided ask-class change. When the person has decided, `shipwright step unblock 9 --decision TEXT` records it and the item reopens. Otherwise: `shipwright worktree new KEY --repo NAME` (one per repo the fix touches), then `shipwright task init KEY --kind bug --route TICKET.md` (exactly once: it overwrites an existing record) and `shipwright task triage proposal.md` in it. Never work on main or in the person's own checkout.",
       "need": [
         "worktree"
       ],

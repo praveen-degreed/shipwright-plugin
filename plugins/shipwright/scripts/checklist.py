@@ -8,6 +8,7 @@
     shipwright step verify "CLAIM" --result confirmed|refuted|unconfirmed EVIDENCE... [--instead T] [--missing T] [--item N] [KEY]
     shipwright step skip N --reason TEXT [KEY]           only items marked skippable
     shipwright step block N --reason TEXT [KEY]          only items marked blockable: the flow stops here, the reason goes to the person
+    shipwright step unblock N --decision TEXT [KEY]      the person decided: record it and reopen the blocked item
     shipwright step block N --ask CLASS --reason TEXT    any item: the next step needs a decision only a person may take
                                                          (CLASS: auth, schema, prompts, personal-data, production, deploy, merge, product)
 
@@ -40,6 +41,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -108,7 +110,7 @@ def start(key: str, kind: str = "bug", force: bool = False) -> dict:
     if exists(key) and not force:
         raise StepError("%s already has a checklist (shipwright step %s shows where it stands; --force starts over)" % (key, key))
     tpl = template(kind)
-    s = {"ticket": key, "kind": kind, "started": _today(), "items": [
+    s = {"ticket": key, "kind": kind, "started": _today(), "started_ts": time.time(), "items": [
         {"id": it["id"], "title": it["title"], "status": "open", "evidence": []} for it in tpl["items"]], "verifications": []}
     save(key, s)
     journal(key, "[checklist] started the %s checklist (%d items)" % (kind, len(s["items"])))
@@ -495,6 +497,7 @@ def show(key: str, s: dict) -> str:
     lines = [head, "", "%s %d. %s" % ("BLOCKED" if it["status"] == "blocked" else "NOW", it["id"], it["title"]), "  do: " + sp["do"]]
     if it["status"] == "blocked":
         lines.append("  blocked: %s (the flow stops here; this goes to the person in the final message)" % it.get("reason", ""))
+        lines.append("  once the person decides: shipwright step unblock %d --decision \"WHAT, WHO, WHEN\"" % it["id"])
         return "\n".join(lines)
     left = unmet_needs(sp, it["evidence"], s)
     lines.append("  closes with: %s%s" % (", ".join(needs(sp, s)), ("  (still needed: %s)" % ", ".join(left)) if it["evidence"] else ""))
@@ -535,6 +538,10 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
     stray = [e["kind"] for e in new if e["kind"] not in allowed]
     if stray:
         raise StepError("item %d does not take %s evidence (it needs: %s)" % (n, ", ".join(sorted(set(stray))), ", ".join(sp["need"])))
+    if sp.get("this_run") and s.get("started_ts"):
+        for e in new:
+            if e["kind"] == "file" and e.get("ok") and Path(e["path"]).stat().st_mtime < s["started_ts"]:
+                e["ok"], e["why"] = False, "the file was written before this checklist started; this item is redone on today's code, not reused"
     if sp.get("executes"):
         for e in new:
             if e["kind"] == "run" and e.get("static") and e.get("ok"):
@@ -631,6 +638,20 @@ def close_without(key: str, s: dict, n: int, how: str, reason: str, ask: str = "
     return show(key, s)
 
 
+def unblock(key: str, s: dict, n: int, decision: str) -> str:
+    it = item(s, n)
+    if it["status"] != "blocked":
+        raise StepError("item %d is not blocked" % n)
+    if len((decision or "").strip()) < 20:
+        raise StepError("--decision must say what the person decided, who and when, in a sentence")
+    it.setdefault("previous", []).append({"closed": it.get("closed"), "reason": it.get("reason", ""), "status": "blocked"})
+    it["status"], it["decision"] = "open", redact.text(decision.strip())
+    it.pop("reason", None)
+    journal(key, "[%d %s] unblocked: %s" % (n, it["title"], it["decision"]))
+    save(key, s)
+    return show(key, s)
+
+
 # ---------------------------------------------------------------- for the task state and the Stop hook
 
 def unmet(key: str) -> list:
@@ -712,6 +733,10 @@ def main(a: list, run=subprocess.run) -> int:
             print(show(key, s))
         elif sub == "list":
             print(listing(s))
+        elif sub == "unblock":
+            if not rest or not rest[0].isdigit():
+                raise StepError("usage: shipwright step unblock N --decision TEXT")
+            print(unblock(key, s, int(rest[0]), _val(rest, "--decision")))
         elif sub in ("done", "skip", "block"):
             if not rest or not rest[0].isdigit():
                 raise StepError("usage: shipwright step %s N ..." % sub)

@@ -67,7 +67,7 @@ def _checklist(key: str) -> dict:
         if cur is None:
             nxt = "every checklist item is closed: `shipwright task done`, then the final message"
         elif cur.get("status") == "blocked":
-            nxt = "checklist item %s (%s) is blocked: %s. The run ends here; the person decides, then `shipwright step %s` again" % (cur["id"], titles.get(cur["id"], ""), cur.get("reason", ""), key)
+            nxt = "checklist item %s (%s) is blocked: %s. If the person has now decided: `shipwright step unblock %s --decision TEXT` with their words, then go on; otherwise the run ends here" % (cur["id"], titles.get(cur["id"], ""), cur.get("reason", ""), cur["id"])
         else:
             nxt = "checklist item %s (%s): `shipwright step %s` shows what closes it" % (cur["id"], titles.get(cur["id"], ""), key)
         return {"kind": s.get("kind", ""), "closed": closed, "total": len(items), "next": nxt}

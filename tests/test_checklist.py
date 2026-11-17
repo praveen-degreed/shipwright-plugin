@@ -310,3 +310,22 @@ def test_resume_follows_the_checklist_not_an_older_next_line(repo, tmp_path):
     close_until(9, repo, tmp_path)
     step("block", "9", "PD-1", "--ask", "personal-data", "--reason", "The fix deletes personal data and nobody has decided.")
     assert "is blocked: needs a person (personal-data)" in resume.render_one(resume.describe("PD-1"))
+
+
+def test_a_person_decision_unblocks_an_item_and_a_stale_claims_report_is_refused(repo, tmp_path):
+    close_until(8, repo, tmp_path)
+    old = tmp_path / "old-claims.md"
+    old.write_text("| claim | verdict |\n|---|---|\n| f returns 1 | confirmed |\n")
+    os.utime(old, (1, 1))                                        # written long before this checklist started
+    step("done", "8", "PD-1", "--file", str(old))
+    assert state()["items"][7]["status"] == "open" and "before this checklist started" in state()["items"][7]["evidence"][-1]["why"]
+    close_until(9, repo, tmp_path)                               # a report written now closes it
+    assert step("unblock", "9", "PD-1", "--decision", "a decision of twenty plus chars") == 1   # not blocked yet
+    step("block", "9", "PD-1", "--ask", "personal-data", "--reason", "The fix deletes personal data and nobody has decided.")
+    assert step("unblock", "9", "PD-1", "--decision", "ok") == 1
+    assert step("unblock", "9", "PD-1", "--decision", "Delete on removal, decided by product (A. Owner) on 2026-11-18.") == 0
+    it = state()["items"][8]
+    assert it["status"] == "open" and it["decision"].startswith("Delete on removal") and not cl.is_blocked("PD-1")
+    assert "[9 Worktree from the latest main] unblocked: Delete on removal" in (cl.task_dir("PD-1") / "scratchpad.md").read_text()
+    step("done", "9", "PD-1", "--worktree", str(repo))
+    assert state()["items"][8]["status"] == "done"
