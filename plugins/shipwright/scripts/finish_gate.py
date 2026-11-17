@@ -50,7 +50,12 @@ def decide(event: dict):
     if not t:
         _root, t = recent_task()
     if not t:
-        return None
+        try:   # before item 9 no task exists: hold an open checklist that THIS session worked on (never another session's)
+            import checklist
+            why = checklist.session_hold(str(event.get("session_id") or ""))
+        except ImportError:
+            why = ""
+        return {"decision": "block", "reason": why} if why else None
     if any(n.get("class") in REAL_STOPS for n in taskstate.open_needs(t)):
         return None
     try:   # a checklist item blocked with a recorded reason is a genuine stop: the reason goes to the person

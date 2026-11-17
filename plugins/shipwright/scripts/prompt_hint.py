@@ -75,6 +75,16 @@ def decide(event: dict):
         return out("The person wants the cut-off Shipwright work continued (%s). Run `shipwright resume %s`, read the files it lists and carry on from the recorded next step with the shipwright:ship skill, "
                    "without asking and without starting over." % (", ".join(cut), cut[0]))
     saved = [k for k in keys if (taskstate_home() / "tasks" / k).is_dir() or (taskstate_home() / "investigations" / k).is_dir()]
+    try:
+        import resume
+        info = {k: resume.describe(k) for k in saved}
+    except Exception:  # noqa: BLE001
+        info = {}
+    done = {k: i["finished"] for k, i in info.items() if i.get("finished") and str(i.get("next", "")).startswith("finished")}   # the same rule as `shipwright resume`
+    over = [k for k in saved if k in done]
+    if over:
+        return out("Shipwright already finished %s%s. Do not redo it or start a new checklist: report that, and work on it again only if the person asks for a change "
+                   "(review comments or a new requirement are new work on that PR)." % (", ".join(over), "".join(" (%s)" % done[k]["pr"] for k in over if done[k].get("pr"))))
     if saved:
         return out("Saved Shipwright work exists for %s (an earlier session stopped, for example on an API error). Resume it now, do not start over and do not ask: run `shipwright resume %s`, read the files it lists, and continue "
                    "from the recorded next step with the shipwright:ship skill. Never run `shipwright task init` again if a task exists." % (", ".join(saved), saved[0]))

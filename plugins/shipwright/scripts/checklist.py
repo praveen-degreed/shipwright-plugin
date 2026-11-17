@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """shipwright step: one ordered checklist per ticket, worked one item at a time, each item closed only on evidence the code has checked.
 
-    shipwright step start KEY [--kind bug] [--force]     begin the checklist for a ticket
+    shipwright step start KEY [--kind bug] [--force] [--cause-only]   begin the checklist for a ticket (--cause-only: the person asked only for the cause; the run may stop after item 8)
     shipwright step [KEY]                                the current item: what to do and what closes it
     shipwright step list [KEY]                           every item with its state
     shipwright step done N [KEY] EVIDENCE...             add evidence to the current item; it closes when its needs are met
@@ -54,7 +54,7 @@ NOT_A_RED = (124, 126, 127)            # timeout, not executable, not found: the
 DID_NOT_RUN = re.compile(r"No module named '?(pytest|jest|unittest|nose)|can't open file|command not found|No such file or directory: '[^']*(pytest|jest|npm|npx|dotnet)"
                          r"|no tests ran|No tests found|ERROR: file or directory not found|Unknown command|is not recognized as an internal", re.IGNORECASE)
 CLOSED = ("done", "skipped")
-ASK_CLASSES = ("auth", "schema", "prompts", "personal-data", "production", "deploy", "merge", "product")
+ASK_CLASSES = ("auth", "schema", "prompts", "personal-data", "production", "deploy", "merge", "product", "stuck")   # stuck: a real dead end (no access, a service down), with what was tried
 
 
 class StepError(ValueError):
@@ -92,6 +92,9 @@ def load(key: str) -> dict:
 
 
 def save(key: str, s: dict) -> None:
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if sid and sid not in s.setdefault("sessions", []):
+        s["sessions"] = (s["sessions"] + [sid])[-10:]   # the sessions that worked this checklist: the Stop hook holds only those, never an unrelated one
     f = state_path(key)
     f.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(f.parent), prefix=".checklist.")
@@ -104,14 +107,15 @@ def exists(key: str) -> bool:
     return bool(key) and state_path(key).is_file()
 
 
-def start(key: str, kind: str = "bug", force: bool = False) -> dict:
+def start(key: str, kind: str = "bug", force: bool = False, cause_only: bool = False) -> dict:
     if not KEY_RE.match(key or ""):
         raise StepError("%r is not a ticket key like PD-12345 (pasted text gets one from `shipwright triage start --text FILE`)" % key)
     if exists(key) and not force:
         raise StepError("%s already has a checklist (shipwright step %s shows where it stands; --force starts over)" % (key, key))
     tpl = template(kind)
     s = {"ticket": key, "kind": kind, "started": _today(), "started_ts": time.time(), "items": [
-        {"id": it["id"], "title": it["title"], "status": "open", "evidence": []} for it in tpl["items"]], "verifications": []}
+        {"id": it["id"], "title": it["title"], "status": "open", "evidence": []} for it in tpl["items"]], "verifications": [],
+         **({"cause_only": True} if cause_only else {})}
     save(key, s)
     journal(key, "[checklist] started the %s checklist (%d items)" % (kind, len(s["items"])))
     return s
@@ -703,6 +707,31 @@ def unmet(key: str) -> list:
     return out
 
 
+def session_hold(session_id: str) -> str:
+    """Why this session may not stop yet: an open item on a checklist this session worked on, before any task exists to hold it. "" when it may stop."""
+    if not session_id:
+        return ""
+    for f in sorted((home() / "tasks").glob("*/checklist.json")):
+        try:
+            s = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if session_id not in s.get("sessions", []):
+            continue
+        cur = current(s)
+        if cur is None or cur["status"] == "blocked" or (s.get("cause_only") and cur["id"] >= 9):
+            continue
+        key = s.get("ticket") or f.parent.name
+        sp = spec(s, cur["id"])
+        out = ["Shipwright checklist %s is open at item %d (%s); a run does not end on an open item." % (key, cur["id"], cur["title"])]
+        if sp.get("skippable"):
+            out.append("Not reproduced, or blocked on access or a write, is not a stop: try the other surfaces, then `shipwright step skip %d %s --reason TEXT` listing every attempt, and go on." % (cur["id"], key))
+        out.append("A decision only a person may take, or a real dead end: `shipwright step block %d %s --ask CLASS --reason TEXT` (classes: %s); the reason goes in the final message." % (cur["id"], key, ", ".join(ASK_CLASSES)))
+        out.append("Otherwise do the item (`shipwright step %s`). A run asked only for the cause starts with `shipwright step start KEY --cause-only` and may stop after item 8." % key)
+        return "\n".join(out)
+    return ""
+
+
 def is_blocked(key: str) -> bool:
     try:
         return exists(key) and blocked(load(key)) is not None
@@ -744,7 +773,7 @@ def main(a: list, run=subprocess.run) -> int:
         rest = a[1:] if sub != "show" or (a and a[0] == "show") else a
         if sub == "start":
             key = next((x for x in rest if KEY_RE.match(x)), "")
-            s = start(key, _val(rest, "--kind", "bug"), "--force" in rest)
+            s = start(key, _val(rest, "--kind", "bug"), "--force" in rest, "--cause-only" in rest)
             print(show(key, s))
             return 0
         if sub == "verify":

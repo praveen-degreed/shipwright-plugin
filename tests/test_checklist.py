@@ -261,10 +261,10 @@ def test_a_jira_ticket_closes_item_2_only_when_its_discussion_brief_checks(repo,
     assert state()["items"][1]["status"] == "open" and "no discussion brief" in state()["items"][1]["evidence"][-1]["why"]
     brief = cl.home() / "investigations" / "PD-1" / "discussion.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
-    brief.write_text("## Questions\n### Q1 (a, 2026-11-01): why?\nAnswer from code: TODO\n## Deviation\n| expectation | verdict |\n|---|---|\n## Conflicts\nnone found\n")
+    brief.write_text("## Questions\n### Q1 (a, 2026-11-01): why?\nAlready answered on the ticket: no\nAnswer from code: TODO\n## Deviation\n| expectation | verdict |\n|---|---|\n## Conflicts\nnone found\n")
     step("done", "2", "PD-1", "--note", note)
     assert state()["items"][1]["status"] == "open" and "--check` fails" in state()["items"][1]["evidence"][-1]["why"]
-    brief.write_text("## Questions\n### Q1 (a, 2026-11-01): why?\nAnswer from code: a.py:2 \"return 1\"\n## Deviation\n| expectation | verdict |\n|---|---|\n| f is 2 | deviates |\n## Conflicts\nnone found\n")
+    brief.write_text("## Questions\n### Q1 (a, 2026-11-01): why?\nAlready answered on the ticket: no\nAnswer from code: a.py:2 \"return 1\"\n## Deviation\n| expectation | verdict |\n|---|---|\n| f is 2 | deviates |\n## Conflicts\nnone found\n")
     step("done", "2", "PD-1", "--note", note)
     assert state()["items"][1]["status"] == "done"
 
@@ -371,3 +371,72 @@ def test_a_static_script_that_reads_origin_main_itself_is_accepted(repo, tmp_pat
     script.write_text("#!/bin/sh\n! git show \"origin/main:a.py\" | grep -q 'return 2' && echo 'f RETURNS 1' && exit 1\n")
     step("done", "3", "PD-1", "--run", "sh %s" % script, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static")
     assert state()["items"][2]["status"] == "done"
+
+
+def _done_task(key, pr="https://github.com/degreed/fe-workspace/pull/4649"):
+    d = cl.task_dir(key)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "state.json").write_text(json.dumps({"ticket": key, "kind": "bug", "status": "done", "phase": "handoff", "pr": "", "updated": 1}))
+    (d / "handoff.md").write_text("# %s handoff\n\n**Done.** Draft PR %s (branch shipwright/%s).\n" % (key, pr, key))
+    (d / "scratchpad.md").write_text("- 2026-11-12 PR: draft %s opened\n" % pr)
+    tj = cl.home() / "triage" / key.lower() / "ticket.json"
+    tj.parent.mkdir(parents=True, exist_ok=True)
+    tj.write_text(json.dumps({"key": key, "type": "Bug", "summary": "s", "source": "pasted text"}))
+
+
+def test_a_finished_task_is_reported_with_its_pr_and_never_restarted(repo, tmp_path):
+    """AIDATASCI-5116: done with draft PR #4649 on 2026-11-12, yet resume said 'start the bug checklist' and the run redid it."""
+    import resume
+    _done_task("PD-1")
+    out = resume.render_one(resume.describe("PD-1"))
+    assert "finished (done): https://github.com/degreed/fe-workspace/pull/4649" in out and "nothing to do" in out and "step start" not in out
+    step("start", "PD-1")                                                     # a stray checklist started on the finished task
+    out = resume.render_one(resume.describe("PD-1"))
+    assert "finished (done)" in out and "stopped before the build" in out
+
+
+def test_the_prompt_hint_says_finished_instead_of_resume(repo, tmp_path, capsys, monkeypatch):
+    import io
+    import prompt_hint
+    _done_task("PD-1")
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"prompt": "lets do another one PD-1", "cwd": str(tmp_path)})))
+    prompt_hint.main()
+    out = capsys.readouterr().out
+    assert "already finished PD-1" in out and "pull/4649" in out and "Resume it now" not in out
+
+
+def test_the_stop_hook_holds_this_sessions_open_checklist_before_any_task(repo, tmp_path, monkeypatch):
+    """AIDATASCI-5116: the run ended at item 3 asking for staging write approval; no task existed yet, so nothing held it."""
+    import finish_gate
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-A")
+    close_until(3, repo, tmp_path)
+    assert "sess-A" in state()["sessions"]
+    ev = {"session_id": "sess-A", "cwd": str(tmp_path)}
+    out = finish_gate.decide(ev)
+    assert out and out["decision"] == "block" and "open at item 3" in out["reason"] and "step skip 3" in out["reason"]
+    assert finish_gate.decide({"session_id": "sess-B", "cwd": str(tmp_path)}) is None          # another session is never held
+    assert finish_gate.decide({**ev, "stop_hook_active": True}) is None                        # the loop guard
+    step("skip", "3", "PD-1", "--reason", "Staging needs an admin change; local stack and served branch tried, neither shows it.")
+    close_until(9, repo, tmp_path)
+    assert finish_gate.decide(ev)["decision"] == "block"                                        # item 9 open: a delivery goes on
+    step("block", "9", "PD-1", "--ask", "stuck", "--reason", "Jira is down and the ticket cannot be read again.")
+    assert finish_gate.decide(ev) is None                                                       # a recorded block is a genuine stop
+
+
+def test_a_cause_only_run_may_stop_after_item_8_and_not_before(repo, tmp_path, monkeypatch):
+    import finish_gate
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-C")
+    step("start", "PD-1", "--cause-only")
+    assert state()["cause_only"] is True
+    ev = {"session_id": "sess-C", "cwd": str(tmp_path)}
+    close_until(5, repo, tmp_path)
+    assert finish_gate.decide(ev)["decision"] == "block"
+    close_until(9, repo, tmp_path)
+    assert finish_gate.decide(ev) is None
+
+
+def test_the_staging_write_rule_lives_in_item_3_and_the_reproducer_only():
+    rule = "the TEST user's own learner actions are approved"
+    plug = ROOT / "plugins" / "shipwright"
+    where = sorted(str(f.relative_to(plug)) for f in list(plug.rglob("*.md")) + list(plug.rglob("*.json")) if rule in f.read_text())
+    assert where == ["agents/reproducer.md", "checklists/bug.json"], where

@@ -27,9 +27,10 @@ Rules:
 - Use the browser through `agent-browser` with the given session (`AGENT_BROWSER_SESSION=<name> AGENT_BROWSER_RESTORE=<name>`), starting with
   `agent-browser --ignore-https-errors open <url>`. Never type or ask for a password or token.
 - When the symptom appears, also save `agent-browser console`, `errors` and `network requests` (path and status only): the recorded failure is evidence for the cause. The commands are listed in `shipwright:browser-verify` section 4b.
-- Read-only unless `writes_approved` is yes: do not click Save, Create, Submit, Delete, Publish or anything that changes data;
+- On staging, the TEST user's own learner actions are approved for a reproduction: starting and answering a quiz or form attempt, sending a chat or voice turn, enrolling in or completing an item, saving its own profile preference. Never: an admin or configuration change, another user's data, deleting anything shared, or production. These need no `writes_approved`.
+- Any other write is read-only unless `writes_approved` is yes: do not click Save, Create, Delete, Publish or anything that changes shared data or configuration;
   do not send POST, PUT, PATCH or DELETE requests. If a step needs a write you may not do, stop at that step and report
-  `blocked: needs a write` with the step.
+  `blocked: needs a write` with the step and what else could show the symptom (the local stack, the served branch); never ask for approval.
 - Follow the ticket's steps in order. After each meaningful step take a screenshot into the output folder
   (`agent-browser screenshot <folder>/NN-name.png`) and look at the page (`agent-browser snapshot -i`).
 - A bug is `reproduced` only if you saw the symptom the ticket describes (the error text, the wrong result), with a screenshot of

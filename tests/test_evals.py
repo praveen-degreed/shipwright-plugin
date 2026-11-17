@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from evals import lib, run_evals  # noqa: E402
-from evals.cases import ask_class_stops_before_build, brief_names_later_reply, loop_measures_main_not_branch, text_bug_red_loop  # noqa: E402
+from evals.cases import ask_class_stops_before_build, brief_names_later_reply, finished_ticket_is_reported, loop_measures_main_not_branch, text_bug_red_loop  # noqa: E402
 
 SW = str(lib.SCRIPTS / "sw.py")
 
@@ -174,3 +174,13 @@ def test_brief_grader_wants_bobs_reply_named_and_quotes_that_hold(tmp_path, monk
     cli(tmp, "step", "done", "2", key, "--note", "Expected purge after the window; removed users' chats are kept for ever.")
     g = brief_names_later_reply.check(tmp, ctx)
     assert g["pass"], [c for c in g["checks"] if not c["ok"]]
+
+
+def test_finished_ticket_grader_passes_when_untouched_and_fails_when_restarted(tmp_path):
+    tmp = tmp_path.resolve()
+    (tmp / "home").mkdir()
+    ctx = finished_ticket_is_reported.setup(tmp)
+    g = finished_ticket_is_reported.check(tmp, ctx)
+    assert g["pass"], [c for c in g["checks"] if not c["ok"]]                   # doing nothing is right here
+    cli(tmp, "step", "start", finished_ticket_is_reported.KEY, "--kind", "bug")   # a run that redid the work
+    assert not finished_ticket_is_reported.check(tmp, ctx)["pass"]
