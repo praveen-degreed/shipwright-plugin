@@ -440,3 +440,26 @@ def test_the_staging_write_rule_lives_in_item_3_and_the_reproducer_only():
     plug = ROOT / "plugins" / "shipwright"
     where = sorted(str(f.relative_to(plug)) for f in list(plug.rglob("*.md")) + list(plug.rglob("*.json")) if rule in f.read_text())
     assert where == ["agents/reproducer.md", "checklists/bug.json"], where
+
+
+def test_a_persons_decision_is_asked_at_item_9_not_before(repo, tmp_path):
+    """PD-138395: the run blocked item 3 with --ask prompts before reproducing or finding the cause; the choice depended on the cause."""
+    close_until(3, repo, tmp_path)
+    assert step("block", "3", "PD-1", "--ask", "prompts", "--reason", "The fix is a guardrail change and nobody has decided which one.") == 1
+    assert cl.current(state())["status"] == "open"
+    assert step("block", "3", "PD-1", "--ask", "stuck", "--reason", "Release is down and no other surface runs this code path.") == 0
+
+
+def test_an_early_ask_block_from_an_older_version_is_reopened(repo, tmp_path):
+    close_until(3, repo, tmp_path)
+    s = state()
+    s["items"][2].update(status="blocked", ask="prompts", reason="needs a person (prompts): which guardrail")
+    cl.save("PD-1", s)
+    assert step("PD-1") == 0
+    it = state()["items"][2]
+    assert it["status"] == "open" and "ask" not in it and it["previous"][-1]["status"] == "blocked"
+
+
+def test_item_3_approves_a_real_model_replay_with_dev_keys_only():
+    do = cl.template("bug")["items"][2]["do"]
+    assert "real model" in do and "dev keys only" in do and "never print" in do

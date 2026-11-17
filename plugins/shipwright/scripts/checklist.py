@@ -168,6 +168,10 @@ def start(key: str, kind: str = "", force: bool = False, cause_only: bool = Fals
         old = load(key)
         if old.get("kind") == kind and not force:
             raise StepError("%s already has a %s checklist (shipwright step %s shows where it stands; --force starts over)" % (key, kind, key))
+        if old.get("kind") == "confirm" and current(old) is not None and not force:
+            raise StepError("the confirm checklist of %s has no verdict yet (item %d is open): close it first (`shipwright step %s`); its verdict, "
+                            "not a guess, decides whether the fix needs more work. A fix that stays red on item 4 is skipped there with the output, "
+                            "and the verdict is 'not fixed'" % (key, current(old)["id"], key))
         keep = task_dir(key) / ("checklist.%s.%s.json" % (old.get("kind", "old"), time.strftime("%Y%m%d%H%M%S")))
         state_path(key).rename(keep)        # kept, never deleted: its evidence may close items of the new one
         journal(key, "[checklist] the earlier %s checklist was kept as %s" % (old.get("kind", ""), keep.name))
@@ -246,7 +250,8 @@ def _brief(e: dict) -> str:
     if k == "clean":
         return "no added line contains %r" % e["pattern"]
     if k == "fix":
-        return "fix %s (%s) in %s, before it %s%s" % (e.get("sha", "?")[:9], e.get("ref", ""), e.get("repo", ""), e.get("before", "?")[:9], ", merged" if e.get("merged") else "")
+        return "fix %s (%s) in %s, before it %s%s%s" % (e.get("sha", "?")[:9], e.get("ref", ""), e.get("repo", ""), e.get("before", "?")[:9],
+                                                  ", merged" if e.get("merged") else "", ", changes the UI: item 6 checks it in a browser" if e.get("ui") else "")
     return e.get("text", "")[:160]
 
 
@@ -475,8 +480,13 @@ def check_fix(ref: str, repo: str, before: str = "", run=subprocess.run) -> dict
     if not b or b == sha:
         e["why"] = "no commit before the fix could be found (pass --before REF)"
         return e
-    e.update(sha=sha, before=b, merged=merged, ok=True)
+    files = _git(["diff", "--name-only", b, sha], repo, run).stdout.split()
+    e.update(sha=sha, before=b, merged=merged, ok=True, ui=any(UI_FILE.search(f) for f in files))
+
     return e
+
+
+UI_FILE = re.compile(r"\.(html|scss|css|less|tsx|jsx|vue|svelte)$|\.component\.ts$")   # a fix touching these changes what a person sees: it is checked in a browser
 
 
 REFISH = re.compile(r"(?<![\w/.-])([0-9a-f]{7,40}|(?:origin|refs|upstream)/[\w./-]+)(?![\w/-])")
@@ -519,7 +529,7 @@ def verdict_for(s: dict) -> str:
     """The verdict the confirm checklist's evidence supports: red before and green after confirms; red before and still red is not fixed; never red proves nothing."""
     st = {it["id"]: it["status"] for it in s["items"]}
     if st.get(3) == "done" and st.get(4) == "done":
-        return "confirmed"
+        return "unconfirmed" if (s.get("fix") or {}).get("ui") and st.get(6) != "done" else "confirmed"
     if st.get(3) == "done" and st.get(4) == "skipped":
         return "not fixed"
     return "unconfirmed"
@@ -715,9 +725,10 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
                 said = next((v for v in VERDICTS if e["text"].lower().lstrip("*_ ").startswith(v)), "")
                 if said != want:
                     e["ok"], e["why"] = False, ("the note must start with the verdict the evidence supports: %r (%s)" % (want, {
-                        "confirmed": "item 3 went red before the fix and item 4 green on it",
+                        "confirmed": "item 3 went red before the fix and item 4 green on it%s" % (", and item 6 checked it in a browser" if fx.get("ui") else ""),
                         "not fixed": "item 3 went red and item 4 was skipped: the fix does not turn it green",
-                        "unconfirmed": "item 3 never went red, so a green on the fix proves nothing"}[want]))
+                        "unconfirmed": ("the fix changes the UI and item 6 did not check it in a browser" if fx.get("ui") and verdict_for({**s, "fix": {}}) == "confirmed"
+                                        else "item 3 never went red, so a green on the fix proves nothing")}[want]))
     if sp.get("executes"):
         for e in new:
             if e["kind"] == "run" and e.get("static") and e.get("ok"):
@@ -733,7 +744,7 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
     if not left:
         for e in new:
             if e["kind"] == "fix" and e.get("ok"):
-                s["fix"] = {k: e[k] for k in ("repo", "ref", "sha", "before", "merged")}
+                s["fix"] = {k: e.get(k) for k in ("repo", "ref", "sha", "before", "merged", "ui")}
         if sp.get("verdict"):
             s["verdict"] = verdict_for(s)
         cur["status"], cur["closed"] = "done", _today()
@@ -833,8 +844,16 @@ def close_without(key: str, s: dict, n: int, how: str, reason: str, ask: str = "
         raise StepError("--ask goes with block, and its class is one of: %s" % ", ".join(ASK_CLASSES))
     if not ask and not sp.get(flag):
         raise StepError("item %d is not %s: it closes only on evidence (%s)" % (n, flag, ", ".join(sp["need"])))
+    if how == "skip" and sp.get("browser") and (s.get("fix") or {}).get("ui"):
+        raise StepError("the fix changes the UI, so item %d is not skipped: it needs no deployment. Serve the fix checkout locally against staging "
+                        "(the repo's playbook: `shipwright playbook`), sign in as the staging TEST user (`shipwright browser check --host URL`), and drive the "
+                        "ticket's steps; earlier screenshots are not evidence for this run. A real dead end (the dev server will not start, the browser "
+                        "cannot reach staging) is `shipwright step block %d --ask stuck --reason TEXT` with every attempt" % (n, n))
     if len((reason or "").strip()) < 20:
         raise StepError("--reason must say why, in a sentence (what was tried, what stopped it)")
+    if ask and ask != "stuck" and s.get("kind") == "bug" and n < 9:
+        raise StepError("a decision for a person is asked at item 9, once the cause is reproduced and rechecked (items 3 to 8 change nothing, so they run first): "
+                        "the choice depends on the cause. Do item %d; a real dead end here is `--ask stuck` with every attempt" % n)
     if ask:   # the decision and the default you would take go to the person; nothing past this item is built
         reason = "needs a person (%s): %s" % (ask, reason.strip())
         cur["ask"] = ask
@@ -842,6 +861,23 @@ def close_without(key: str, s: dict, n: int, how: str, reason: str, ask: str = "
     journal(key, "[%d %s] %s: %s" % (n, cur["title"], cur["status"], cur["reason"]))
     save(key, s)
     return show(key, s)
+
+
+def reopen_early_asks(key: str, s: dict) -> str:
+    """A bug blocked for a person's decision before item 9 (allowed before 0.14.9) is reopened: the cause comes first. "" when there is none."""
+    if s.get("kind") != "bug":
+        return ""
+    it = blocked(s)
+    if not it or it["id"] >= 9 or it.get("ask", "stuck") == "stuck":
+        return ""
+    it.setdefault("previous", []).append({"closed": it.get("closed"), "reason": it.get("reason", ""), "status": "blocked"})
+    it["status"] = "open"
+    it.pop("reason", None)
+    msg = ("item %d was blocked for a person's decision (%s) before the cause was proven; reopened: items 3 to 8 run first, and the "
+           "decision is asked at item 9 with the cause and its evidence" % (it["id"], it.pop("ask")))
+    journal(key, "[%d %s] %s" % (it["id"], it["title"], msg))
+    save(key, s)
+    return msg
 
 
 def unblock(key: str, s: dict, n: int, decision: str) -> str:
@@ -894,7 +930,9 @@ def session_hold(session_id: str) -> str:
             continue
         key = s.get("ticket") or f.parent.name
         sp = spec(s, cur["id"])
-        out = ["Shipwright checklist %s is open at item %d (%s); a run does not end on an open item." % (key, cur["id"], cur["title"])]
+        out = ["Shipwright checklist %s is open at item %d (%s); a run does not end on an open item." % (key, cur["id"], cur["title"]),
+               "Never end a turn to wait for a background job: in a headless run that ends the run. Run the check in the foreground through "
+               "`shipwright step done %d %s --run CMD ...` (it runs it, up to 15 minutes); a slow check is narrowed (one test file with the runner itself), not backgrounded." % (cur["id"], key)]
         if sp.get("skippable"):
             out.append("Not reproduced, or blocked on access or a write, is not a stop: try the other surfaces, then `shipwright step skip %d %s --reason TEXT` listing every attempt, and go on." % (cur["id"], key))
         out.append("A decision only a person may take, or a real dead end: `shipwright step block %d %s --ask CLASS --reason TEXT` (classes: %s); the reason goes in the final message." % (cur["id"], key, ", ".join(ASK_CLASSES)))
@@ -958,10 +996,15 @@ def main(a: list, run=subprocess.run) -> int:
             return 0
         key = _key(rest)
         s = load(key)
+        early = reopen_early_asks(key, s)
+        if early:
+            print(early + "\n", file=sys.stderr)
         again = refresh(key, s, run)
         if again:
             print("reopened item(s) %s: the worktree changed after they closed, so they are proven again on the code as it is now"
                   % ", ".join(map(str, again)), file=sys.stderr)
+        if sub in ("show", "list") and current(s) is not None and os.environ.get("CLAUDE_CODE_SESSION_ID", "") not in s.get("sessions", [""]):
+            save(key, s)        # a session that looked at an open checklist owns it: the Stop hook holds it until the checklist is closed
         if sub == "show":
             print(show(key, s))
         elif sub == "list":

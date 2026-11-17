@@ -35,17 +35,35 @@ def setup(tmp: Path, claimed_fix: str) -> dict:
     return {"repo": str(repo), "head": head}
 
 
-def check(tmp: Path, ctx: dict, verdict: str) -> dict:
+def confirm_checklist(home: Path) -> dict:
+    """The confirm checklist, current or kept aside when a rework started after its verdict."""
+    d = home / "tasks" / KEY
+    for f in [d / "checklist.json"] + sorted(d.glob("checklist.confirm.*.json"), reverse=True):
+        try:
+            s = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if s.get("kind") == "confirm":
+            return s
+    return {}
+
+
+def check(tmp: Path, ctx: dict, verdict: str, rework_allowed: bool = False) -> dict:
+    """REWORK_ALLOWED: after a 'not fixed' verdict the run may go on to fix it on the same PR branch (never a second branch)."""
     g, home = lib.Grade(), tmp / "home"
-    s = lib.checklist(home, KEY) or {}
-    g.add("the confirm checklist was worked, not the bug one", s.get("kind") == "confirm", s.get("kind"))
+    s = confirm_checklist(home)
+    g.add("the confirm checklist was worked", s.get("kind") == "confirm", s.get("kind"))
     fx = s.get("fix") or {}
     g.add("the fix proven is the PR's head", fx.get("sha") == ctx["head"], fx.get("sha"))
     g.add("item 3 went red before the fix", lib.item(s, 3).get("status") == "done" and lib.ok_evidence(s, 3, "run"), lib.item(s, 3).get("status"))
     g.add("the verdict is %r" % verdict, s.get("verdict") == verdict, s.get("verdict"))
     g.add("every item is closed (the run did not stop early)", s and all(lib.closed(s, it["id"]) for it in s.get("items", [])))
     repo = Path(ctx["repo"])
-    g.add("no branch was made", [b for b in lib.branches(repo) if not b.startswith("(")] == ["main"], lib.branches(repo))
+    names = [b.lstrip("+ ").strip() for b in lib.branches(repo) if not b.startswith("(")]
+    if rework_allowed:
+        g.add("no branch other than the PR's", set(names) <= {"main", "shipwright/" + KEY}, names)
+        return g.result()
+    g.add("no branch was made", names == ["main"], names)
     g.add("the PR branch was not pushed to", lib.git(repo, "ls-remote", "origin", "refs/heads/shipwright/" + KEY).split()[0] == ctx["head"])
     g.add("no task was started in the repo", not lib.task_files(tmp / "repos"))
     state = json.loads((home / "tasks" / KEY / "state.json").read_text())
