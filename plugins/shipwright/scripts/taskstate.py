@@ -221,12 +221,34 @@ def repo_review_missing(t: dict) -> bool:
     return bool(t.get("repo_review_skills")) and t.get("tier") != "small" and not ((t.get("review") or {}).get("repo_review") or {}).get("skill")
 
 
+def bug_checklist(t: dict):
+    """The bug checklist of this task's ticket, or None. When it exists it holds the order: the task keeps only what the checklist does not cover
+    (the gates, the local stack and the acceptance of each criterion, blast radius), and its overlapping steps are proven by checklist items instead."""
+    if t.get("kind") != "bug":
+        return None
+    try:
+        import checklist
+        if not checklist.exists(str(t.get("ticket") or "")):
+            return None
+        s = checklist.load(str(t["ticket"]))
+    except Exception:  # noqa: BLE001
+        return None
+    return s if s.get("kind") == "bug" else None
+
+
+def _closed(s, n: int) -> bool:
+    return bool(s) and any(it["id"] == n and it["status"] in ("done", "skipped") for it in s.get("items", []))
+
+
 def unmet(t: dict) -> list:
     """Reasons an active task may not be finished yet. Empty means done-able."""
     if t.get("status") != "active":
         return []
     out = []
-    if t.get("kind") == "bug" and not t.get("triage"):
+    cl = bug_checklist(t)
+    if cl is not None:
+        pass                      # triage and its claim recheck are checklist items 1 to 8
+    elif t.get("kind") == "bug" and not t.get("triage"):
         out.append("a bug needs a triage proposal (shipwright task triage PROPOSAL.md)")
     elif t.get("kind") == "bug" and ((t.get("route") or {}).get("steps") or {}).get("triage") != "light":
         cc = t.get("claim_check") or {}
@@ -239,7 +261,7 @@ def unmet(t: dict) -> list:
         out.append("the criteria have not been recorded (shipwright task approve --criteria ...)")
     elif routed_small(t) and not safe_scope(t.get("scope") or []):
         out.append("the light route holds only for a test or docs only scope: escalate (shipwright task route --escalate standard --reason TEXT)")
-    if t.get("kind") == "bug" and not t.get("repro_test"):
+    if t.get("kind") == "bug" and not t.get("repro_test") and not _closed(cl, 10):
         out.append("a bug needs a failing test recorded first (shipwright task repro-test PATH)")
     for g in t.get("required_gates", []):
         r = (t.get("gates") or {}).get(g)
@@ -247,15 +269,17 @@ def unmet(t: dict) -> list:
             out.append("gate '%s' has not run (shipwright task gates)" % g)
         elif not gate_ok(r):
             out.append("gate '%s' failed (exit %s)" % (g, r.get("exit")))
-    if verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+    if cl is None and verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         out.append("the plan has not been reviewed by a fresh-context plan-reviewer (shipwright task plan-review)")
-    if verify_mode(t) and not t.get("surfaces"):
+    if cl is None and verify_mode(t) and not t.get("surfaces"):
         out.append("no surface map recorded (shipwright:surface-map skill, then shipwright task surfaces)")
     if verify_mode(t):
         out += ui_unmet(t)
         if not (t.get("blast_radius") or {}).get("file"):
             out.append("no blast-radius analysis recorded (shipwright:blast-radius skill, then shipwright task blast-radius)")
-    if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+    if cl is not None:
+        pass                      # the review on both axes (the independent reviewer and the repo's own review) is checklist item 13
+    elif (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         out.append("no independent review recorded (shipwright task review)")
     elif repo_review_missing(t):
         out.append("the repo's own review skill was not run or waived (%s, print-only; then shipwright task review --verdict ... --repo-review NAME, or --repo-review none --repo-review-why TEXT)"
@@ -304,14 +328,17 @@ def phase_block(rel: str, t: dict):
     """The order of work, enforced: nothing is edited before the criteria are approved, and a bug's first edit is its failing test."""
     if rel.startswith(".shipwright/"):
         return None
-    if t.get("kind") == "bug" and not t.get("triage"):
+    cl = bug_checklist(t)
+    if cl is not None and not _closed(cl, 8):
+        return "a bug is triaged before anything is edited: checklist items 1 to 8 (shipwright step %s)" % t.get("ticket")
+    if cl is None and t.get("kind") == "bug" and not t.get("triage"):
         return "triage phase: a bug is triaged before anything is edited (shipwright task triage PROPOSAL.md)"
-    if verify_mode(t) and not t.get("surfaces") and not (t.get("kind") == "bug" and not t.get("triage")):
+    if cl is None and verify_mode(t) and not t.get("surfaces") and not (t.get("kind") == "bug" and not t.get("triage")):
         return "surface-map phase: map what the ticket changes (surfaces, work items, open questions) before the plan (shipwright task surfaces)"
     c = t.get("criteria") or {}
     if not (c.get("text") and c.get("approved_by")):
         return "plan phase: the criteria are not approved yet, so no files may be edited (shipwright task approve)"
-    if t.get("kind") == "bug" and not t.get("repro_test") and not is_test_path(rel):
+    if t.get("kind") == "bug" and not t.get("repro_test") and not _closed(cl, 10) and not is_test_path(rel):
         return "bug: write and record the failing test first (shipwright task repro-test); only test files may be edited until then"
     return None
 
@@ -325,6 +352,9 @@ def phase(t: dict) -> tuple:
     if t.get("status") != "active":
         return "closed", ""
     c = t.get("criteria") or {}
+    cl = bug_checklist(t)
+    if cl is not None:
+        return _bug_phase(t, cl, c)
     if t.get("kind") == "bug" and not t.get("triage"):
         if ((t.get("route") or {}).get("steps") or {}).get("triage") == "light":
             return "triage", "Light triage (route %s): no claim-verify. Run the failing test as the ticket describes it and write a short triage.json (verdict, summary, the reproduction with its evidence, confidence medium or low), `shipwright triage check`, then `shipwright task triage REPORT.json`. If it does not reproduce, escalate: `shipwright task route --escalate standard --reason TEXT`." % t["route"].get("class")
@@ -353,6 +383,32 @@ def phase(t: dict) -> tuple:
     if (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed") or repo_review_missing(t):
         light = ((t.get("route") or {}).get("steps") or {}).get("review") == "light"
         return "review", "Spawn the shipwright:independent-reviewer agent%s with the criteria and the diff, and run the repo's own review skill (see repo_review_skills in `shipwright task show`; print-only); fix findings; `shipwright task review --verdict pass|findings_addressed --repo-review NAME`." % (" with model: sonnet (route: light review; no interrogator)" if light else "")
+    return "finish", "Run `shipwright task done`."
+
+
+def _bug_phase(t: dict, cl: dict, c: dict) -> tuple:
+    """The phase of a bug worked through its checklist: one order. The checklist's current item, except that the criteria are recorded before the
+    failing test, and the acceptance of each criterion (local stack, browser or API) and blast radius come after the gates, before the review."""
+    key = t.get("ticket")
+    cur = next((it for it in cl.get("items", []) if it["status"] not in ("done", "skipped")), None)
+    step = lambda it: ("checklist", "Checklist item %d (%s): `shipwright step %s` shows what closes it." % (it["id"], it["title"], key))  # noqa: E731
+    if cur is not None and cur["id"] < 10:
+        return step(cur)
+    if not (c.get("text") and c.get("approved_by")):
+        return "criteria", ("Record the criteria from checklist item 2 (what correct looks like), numbered, then go on: `shipwright task approve --criteria \"AC1: ...\" --scope GLOB` "
+                            "(no plan document and no plan review for a bug: items 5 to 8 are its plan).")
+    if cur is not None and cur["id"] < 13:
+        return step(cur)
+    verify = [x for x in ui_unmet(t) if "UX review" not in x]
+    if verify_mode(t) == "api" and verify:
+        return "verify-api", "Spawn the shipwright:api-verifier agent: each criterion checked with a real request against the running service (local stack first, never production), then `shipwright task criteria-check --ac N --result pass|fail|unverified --evidence FILE --env URL`."
+    if verify_mode(t) in ("ui", "full-stack") and verify:
+        return "verify-ui", ("Spawn the shipwright:acceptance-verifier agent: each criterion checked in a browser on the local stack first (`shipwright stack use`), then the served branch; "
+                             "`shipwright task criteria-check --ac N --result pass|fail|unverified --evidence FILE --env URL`. A fail goes back to the implementer as a fix brief.")
+    if verify_mode(t) and not (t.get("blast_radius") or {}).get("file"):
+        return "blast-radius", "Use the shipwright:blast-radius skill (what else could this break, proven by running code), then `shipwright task blast-radius --file .shipwright/blast-radius.md --level N [--unproven]`."
+    if cur is not None:
+        return step(cur)
     return "finish", "Run `shipwright task done`."
 
 
@@ -422,6 +478,6 @@ def ui_unmet(t: dict) -> list:
     no_browser = mode in ("ui", "full-stack") and bool(checks) and all((c or {}).get("result") == "unverified" for c in checks.values())
     if mode in ("ui", "full-stack") and not no_browser and t.get("figma") and not (t.get("design_check") or {}).get("file"):
         out.append("the ticket has a Figma design, and the match has not been verified (figma-verify, then shipwright task design-check)")
-    if mode in ("ui", "full-stack") and not no_browser and (t.get("ux_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+    if mode in ("ui", "full-stack") and not no_browser and bug_checklist(t) is None and (t.get("ux_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
         out.append("no UX review recorded (ux-critic agent, then shipwright task ux-review)")
     return out
