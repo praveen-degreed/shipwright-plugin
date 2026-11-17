@@ -377,7 +377,8 @@ def test_pr_opens_once_only_the_review_is_open_and_needs_a_person_and_a_ticket_t
 
     def fake(cmd, **k):
         calls.append(cmd[:3])
-        return subprocess.CompletedProcess(cmd, 0, stdout="feat/x\n" if "rev-parse" in cmd else "https://pr/1", stderr="")
+        out = "feat/x\n" if "rev-parse" in cmd else ("" if cmd[:3] == ["gh", "pr", "list"] else "https://pr/1")
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
 
     t["gates"] = {"unit": {"exit": 1}}
     with pytest.raises(ValueError, match="only the review may be open"):
@@ -2571,3 +2572,62 @@ def test_stage_rules_are_in_the_skills_and_reviewers_differ_from_the_implementer
     assert "fake-device-for-media-stream" in txt("skills/browser-verify/SKILL.md")
     model = lambda f: re.search(r"^model: (\w+)", txt(f), re.M).group(1)
     assert model("agents/independent-reviewer.md") != model("agents/implementer.md")
+
+
+
+def test_an_open_pr_on_the_branch_is_recorded_not_opened_twice(tmp_path):
+    """PD-138497: the run opened the draft with gh pr create; `task pr` must then record that PR, never open a second."""
+    t = _ok_task()
+    calls = []
+
+    def fake(cmd, **k):
+        calls.append(cmd[:3])
+        out = "feat/x\n" if "rev-parse" in cmd else "https://github.com/o/r/pull/9\n"
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    out = sw.open_draft_pr(t, tmp_path, "Pat", "PD-1: x", run=fake)
+    assert out.splitlines()[-1] == "https://github.com/o/r/pull/9" and ["gh", "pr", "create"] not in calls
+
+
+def test_the_checklists_pr_and_handoff_items_never_block_opening_the_pr(tmp_path, monkeypatch):
+    """PD-138497: `task pr` refused while checklist item 14 ("Draft PR open") was open, which can only close once the PR exists."""
+    import checklist
+    monkeypatch.setattr(checklist, "load", lambda key: {"kind": "bug", "items": []})
+    t = _ok_task()
+    assert sw._after_pr_item(t, "checklist item 14 (Draft PR open on the reviewed commit) is open (shipwright step PD-1)")
+    assert sw._after_pr_item(t, "checklist item 13 (Reviewed on two axes, findings fixed) is open (shipwright step PD-1)")
+    assert not sw._after_pr_item(t, "checklist item 12 (Gates pass and the debug code is gone) is open (shipwright step PD-1)")
+
+
+def test_local_attempt_is_refused_while_a_free_stack_runs(tmp_path, monkeypatch):
+    """PD-138497: the run recorded a local-stack 'attempt' without trying the stack that was running."""
+    monkeypatch.setattr(sw, "running_stacks", lambda ticket, **k: [{"name": "s1", "url": "https://localhost:44300"}])
+    t = _ok_task()
+    with pytest.raises(ValueError, match="local stack is running"):
+        sw._local_attempt(t, "staging forbids the test user")
+
+
+def test_approve_from_a_run_is_recorded_as_the_run_not_the_person(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-X")
+    monkeypatch.setattr(sw, "current_user", lambda: "Pat")
+    by = sw._approver([])
+    assert "the run itself" in by and by != "Pat"
+    assert sw._approver(["--by", "Pat"]) == "Pat"
+
+
+def test_a_ui_criterion_is_unverified_only_after_the_local_stack(tmp_path):
+    """PD-138497: three browser criteria were recorded unverified from staging alone, with a local stack running and never tried."""
+    import json as _json
+    run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
+    run("init", "PD-9", "--kind", "feature", "--verify", "ui")
+    f = tmp_path / ".shipwright" / "task.json"
+    t = _json.loads(f.read_text())
+    t["local_env"] = {"provider": "local-stack"}
+    f.write_text(_json.dumps(t))
+    (tmp_path / "plan.md").write_text("p")
+    run("plan-review", "--file", "plan.md", "--verdict", "pass")
+    run("approve", "--criteria", "AC1: x")
+    r = run("criteria-check", "--ac", "1", "--result", "unverified", "--reason", "the test user cannot open authoring on staging")
+    assert r.returncode == 1 and "local stack" in (r.stderr + r.stdout)
+    assert run("local-attempt", "--reason", "stack up failed: Docker is not running").returncode == 0
+    assert run("criteria-check", "--ac", "1", "--result", "unverified", "--reason", "the test user cannot open authoring on staging").returncode == 0
