@@ -53,7 +53,8 @@ def close_until(n, wt, tmp_path):
     f.write_text('{"key": "PD-1", "summary": "f returns 1, should return 2"}')
     claims = tmp_path / "claims.md"
     claims.write_text("| claim | verdict |\n|---|---|\n| f returns 1 at a.py:2 | confirmed |\n")
-    red = "python3 -c 'import sys; sys.path.insert(0, \".\"); from a import f; assert f() == 2'"
+    # -B: a.py is rewritten with the same size within one second, so a cached .pyc would still be "fresh" and stale
+    red = "python3 -B -c 'import sys; sys.path.insert(0, \".\"); from a import f; assert f() == 2'"
     plan = {
         1: ["--file", str(f)],
         2: ["--note", "Expected f() to return 2; it returns 1 for every caller."],
