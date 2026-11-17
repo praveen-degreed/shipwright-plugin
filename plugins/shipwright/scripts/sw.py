@@ -928,7 +928,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             raise ValueError("unexpected argument(s) %s: --criteria takes a quoted text (AC lines separated by newlines; repeat the flag for more) and --scope a comma-separated list; a value with spaces must be quoted"
                              % ", ".join(repr(x)[:30] for x in stray[:4]))
         text = "\n".join(x for i, x in enumerate(a) if i and a[i - 1] == "--criteria")      # a repeated --criteria adds a criterion, none is dropped
-        by = _arg(a, "--by") or current_user()                                  # no ceremony: the person running it, recorded; --words is optional (what they said, if they narrowed the plan)
+        by = _approver(a)
         words = _arg(a, "--words", "")
         if not text:
             raise ValueError("approve needs --criteria TEXT (the numbered acceptance criteria, AC1: ... one observable each)")
@@ -1040,7 +1040,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             raise ValueError("local-attempt needs --reason TEXT: what you tried to start or reach the local stack and what stopped it (the machine check in shipwright:local-verify). No credential in it.")
         if any(w in why.lower() for w in SECRET_WORDS) or re.search(r"(password|passwd|token|secret)\s*[=:]", why, re.IGNORECASE):
             raise ValueError("local-attempt records no credentials: say what failed, never a password or token")
-        t["local_attempt"] = {"reason": why, "at": int(time.time())}
+        _local_attempt(t, why)
     elif sub == "skip-verify":
         by, why = _arg(a, "--by"), _arg(a, "--reason")
         if not by or not why:
@@ -1138,6 +1138,9 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             ev = _arg(a, "--reason", "") or ev
             if not ev.strip():
                 raise ValueError("unverified needs --reason TEXT: why it could not be checked (for example: no signed-in browser session in a headless run)")
+            if ts.verify_mode(t) in ("ui", "full-stack") and t.get("local_env") and not (t.get("stack") or {}).get("url") and not (t.get("local_attempt") or {}).get("reason"):
+                raise ValueError("before a criterion is recorded unverified, try the next surface: the local stack (`shipwright stack use`, or `shipwright stack up`). "
+                                 "If it cannot start or be reached, `shipwright task local-attempt --reason TEXT` first; then unverified, with what both surfaces showed")
         if result == "pass" and not (ev and ((Path(root) / ev).exists() or Path(ev).exists()) and env_url):
             raise ValueError("a pass needs --evidence FILE that exists (a screenshot or recording) and --env URL it was checked on")
         if "production" in env_url.lower() or re.search(r"(^|//)(www\.)?degreed\.com", env_url):
@@ -1473,6 +1476,49 @@ def pr_update(t: dict, root, by: str, push: bool = False, run=subprocess.run) ->
     return "%s updated (%s)" % (pr["url"], "draft" if pr.get("isDraft") else "not a draft: left exactly as it was")
 
 
+def _after_pr_item(t: dict, line: str) -> bool:
+    """A checklist item that can only close once the PR exists (its review on the PR, the PR itself, the handoff): it never blocks opening the PR."""
+    m = re.match(r"checklist item (\d+) ", line)
+    if not m:
+        return False
+    try:
+        import checklist
+        s = checklist.load(t["ticket"])
+        return bool(checklist.spec(s, int(m.group(1))).get("open_at_pr"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _approver(a: list) -> str:
+    """Who approved the criteria: --by NAME, else the person running it; an agent session (Claude Code) is not that person, so its choice is recorded as the run's."""
+    by = _arg(a, "--by") or current_user()                                   # no ceremony: the person running it, recorded; --words is optional (what they said, if they narrowed the plan)
+    if not _arg(a, "--by") and os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        by = "the run itself (no person approved; %s may change them on the PR)" % by
+    return by
+
+
+def _local_attempt(t: dict, why: str) -> None:
+    """Record why the local stack could not be used; refused while a free stack is running, since then it was not tried."""
+    up = running_stacks(t["ticket"])
+    if up:
+        raise ValueError("a local stack is running and free (%s): use it, `shipwright stack use` records it as the task's access. local-attempt is for a stack that "
+                         "could not start or be reached, with what was tried" % ", ".join("%s %s" % (r.get("name"), r.get("url")) for r in up[:3]))
+    t["local_attempt"] = {"reason": why, "at": int(time.time())}
+
+
+def running_stacks(ticket: str, run=subprocess.run, find=None) -> list:
+    """Local stacks that answer and are free for this ticket (the same test as `stack use`); [] when there is no stack tool or none runs."""
+    sd = (find or local_stack_dir)()
+    if not sd:
+        return []
+    try:
+        rows = json.loads(_stack(sd, ["ls", "--json"], run, timeout=60).stdout or "[]")
+    except Exception:  # noqa: BLE001
+        return []
+    claims = _claims()
+    return [r for r in rows if isinstance(r, dict) and r.get("running") and r.get("http") == 200 and claims.get(r.get("name"), {}).get("ticket", ticket) == ticket]
+
+
 def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main", run=subprocess.run, body_file: str = "") -> str:
     """Draft PR only. It opens once everything but the review is met (the repo's review runs on the PR, and its findings are fixed and pushed); done tasks may open one too."""
     if not approved_by:
@@ -1480,7 +1526,7 @@ def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main
     if t.get("status") not in ("active", "done"):
         raise ValueError("the task is %s: nothing to open a PR for" % t.get("status"))
     review_only = ("no independent review recorded", "the repo's own review skill")
-    blocking = [u for u in _tk().unmet(t) if not u.startswith(review_only)]
+    blocking = [u for u in _tk().unmet(t) if not u.startswith(review_only) and not _after_pr_item(t, u)]
     if blocking:
         raise ValueError("not ready for a PR yet, only the review may be open: %s" % "; ".join(blocking[:3]))
     if not title.startswith(t["ticket"]):
@@ -1497,6 +1543,9 @@ def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main
             write_up = Path(body_file).read_text()
         except OSError as e:
             raise ValueError("cannot read --body-file: %s" % e)
+    existing = run(["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url"], cwd=root, capture_output=True, text=True)
+    if existing.returncode == 0 and existing.stdout.strip().startswith("https://"):
+        return "a PR is already open for %s: recorded on the task, no second PR\n%s" % (branch, existing.stdout.strip())
     body = apply_pr_template(repo_pr_template(root), t["ticket"], t.get("kind", ""), write_up or pr_body(t), t)
     for cmd in (["git", "push", "-u", "origin", branch], ["gh", "pr", "create", "--draft", "--base", base, "--title", title, "--body", body]):
         r = run(cmd, cwd=root, capture_output=True, text=True)

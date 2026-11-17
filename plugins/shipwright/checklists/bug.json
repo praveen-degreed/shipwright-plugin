@@ -139,7 +139,8 @@
     "standards",
     "spec"
    ],
-   "fresh": true
+   "fresh": true,
+   "open_at_pr": true
   },
   {
    "id": 14,
@@ -148,7 +149,8 @@
    "need": [
     "pr"
    ],
-   "fresh": true
+   "fresh": true,
+   "open_at_pr": true
   },
   {
    "id": 15,
@@ -157,7 +159,8 @@
    "need": [
     "file"
    ],
-   "hint": "--file <worktree>/.shipwright/handoff.md"
+   "hint": "--file <worktree>/.shipwright/handoff.md",
+   "open_at_pr": true
   }
  ]
 }

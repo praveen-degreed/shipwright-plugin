@@ -62,6 +62,10 @@ def _atomic_write(f: Path, text: str) -> None:
 
 
 def save(root: Path, data: dict) -> None:
+    import os
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if sid and sid not in data.setdefault("sessions", []):
+        data["sessions"] = (data["sessions"] + [sid])[-10:]   # the sessions that worked this task: the Stop hook holds only those, never a watcher's
     f = Path(root) / FILE
     if f.is_file():
         try:
@@ -135,7 +139,7 @@ def snapshot(root, t: dict) -> dict:
     rv = lambda k: (t.get(k) or {}).get("verdict", "")  # noqa: E731
     return {
         "ticket": t.get("ticket"), "kind": t.get("kind"), "status": t.get("status"), "phase": ph, "next": nxt[:300],
-        "worktree": str(root), "repo": t.get("playbook") or "", "pr": t.get("pr_url") or "", "pr_head": t.get("pr_head") or "", "route": (t.get("route") or {}).get("class", ""),
+        "worktree": str(root), "repo": t.get("playbook") or "", "sessions": list(t.get("sessions") or []), "pr": t.get("pr_url") or "", "pr_head": t.get("pr_head") or "", "route": (t.get("route") or {}).get("class", ""),
         "route_why": ", ".join((t.get("route") or {}).get("reasons") or [])[:120], "updated": int(time.time()),
         "steps": [{"name": n, "state": st} for n, st in step_states(t)],
         "criteria": [{"n": i, "text": it[:110], "result": (checks.get(str(i)) or {}).get("result", "pending")} for i, it in enumerate(items, 1)],

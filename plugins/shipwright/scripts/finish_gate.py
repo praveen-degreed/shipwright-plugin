@@ -18,7 +18,7 @@ import taskstate  # noqa: E402
 REAL_STOPS = ("stuck", "access-unrecoverable")   # a need of these classes is a genuine reason to stop
 
 
-def recent_task(max_age_s: int = 1200, now: float = None):
+def recent_task(max_age_s: int = 1200, now: float = None, session_id: str = ""):
     """The task a delivery in progress is working on, wherever this session's working directory is: the chief often works from one folder and runs the task in a worktree, so the walk up from the cwd finds nothing. Looks at the snapshots every `shipwright task` command writes."""
     now = now or time.time()
     home = Path(os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright"))
@@ -30,6 +30,8 @@ def recent_task(max_age_s: int = 1200, now: float = None):
             continue
         if snap.get("status") != "active" or now - snap.get("updated", 0) > max_age_s or not snap.get("worktree"):
             continue
+        if session_id and snap.get("sessions") and session_id not in snap["sessions"]:
+            continue   # another session's task (a watcher, a second delivery): never held by it
         if best is None or snap.get("updated", 0) > best.get("updated", 0):
             best = snap
     if best is None:
@@ -48,7 +50,7 @@ def decide(event: dict):
     except taskstate.TaskStateError as e:
         return {"decision": "block", "reason": taskstate.state_warning(e)}
     if not t:
-        _root, t = recent_task()
+        _root, t = recent_task(session_id=str(event.get("session_id") or ""))
     if not t:
         try:   # before item 9 no task exists: hold an open checklist that THIS session worked on (never another session's)
             import checklist
