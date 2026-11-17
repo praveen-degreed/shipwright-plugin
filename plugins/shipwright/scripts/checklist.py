@@ -542,6 +542,12 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
         for e in new:
             if e["kind"] == "file" and e.get("ok") and Path(e["path"]).stat().st_mtime < s["started_ts"]:
                 e["ok"], e["why"] = False, "the file was written before this checklist started; this item is redone on today's code, not reused"
+    if sp.get("on_main"):
+        for e in new:
+            if e["kind"] == "run" and e.get("ok"):
+                why = off_main(e, run)
+                if why:
+                    e["ok"], e["why"] = False, why
     if sp.get("executes"):
         for e in new:
             if e["kind"] == "run" and e.get("static") and e.get("ok"):
@@ -564,6 +570,23 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
             journal(key, "[%d %s] evidence rejected: %s (%s)" % (n, cur["title"], _brief(e), e.get("why", "")))
     save(key, s)
     return show(key, s)
+
+
+def off_main(e: dict, run=subprocess.run) -> str:
+    """Why a run before the worktree exists may not be measuring origin/main, or "": a static read must name a ref; a run from a git checkout must be on origin/main."""
+    if e.get("static"):
+        if not re.search(r"git\s+(-C\s+\S+\s+)?(show|grep|log|diff|cat-file)\b.*(origin/|refs/remotes/|@\{u\})", e["cmd"]):
+            return "a static read before the worktree must read origin/main through git (git show origin/main:PATH, git grep PATTERN origin/main): a working tree may be on another branch"
+        return ""
+    top = _git(["rev-parse", "--show-toplevel"], e.get("cwd") or os.getcwd(), run)
+    if top.returncode != 0:
+        return ""                                   # not in a git checkout: a curl, a script against a service
+    head = _git(["rev-parse", "HEAD"], e["cwd"], run).stdout.strip()
+    main = _git(["rev-parse", "origin/main"], e["cwd"], run).stdout.strip()
+    if head and main and head != main:
+        branch = _git(["branch", "--show-current"], e["cwd"], run).stdout.strip() or head[:9]
+        return "it ran in %s on %s, not origin/main: run the loop on main (a clone at origin/main, `shipwright checkout NAME`), never on someone's branch" % (top.stdout.strip(), branch)
+    return ""
 
 
 def brief_problem(key: str) -> str:

@@ -282,12 +282,12 @@ def test_an_undecided_ask_class_fix_blocks_any_item_and_stops_the_run(repo, tmp_
 
 def test_a_static_loop_is_recorded_as_static_and_the_bugs_test_must_execute(repo, tmp_path):
     close_until(3, repo, tmp_path)
-    static = "! grep -q 'return 2' a.py && echo 'f RETURNS 1' && exit 1"
+    static = "! git show origin/main:a.py | grep -q 'return 2' && echo 'f RETURNS 1' && exit 1"
     step("done", "3", "PD-1", "--run", static, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static")
     it = state()["items"][2]
     assert it["status"] == "done" and it["evidence"][0]["static"]
     pad = (cl.task_dir("PD-1") / "scratchpad.md").read_text()
-    assert "[static: reads the code, does not run it]" in pad and "symptom 'f RETURNS 1'" in pad and "grep -q 'return 2' a.py" in pad
+    assert "[static: reads the code, does not run it]" in pad and "symptom 'f RETURNS 1'" in pad and "git show origin/main:a.py" in pad
     close_until(10, repo, tmp_path)
     step("done", "10", "PD-1", "--run", static, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static")
     assert state()["items"][9]["status"] == "open" and "executes the code" in state()["items"][9]["evidence"][-1]["why"]
@@ -329,3 +329,31 @@ def test_a_person_decision_unblocks_an_item_and_a_stale_claims_report_is_refused
     assert "[9 Worktree from the latest main] unblocked: Delete on removal" in (cl.task_dir("PD-1") / "scratchpad.md").read_text()
     step("done", "9", "PD-1", "--worktree", str(repo))
     assert state()["items"][8]["status"] == "done"
+
+
+def test_the_loop_before_the_worktree_measures_origin_main(repo, tmp_path):
+    """Run 3 on PD-132025 grepped the person's checkout, which was on another branch."""
+    close_until(3, repo, tmp_path)
+    tree_read = "grep -q 'return 1' a.py && echo 'f RETURNS 1' && exit 1"
+    step("done", "3", "PD-1", "--run", tree_read, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static")
+    assert "must read origin/main through git" in state()["items"][2]["evidence"][-1]["why"]
+    (repo / "b.py").write_text("x = 1\n")
+    git(repo, "add", "b.py")
+    git(repo, "commit", "-qm", "someone's branch work")             # the checkout is now ahead of origin/main
+    red = "python3 -B -c 'import sys; sys.path.insert(0, \".\"); from a import f; assert f() == 2'"
+    step("done", "3", "PD-1", "--run", red, "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(repo))
+    last = state()["items"][2]["evidence"][-1]
+    assert not last["ok"] and "not origin/main" in last["why"] and "shipwright/PD-1" in last["why"]
+    git(repo, "reset", "-q", "--hard", "origin/main")
+    step("done", "3", "PD-1", "--run", red, "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(repo))
+    assert state()["items"][2]["status"] == "done"
+
+
+def test_status_lists_a_checklist_with_no_task_and_marks_it_blocked(repo, tmp_path):
+    import status
+    close_until(9, repo, tmp_path)
+    step("block", "9", "PD-1", "--ask", "personal-data", "--reason", "The fix deletes personal data and nobody has decided.")
+    row = next(r for r in status.collect() if r["ticket"] == "PD-1")
+    assert row["status"] == "blocked" and row["phase"] == "checklist" and row["human_stops"] == 1
+    assert row["checklist"] == {"kind": "bug", "closed": 8, "total": 15, "item": 9, "blocked": True,
+                                "now": "item 9 blocked: Worktree from the latest main"}
