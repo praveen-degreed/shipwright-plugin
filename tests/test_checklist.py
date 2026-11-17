@@ -291,3 +291,22 @@ def test_a_static_loop_is_recorded_as_static_and_the_bugs_test_must_execute(repo
     close_until(10, repo, tmp_path)
     step("done", "10", "PD-1", "--run", static, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static")
     assert state()["items"][9]["status"] == "open" and "executes the code" in state()["items"][9]["evidence"][-1]["why"]
+
+
+def test_resume_follows_the_checklist_not_an_older_next_line(repo, tmp_path):
+    import resume
+    d = cl.task_dir("PD-1")
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "scratchpad.md").write_text("- 2026-11-16 NEXT: the person decides; then ship builds step 1\n")
+    tj = cl.home() / "triage" / "pd-1" / "ticket.json"
+    tj.parent.mkdir(parents=True, exist_ok=True)
+    tj.write_text('{"key": "PD-1", "type": "Bug", "summary": "f returns 1", "source": "pasted text"}')
+    out = resume.render_one(resume.describe("PD-1"))           # a bug with earlier triage and no checklist yet
+    assert "next: start the bug checklist: `shipwright step start PD-1 --kind bug`" in out
+    assert "earlier note (superseded by the checklist): 2026-11-16 NEXT" in out and "follow shipwright:bug" in out
+    close_until(3, repo, tmp_path)
+    out = resume.render_one(resume.describe("PD-1"))
+    assert "next: checklist item 3 (A command that goes red on this bug)" in out and "checklist: 2/15 closed" in out
+    close_until(9, repo, tmp_path)
+    step("block", "9", "PD-1", "--ask", "personal-data", "--reason", "The fix deletes personal data and nobody has decided.")
+    assert "is blocked: needs a person (personal-data)" in resume.render_one(resume.describe("PD-1"))

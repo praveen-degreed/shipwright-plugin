@@ -904,6 +904,9 @@ def _task_cmd(a: list) -> int:
     root, t = ts.find_task(Path.cwd())                      # raises TaskStateError (a ValueError) when task.json is unreadable: main prints it
     if not t:
         print("no task here: shipwright task init KEY --kind bug|feature", file=sys.stderr)
+        if sub in ("need-human", "default"):
+            print("  before the worktree exists (bug checklist items 1-8): a decision only a person may take stops the checklist with "
+                  "`shipwright step block N --ask CLASS --reason TEXT`; any other default goes in the item's note", file=sys.stderr)
         return 1
     with ts.locked(root):                                   # one `shipwright task` command at a time per task
         root, t = ts.find_task(Path.cwd())                  # read again under the lock: another command may have saved while we waited
