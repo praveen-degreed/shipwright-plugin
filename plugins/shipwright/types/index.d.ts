@@ -19,6 +19,7 @@ export type TaskView = {
   needs: string[]
   unverified: number
   age_s: number
+  checklist?: { kind: string; closed: number; total: number; item: number; blocked: boolean; now: string }
 }
 
 declare module 'claude-code' {

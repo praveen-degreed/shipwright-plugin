@@ -8,10 +8,15 @@
     shipwright step verify "CLAIM" --result confirmed|refuted|unconfirmed EVIDENCE... [--instead T] [--missing T] [--item N] [KEY]
     shipwright step skip N --reason TEXT [KEY]           only items marked skippable
     shipwright step block N --reason TEXT [KEY]          only items marked blockable: the flow stops here, the reason goes to the person
+    shipwright step unblock N --decision TEXT [KEY]      the person decided: record it and reopen the blocked item
+    shipwright step block N --ask CLASS --reason TEXT    any item: the next step needs a decision only a person may take
+                                                         (CLASS: auth, schema, prompts, personal-data, production, deploy, merge, product)
 
 EVIDENCE (repeatable, combined freely):
     --cite PATH:LINE --quote TEXT [--repo DIR] [--ref REF]   the quote must be on that line (+/-2); REF reads through git (e.g. origin/main)
-    --run CMD --expect fail|pass [--symptom TEXT] [--cwd DIR] [--timeout S]
+    --run CMD --expect fail|pass [--symptom TEXT] [--cwd DIR] [--timeout S] [--static]
+                                                             --static: the command reads the code instead of running it
+                                                             (recorded, and refused where an item says it must execute)
                                                              runs it; a fail must show the symptom in its output, and a missing
                                                              command, a missing test runner or a timeout is never a valid fail
     --file PATH                                              exists, has content, has the item's sections
@@ -36,6 +41,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -48,6 +54,7 @@ NOT_A_RED = (124, 126, 127)            # timeout, not executable, not found: the
 DID_NOT_RUN = re.compile(r"No module named '?(pytest|jest|unittest|nose)|can't open file|command not found|No such file or directory: '[^']*(pytest|jest|npm|npx|dotnet)"
                          r"|no tests ran|No tests found|ERROR: file or directory not found|Unknown command|is not recognized as an internal", re.IGNORECASE)
 CLOSED = ("done", "skipped")
+ASK_CLASSES = ("auth", "schema", "prompts", "personal-data", "production", "deploy", "merge", "product")
 
 
 class StepError(ValueError):
@@ -103,7 +110,7 @@ def start(key: str, kind: str = "bug", force: bool = False) -> dict:
     if exists(key) and not force:
         raise StepError("%s already has a checklist (shipwright step %s shows where it stands; --force starts over)" % (key, key))
     tpl = template(kind)
-    s = {"ticket": key, "kind": kind, "started": _today(), "items": [
+    s = {"ticket": key, "kind": kind, "started": _today(), "started_ts": time.time(), "items": [
         {"id": it["id"], "title": it["title"], "status": "open", "evidence": []} for it in tpl["items"]], "verifications": []}
     save(key, s)
     journal(key, "[checklist] started the %s checklist (%d items)" % (kind, len(s["items"])))
@@ -160,7 +167,9 @@ def _brief(e: dict) -> str:
     if k == "cite":
         return "%s:%s \"%s\"%s" % (e["path"], e["line"], e["quote"][:80], " @" + e["ref"] if e.get("ref") else "")
     if k == "run":
-        return "`%s` exit %s (expected %s)" % (e["cmd"][:100], e["exit"], e["expect"])
+        cmd = e["cmd"] if len(e["cmd"]) <= 240 else e["cmd"][:120] + " ... " + e["cmd"][-110:]
+        return "`%s` exit %s (expected %s%s)%s" % (cmd, e["exit"], e["expect"], ", symptom %r" % e["symptom"][:80] if e.get("symptom") else "",
+                                                   " [static: reads the code, does not run it]" if e.get("static") else "")
     if k == "file":
         return e["path"]
     if k == "worktree":
@@ -408,7 +417,10 @@ def gather(a: list, s: dict, sections=(), run=subprocess.run) -> list:
     fails = [i for i, x in enumerate(expects) if x == "fail"]
     for i, (c, x) in enumerate(zip(runs, expects)):
         sym = symptoms[fails.index(i)] if x == "fail" and fails.index(i) < len(symptoms) else ""
-        out.append(check_run(c, x, cwds[i] if i < len(cwds) else (cwds[-1] if cwds else wt), int(_val(a, "--timeout", RUN_TIMEOUT)), run, wt, sym))
+        e = check_run(c, x, cwds[i] if i < len(cwds) else (cwds[-1] if cwds else wt), int(_val(a, "--timeout", RUN_TIMEOUT)), run, wt, sym)
+        if "--static" in a:
+            e["static"] = True
+        out.append(e)
     out += [check_file(p, sections) for p in _vals(a, "--file")]
     out += [check_worktree(p, run) for p in _vals(a, "--worktree")]
     if "--commit" in a:
@@ -485,6 +497,7 @@ def show(key: str, s: dict) -> str:
     lines = [head, "", "%s %d. %s" % ("BLOCKED" if it["status"] == "blocked" else "NOW", it["id"], it["title"]), "  do: " + sp["do"]]
     if it["status"] == "blocked":
         lines.append("  blocked: %s (the flow stops here; this goes to the person in the final message)" % it.get("reason", ""))
+        lines.append("  once the person decides: shipwright step unblock %d --decision \"WHAT, WHO, WHEN\"" % it["id"])
         return "\n".join(lines)
     left = unmet_needs(sp, it["evidence"], s)
     lines.append("  closes with: %s%s" % (", ".join(needs(sp, s)), ("  (still needed: %s)" % ", ".join(left)) if it["evidence"] else ""))
@@ -495,6 +508,7 @@ def show(key: str, s: dict) -> str:
     extra = [w for w, f in (("skip", "skippable"), ("block", "blockable")) if sp.get(f)]
     if extra:
         lines.append("  or: shipwright step %s %d --reason TEXT" % ("|".join(extra), it["id"]))
+    lines.append("  needs a person's decision (%s)? shipwright step block %d --ask CLASS --reason TEXT" % ("/".join(ASK_CLASSES), it["id"]))
     lines.append("  unclear? shipwright step verify \"CLAIM\" --result confirmed|refuted|unconfirmed --cite PATH:LINE --quote T | --run CMD --expect E")
     for e in it["evidence"]:
         lines.append("  %s %s%s" % ("ok " if e.get("ok") else "no ", _brief(e), "" if e.get("ok") else "  (%s)" % e.get("why", "")))
@@ -524,8 +538,28 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
     stray = [e["kind"] for e in new if e["kind"] not in allowed]
     if stray:
         raise StepError("item %d does not take %s evidence (it needs: %s)" % (n, ", ".join(sorted(set(stray))), ", ".join(sp["need"])))
+    if sp.get("this_run") and s.get("started_ts"):
+        for e in new:
+            if e["kind"] == "file" and e.get("ok") and Path(e["path"]).stat().st_mtime < s["started_ts"]:
+                e["ok"], e["why"] = False, "the file was written before this checklist started; this item is redone on today's code, not reused"
+    if sp.get("on_main"):
+        for e in new:
+            if e["kind"] == "run" and e.get("ok"):
+                why = off_main(e, run)
+                if why:
+                    e["ok"], e["why"] = False, why
+    if sp.get("executes"):
+        for e in new:
+            if e["kind"] == "run" and e.get("static") and e.get("ok"):
+                e["ok"], e["why"] = False, "this item needs a command that executes the code; a static read of it does not prove behaviour"
     cur["evidence"] += new
     left = unmet_needs(sp, cur["evidence"], s)
+    if not left and sp.get("brief_check"):
+        why = brief_problem(key)
+        if why:
+            left = ["brief"]
+            cur["evidence"].append({"kind": "brief", "ok": False, "why": why})
+            journal(key, "[%d %s] not closed: %s" % (n, cur["title"], why))
     if not left:
         cur["status"], cur["closed"] = "done", _today()
         if sp.get("fresh"):
@@ -536,6 +570,47 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
             journal(key, "[%d %s] evidence rejected: %s (%s)" % (n, cur["title"], _brief(e), e.get("why", "")))
     save(key, s)
     return show(key, s)
+
+
+def off_main(e: dict, run=subprocess.run) -> str:
+    """Why a run before the worktree exists may not be measuring origin/main, or "": a static read must name a ref; a run from a git checkout must be on origin/main."""
+    if e.get("static"):
+        text = e["cmd"]
+        for tok in re.findall(r"(?:^|\s)((?:/|\./|~/)?[\w./~-]+\.(?:sh|bash|py))\b", e["cmd"]):   # a script the command runs: read what it does
+            f = Path(os.path.expanduser(tok))
+            f = f if f.is_absolute() else Path(e.get("cwd") or os.getcwd()) / f
+            try:
+                text += "\n" + f.read_text(errors="replace")[:20000]
+            except OSError:
+                pass
+        if not re.search(r"git\s+(-C\s+\S+\s+)?(show|grep|log|diff|cat-file)\b.*(origin/|refs/remotes/|@\{u\})", text):
+            return "a static read before the worktree must read origin/main through git (git show origin/main:PATH, git grep PATTERN origin/main): a working tree may be on another branch"
+        return ""
+    top = _git(["rev-parse", "--show-toplevel"], e.get("cwd") or os.getcwd(), run)
+    if top.returncode != 0:
+        return ""                                   # not in a git checkout: a curl, a script against a service
+    head = _git(["rev-parse", "HEAD"], e["cwd"], run).stdout.strip()
+    main = _git(["rev-parse", "origin/main"], e["cwd"], run).stdout.strip()
+    if head and main and head != main:
+        branch = _git(["branch", "--show-current"], e["cwd"], run).stdout.strip() or head[:9]
+        return "it ran in %s on %s, not origin/main: run the loop on main (a clone at origin/main, `shipwright checkout NAME`), never on someone's branch" % (top.stdout.strip(), branch)
+    return ""
+
+
+def brief_problem(key: str) -> str:
+    """Why a Jira ticket's discussion brief does not pass `triage brief KEY --check`, or "" (a pasted report has no discussion)."""
+    tj = home() / "triage" / key.lower() / "ticket.json"
+    try:
+        if json.loads(tj.read_text()).get("source") == "pasted text":
+            return ""
+    except (OSError, ValueError):
+        pass
+    brief = home() / "investigations" / key / "discussion.md"
+    if not brief.exists():
+        return "no discussion brief: run `shipwright triage brief %s`, answer it, and `--check` it" % key
+    import discussion
+    problems = discussion.check(brief.read_text())
+    return ("`shipwright triage brief %s --check` fails: %s" % (key, "; ".join(problems[:3]))) if problems else ""
 
 
 def verify(key: str, s: dict, claim: str, a: list, run=subprocess.run) -> str:
@@ -573,18 +648,37 @@ def verify(key: str, s: dict, claim: str, a: list, run=subprocess.run) -> str:
     return show(key, s)
 
 
-def close_without(key: str, s: dict, n: int, how: str, reason: str) -> str:
+def close_without(key: str, s: dict, n: int, how: str, reason: str, ask: str = "") -> str:
     cur = current(s)
     if cur is None or cur["id"] != n:
         raise StepError("only the current item can be %s" % ("skipped" if how == "skip" else "blocked"))
     sp = spec(s, n)
     flag = "skippable" if how == "skip" else "blockable"
-    if not sp.get(flag):
+    if ask and (how != "block" or ask not in ASK_CLASSES):
+        raise StepError("--ask goes with block, and its class is one of: %s" % ", ".join(ASK_CLASSES))
+    if not ask and not sp.get(flag):
         raise StepError("item %d is not %s: it closes only on evidence (%s)" % (n, flag, ", ".join(sp["need"])))
     if len((reason or "").strip()) < 20:
         raise StepError("--reason must say why, in a sentence (what was tried, what stopped it)")
+    if ask:   # the decision and the default you would take go to the person; nothing past this item is built
+        reason = "needs a person (%s): %s" % (ask, reason.strip())
+        cur["ask"] = ask
     cur["status"], cur["reason"], cur["closed"] = ("skipped" if how == "skip" else "blocked"), redact.text(reason.strip()), _today()
     journal(key, "[%d %s] %s: %s" % (n, cur["title"], cur["status"], cur["reason"]))
+    save(key, s)
+    return show(key, s)
+
+
+def unblock(key: str, s: dict, n: int, decision: str) -> str:
+    it = item(s, n)
+    if it["status"] != "blocked":
+        raise StepError("item %d is not blocked" % n)
+    if len((decision or "").strip()) < 20:
+        raise StepError("--decision must say what the person decided, who and when, in a sentence")
+    it.setdefault("previous", []).append({"closed": it.get("closed"), "reason": it.get("reason", ""), "status": "blocked"})
+    it["status"], it["decision"] = "open", redact.text(decision.strip())
+    it.pop("reason", None)
+    journal(key, "[%d %s] unblocked: %s" % (n, it["title"], it["decision"]))
     save(key, s)
     return show(key, s)
 
@@ -670,6 +764,10 @@ def main(a: list, run=subprocess.run) -> int:
             print(show(key, s))
         elif sub == "list":
             print(listing(s))
+        elif sub == "unblock":
+            if not rest or not rest[0].isdigit():
+                raise StepError("usage: shipwright step unblock N --decision TEXT")
+            print(unblock(key, s, int(rest[0]), _val(rest, "--decision")))
         elif sub in ("done", "skip", "block"):
             if not rest or not rest[0].isdigit():
                 raise StepError("usage: shipwright step %s N ..." % sub)
@@ -677,7 +775,7 @@ def main(a: list, run=subprocess.run) -> int:
             if sub == "done":
                 print(done(key, s, n, rest[1:], run))
             else:
-                print(close_without(key, s, n, sub, _val(rest, "--reason")))
+                print(close_without(key, s, n, sub, _val(rest, "--reason"), _val(rest, "--ask") if sub == "block" else ""))
         else:
             print(__doc__, file=sys.stderr)
             return 2

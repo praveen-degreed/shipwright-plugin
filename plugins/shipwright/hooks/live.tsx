@@ -13,6 +13,7 @@ const agents = atom({ plugin: 'shipwright', key: 'agents' } as const, [], { shap
 const opened = atom({ plugin: 'shipwright', key: 'opened' } as const, [], { shape: 'opened-1' })
 
 const FRESH_S = 900   // a task touched in the last 15 minutes is one being worked on now
+const CURRENT_S = 2 * 3600   // the status line names a task only if it was touched in the last two hours: an old one left active is not this session's
 
 const MARK = { done: '✔', now: '●', todo: '○' } as const
 const RESULT = { pass: '✔', fail: '✖', unverified: '?', pending: '·' } as const
@@ -48,7 +49,8 @@ export const register: Register = on => {
       await update($, tasks, () => list)
       await update($, agents, () => working)
 
-      const task = list.find(t => t.status === 'active') ?? list[0]
+      // newest first: the most recently touched task, if recent, is the one this session is on
+      const task = list.find(t => (t.status === 'active' || t.status === 'blocked') && t.age_s < CURRENT_S)
       // As soon as a task starts, show the pane (once per task, never again if the person closes it).
       const fresh = list.find(t => t.status === 'active' && t.age_s < FRESH_S)
       if (fresh && !(await read($, opened)).includes(fresh.ticket)) {
@@ -56,9 +58,12 @@ export const register: Register = on => {
         void $.ui.open({ id: PANE, title: 'Shipwright' })
       }
       const done = task ? task.criteria.filter(c => c.result === 'pass').length : 0
+      const where = task?.checklist
+        ? `${task.checklist.kind} ${task.checklist.closed}/${task.checklist.total}` + (task.checklist.blocked ? ` · blocked at ${task.checklist.item}` : '')
+        : task ? `${task.phase} · AC ${done}/${task.criteria?.length ?? 0}` : ''
       $.ui.status(
-        task && task.status === 'active'
-          ? `ship ${task.ticket} · ${task.phase} · AC ${done}/${task.criteria.length}` +
+        task
+          ? `ship ${task.ticket} · ${where}` +
             (working.length ? ` · ${working.length} agent${working.length > 1 ? 's' : ''}` : '')
           : working.length
             ? `ship · ${working.length} agent${working.length > 1 ? 's' : ''} working`
@@ -84,7 +89,8 @@ export const register: Register = on => {
     const working = await read($, agents)
     const wide = Math.max(20, (e.props?.bodyColumns ?? 60) - 2)
     const rows = e.viewport?.rows ?? 30
-    const task = list.find(t => t.status === 'active') ?? list[0]
+    // newest first: the recently touched task, else an active one, else the newest
+    const task = list.find(t => t.age_s < CURRENT_S) ?? list.find(t => t.status === 'active') ?? list[0]
 
     return (
       <Box flexDirection="column" paddingX={1} gap={1}>
@@ -100,6 +106,11 @@ export const register: Register = on => {
                 {task.status === 'done' ? ' · done' : ''}
               </Text>
             </Text>
+            {task.checklist && (
+              <Text color={task.checklist.blocked ? 'warning' : undefined}>
+                checklist {task.checklist.closed}/{task.checklist.total} · {clip(task.checklist.now, wide - 18)}
+              </Text>
+            )}
             <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
               {task.steps.map(s => (
                 <Text

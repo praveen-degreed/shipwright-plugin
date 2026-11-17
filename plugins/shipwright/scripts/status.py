@@ -41,8 +41,36 @@ def collect(show_all: bool = False, now: float = None, recent_hours: int = 36) -
         s["age_s"] = int(age)
         s["scratchpad"] = tail(f.parent / "scratchpad.md")
         s["handoff"] = (f.parent / "handoff.md").exists()
+        s["checklist"] = checklist_view(f.parent)
         out.append(s)
+    seen = {s.get("ticket") for s in out}
+    for f in sorted((home() / "tasks").glob("*/checklist.json")):   # a checklist with no task yet (bug items 1-8, or blocked at 9)
+        if f.parent.name in seen:
+            continue
+        cl = checklist_view(f.parent)
+        if not cl:
+            continue
+        age = now - f.stat().st_mtime
+        if not show_all and age > recent_hours * 3600:
+            continue
+        out.append({"ticket": f.parent.name, "kind": cl["kind"], "status": "blocked" if cl["blocked"] else ("done" if cl["closed"] == cl["total"] else "active"),
+                    "phase": "checklist", "next": cl["now"], "route": "", "steps": [], "criteria": [], "gates": [], "reviews": {}, "pr": "",
+                    "defaults": 0, "human_stops": 1 if cl["blocked"] else 0, "needs_open": 0, "needs": [], "unverified": 0,
+                    "updated": f.stat().st_mtime, "age_s": int(age), "scratchpad": tail(f.parent / "scratchpad.md"), "handoff": False, "checklist": cl})
     return sorted(out, key=lambda s: s.get("updated", 0), reverse=True)
+
+
+def checklist_view(d: Path) -> dict:
+    """The ticket's checklist in a line: closed/total, the current item, and whether it is blocked."""
+    try:
+        c = json.loads((d / "checklist.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    items = c.get("items", [])
+    cur = next((x for x in items if x.get("status") not in ("done", "skipped")), None)
+    return {"kind": c.get("kind", ""), "closed": sum(1 for x in items if x.get("status") in ("done", "skipped")), "total": len(items),
+            "item": cur["id"] if cur else 0, "blocked": bool(cur and cur.get("status") == "blocked"),
+            "now": ("item %d %s: %s" % (cur["id"], "blocked" if cur.get("status") == "blocked" else "open", cur.get("title", ""))) if cur else "every item closed"}
 
 
 def render(tasks: list) -> str:
