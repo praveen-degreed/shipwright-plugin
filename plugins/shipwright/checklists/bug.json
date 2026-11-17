@@ -83,7 +83,7 @@
     {
       "id": 9,
       "title": "Worktree from the latest main",
-      "do": "Before this item: if the fix is ask-class (auth, schema, prompts, personal data, production, deploy, merge, product) and no person has decided it, block this item with `shipwright step block 9 --ask CLASS --reason TEXT` (the decision, the options, the default you would take): nothing is built past an undecided ask-class change. When the person has decided, `shipwright step unblock 9 --decision TEXT` records it and the item reopens. Otherwise: `shipwright worktree new KEY --repo NAME` (one per repo the fix touches), then `shipwright task init KEY --kind bug --route TICKET.md` (exactly once: it overwrites an existing record) and `shipwright task triage proposal.md` in it. Never work on main or in the person's own checkout.",
+      "do": "Before this item: if the fix is ask-class (auth, schema, prompts, personal data, production, deploy, merge, product) and no person has decided it, block this item with `shipwright step block 9 --ask CLASS --reason TEXT` (the decision, the options, the default you would take): nothing is built past an undecided ask-class change. When the person has decided, `shipwright step unblock 9 --decision TEXT` records it and the item reopens. Otherwise: `shipwright worktree new KEY --repo NAME` (one per repo the fix touches), then `shipwright task init KEY --kind bug --route TICKET.md` (exactly once: it overwrites an existing record) and `shipwright task triage $SHIPWRIGHT_HOME/investigations/KEY/claims.md` (item 8's report) in it. Never work on main or in the person's own checkout.",
       "need": [
         "worktree"
       ],

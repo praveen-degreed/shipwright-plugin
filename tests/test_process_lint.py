@@ -53,3 +53,19 @@ def test_each_rule_is_stated_once_where_it_belongs():
     assert "not staging" in TEXT[PLUGIN / "agents" / "api-verifier.md"]                              # API checks run on the local stack
     assert "task init" in bug and "exactly once" in bug or "Record the task, once" in bug
     assert "`task need-human`" in chief or "task need-human" in chief
+
+
+def test_one_path_for_a_bug_ticket():
+    """Only shipwright:bug claims a bug ticket; the old triage flow (a proposal deciding fix or reproduce) is gone from every skill and agent.
+    Found on main after the checklist landed: the triage skill's description also said 'use when the user gives a bug ticket', and chief,
+    ship, investigate and the reproducer still routed bugs to it."""
+    import re as _re
+    plug = Path(__file__).resolve().parents[1] / "plugins" / "shipwright"
+    claim = _re.compile(r"use (it )?when (the user gives a bug ticket|the ticket is a bug)|a jira key like", _re.I)
+    owners = [f.parent.name for f in (plug / "skills").glob("*/SKILL.md") if claim.search(_re.search(r"^description: (.*)$", f.read_text(), _re.M).group(1))]
+    assert owners == ["bug"], owners
+    triage = _re.search(r"^description: (.*)$", (plug / "skills" / "triage" / "SKILL.md").read_text(), _re.M).group(1)
+    assert "Not a workflow and not an entry point" in triage and "shipwright:bug" in triage
+    old = _re.compile(r"bug\.decision|decision\.next|triage proposal|`shipwright:triage` for the cause of a bug|Bugs use shipwright:triage|task triage proposal\.md")
+    hits = [str(f.relative_to(plug)) for f in list(plug.rglob("*.md")) + list(plug.rglob("*.json")) if old.search(f.read_text())]
+    assert hits == [], hits
