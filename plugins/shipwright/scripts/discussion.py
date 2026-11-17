@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 from datetime import date, datetime
 from pathlib import Path
@@ -177,7 +178,7 @@ def render(ticket: dict, today=None) -> str:
                 L.append("Later replies that may answer it (read each):")
                 L += ["- %s, %s: %s" % (r["date"], r["who"], r["quote"].replace("\n", " ")) for r in q["replies"]]
             L += ["Already answered on the ticket: TODO (yes: by whom and when | no%s)" % (": name each reply above and why it does not answer" if q.get("replies") else ""),
-                  "Answer from code: TODO (file:line, `cannot answer from code: what would settle it`, or `same as Qn` for a repeat, or `not a code question: why` for a request or a nudge)", ""]
+                  "Answer from code: TODO (path:line \"the words on that line\" as they are on origin/main, `cannot answer from code: what would settle it`, `same as Qn` for a repeat, or `not a code question: why` for a request or a nudge)", ""]
     else:
         L += ["no questions found in the comments or the description", ""]
     L += ["## Deviation: expectation versus code",
@@ -189,6 +190,43 @@ def render(ticket: dict, today=None) -> str:
 
 
 FILE_REF = re.compile(r"[\w./\\-]+\.\w+:\d+|:\d+-\d+")
+CITE = re.compile(r"([\w./\\-]+\.\w+):(\d+)(?:-\d+)?\s*[\"\u201c]([^\"\u201d]{3,200})[\"\u201d]")
+KNOWN_REPOS = ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant")
+REF = "origin/main"
+
+
+def _repos() -> list:
+    base = Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
+    return [base / n for n in KNOWN_REPOS if (base / n / ".git").exists()]
+
+
+def _git(repo: Path, *args) -> str:
+    r = subprocess.run(["git", "-C", str(repo)] + list(args), capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else ""
+
+
+def cite_problem(path: str, line: int, quote: str, _cache: dict = {}) -> str:   # noqa: B006 (a per-process cache of each clone's file list)
+    """Why `path:line "quote"` does not hold on origin/main in the person's clones, or "" when it does (or no clone is there to check)."""
+    repos = _repos()
+    if not repos:
+        return ""
+    want = path.replace("\\", "/").lstrip("./")
+    found = []
+    for repo in repos:
+        if repo not in _cache:
+            _cache[repo] = _git(repo, "ls-tree", "-r", "--name-only", REF).splitlines()
+        found += [(repo, f) for f in _cache[repo] if f == want or f.endswith("/" + want) or f.endswith(" " + want)]   # a path with a space ("Stored Procedures/X.sql") is cut at the space
+    if not found:
+        return "%s is not a file on %s in %s" % (path, REF, ", ".join(r.name for r in repos))
+    norm = lambda x: " ".join(x.split())  # noqa: E731
+    seen = ""
+    for repo, f in found:
+        lines = _git(repo, "show", "%s:%s" % (REF, f)).splitlines()
+        near = lines[max(0, line - 3):line + 2]
+        if any(norm(quote) in norm(l) for l in near):
+            return ""
+        seen = seen or (norm(lines[line - 1])[:80] if 0 < line <= len(lines) else "(past the end)")
+    return "%s:%d on %s does not say %r (it says: %s); cite the line as it is on main, not on a branch" % (path, line, REF, quote[:60], seen)
 
 
 def check(md: str) -> list:
@@ -204,6 +242,15 @@ def check(md: str) -> list:
             continue
         if not (FILE_REF.search(ans) or "cannot answer from code:" in ans or re.search(r"same as Q\d+", ans) or "not a code question:" in ans):
             p.append("%s: the answer needs a file:line, or 'cannot answer from code: what would settle it'" % m.group(1))
+            continue
+        refs = [r for r in FILE_REF.findall(ans) if not r.startswith(":")]
+        cites = CITE.findall(ans)
+        if refs and len(cites) < len(refs):
+            p.append("%s: each file:line needs the words on that line in quotes, path:line \"text\", so it can be checked on %s" % (m.group(1), REF))
+        for path, line, quote in cites:
+            why = cite_problem(path, int(line), quote)
+            if why:
+                p.append("%s: %s" % (m.group(1), why))
     for m in re.finditer(r"^### (Q\d+)[^\n]*\nLater replies that may answer it[^\n]*\n((?:- [^\n]*\n)+)(?:[^\n]*\n)*?Already answered on the ticket: ([^\n]*)", md, re.M):
         said = m.group(3).strip()
         if "TODO" in said or not re.match(r"no\b", said, re.I):

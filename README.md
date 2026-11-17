@@ -41,7 +41,7 @@ In a session: `/shipwright:ship KEY`. Check the machine with `shipwright doctor`
 
 ## Status
 
-Version 0.14.1. The tests and CI pass. Bugs run as one guided checklist (`shipwright step`): each item closes only on evidence the CLI checks (a cited line, a command's exit and symptom, a pushed commit, a draft PR on that commit), items after the fix reopen when the code changes, and a fix only a person may decide stops the run (`step block --ask`, `step unblock --decision`). `/shipwright:ship` ran end to end on a real ticket (PD-132025) four times through items 1 to 9; each run's gaps are fixed. **Not shown yet:** items 9 to 15 (worktree, test, fix, gates, review, draft PR) on a real ticket, and there are no behaviour evals for the skill text. Not built: cross-repo verification on the combined stack, parallel delivery, creating Jira child tickets for an epic.
+Version 0.14.2. The tests and CI pass. Bugs run as one guided checklist (`shipwright step`): each item closes only on evidence the CLI checks (a cited line, a command's exit and symptom, a pushed commit, a draft PR on that commit), items after the fix reopen when the code changes, and a fix only a person may decide stops the run (`step block --ask`, `step unblock --decision`). `/shipwright:ship` ran end to end on a real ticket (PD-132025) four times through items 1 to 9; each run's gaps are fixed. **Not shown yet:** items 9 to 15 (worktree, test, fix, gates, review, draft PR) on a real ticket, and there are no behaviour evals for the skill text. Not built: cross-repo verification on the combined stack, parallel delivery, creating Jira child tickets for an epic.
 
 ## More
 

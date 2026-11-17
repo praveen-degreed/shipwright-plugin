@@ -14,7 +14,7 @@
     {
       "id": 2,
       "title": "Expected and actual, in two lines",
-      "do": "Write what is wrong and what correct looks like, in the ticket's own terms. With a Jira ticket, run `shipwright triage brief KEY`, answer every question the discussion asks from the code or the ticket, and run `shipwright triage brief KEY --check` until it passes (the item does not close before it does); say in the note who decided what and when. If the ticket answers neither expected nor actual, say so: that is the first thing the loop must pin down.",
+      "do": "Write what is wrong and what correct looks like, in the ticket's own terms. With a Jira ticket, run `shipwright triage brief KEY`, answer every question the discussion asks from the code or the ticket, and run `shipwright triage brief KEY --check` until it passes (the item does not close before it does); say in the note who decided what and when. Each answer from code cites the line as it is on origin/main with its words in quotes (`path:line \"text\"`), read through `git show origin/main:PATH`, never from a checkout that may be on another branch: `--check` verifies each quote there. If the ticket answers neither expected nor actual, say so: that is the first thing the loop must pin down.",
       "need": [
         "note"
       ],
