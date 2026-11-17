@@ -252,7 +252,8 @@ def test_a_pasted_report_becomes_a_redacted_ticket_with_a_local_key(tmp_path, ca
     assert sw.next_local_key() == "NEW-2"
 
 
-def test_a_jira_ticket_closes_item_2_only_when_its_discussion_brief_checks(repo, tmp_path, capsys):
+def test_a_jira_ticket_closes_item_2_only_when_its_discussion_brief_checks(repo, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(tmp_path / "no-clones"))   # the quote format is checked; no clone to read it in
     close_until(2, repo, tmp_path)
     (cl.home() / "triage" / "pd-1" / "ticket.json").write_text('{"key": "PD-1", "summary": "f returns 1"}')   # from Jira
     note = "Expected f() to return 2; it returns 1 for every caller."
@@ -263,7 +264,7 @@ def test_a_jira_ticket_closes_item_2_only_when_its_discussion_brief_checks(repo,
     brief.write_text("## Questions\n### Q1 (a, 2026-11-01): why?\nAnswer from code: TODO\n## Deviation\n| expectation | verdict |\n|---|---|\n## Conflicts\nnone found\n")
     step("done", "2", "PD-1", "--note", note)
     assert state()["items"][1]["status"] == "open" and "--check` fails" in state()["items"][1]["evidence"][-1]["why"]
-    brief.write_text("## Questions\n### Q1 (a, 2026-11-01): why?\nAnswer from code: a.py:2\n## Deviation\n| expectation | verdict |\n|---|---|\n| f is 2 | deviates |\n## Conflicts\nnone found\n")
+    brief.write_text("## Questions\n### Q1 (a, 2026-11-01): why?\nAnswer from code: a.py:2 \"return 1\"\n## Deviation\n| expectation | verdict |\n|---|---|\n| f is 2 | deviates |\n## Conflicts\nnone found\n")
     step("done", "2", "PD-1", "--note", note)
     assert state()["items"][1]["status"] == "done"
 

@@ -1,5 +1,7 @@
 """The triage brief finds the expected behaviour, the decision status and the questions by itself, and the check refuses an unfinished brief."""
 import importlib.util
+import os
+import subprocess
 import sys
 from datetime import date
 from pathlib import Path
@@ -13,6 +15,32 @@ def load():
     m = importlib.util.module_from_spec(sp)
     sp.loader.exec_module(m)
     return m
+
+
+GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull}
+
+
+def clones(tmp_path, monkeypatch):
+    """A Degreed clone whose origin/main has the procedure, and a local branch where the line moved (as in run 5 on PD-132025)."""
+    def git(cwd, *a):
+        subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, env={**os.environ, **GIT_ENV})
+    seed = tmp_path / "seed"
+    proc = seed / "trunk" / "Degreed.SqlDb" / "dbo" / "Stored Procedures"
+    proc.mkdir(parents=True)
+    (proc / "Organization_DeleteUser.sql").write_text("create procedure x\n" + "-- filler\n" * 615 + "/* aicoach / Maestro */\ndelete mf\n")
+    git(seed, "init", "-q", "-b", "main")
+    git(seed, "add", ".")
+    git(seed, "commit", "-qm", "init")
+    root = tmp_path / "repos"
+    root.mkdir()
+    git(tmp_path, "clone", "-q", str(seed), str(root / "Degreed"))
+    wt = root / "Degreed"
+    git(wt, "checkout", "-qb", "feature")
+    f = wt / "trunk" / "Degreed.SqlDb" / "dbo" / "Stored Procedures" / "Organization_DeleteUser.sql"
+    f.write_text("create procedure x\n" + "-- filler\n" * 600 + "/* aicoach / Maestro */\ndelete mf\n")   # on the branch the block sits at line 602
+    git(wt, "commit", "-qam", "branch work")
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(root))
+    return root
 
 
 def ticket():
@@ -35,7 +63,8 @@ def test_the_brief_finds_expected_status_and_questions():
     assert list(kinds.values()).count("ownership") == 1 and list(kinds.values()).count("request") == 1
 
 
-def test_the_check_refuses_an_unfinished_brief_and_accepts_a_filled_one():
+def test_the_check_refuses_an_unfinished_brief_and_accepts_a_filled_one(tmp_path, monkeypatch):
+    clones(tmp_path, monkeypatch)
     m = load()
     md = m.render(ticket(), today=date(2026, 11, 16))
     assert "TODO" in md and "days ago" in md and m.check(md)
@@ -48,7 +77,7 @@ def test_the_check_refuses_an_unfinished_brief_and_accepts_a_filled_one():
         if line.startswith("Already answered"):
             line = "Already answered on the ticket: " + ("yes: Dee, 2026-11-05" if replied else "no")
         elif line.startswith("Answer from code:"):
-            line = "Answer from code: Organization_DeleteUser.sql:617" 
+            line = 'Answer from code: Stored Procedures/Organization_DeleteUser.sql:617 "/* aicoach / Maestro */"' 
         elif line.startswith("who decides") or line.startswith("my reading"):
             line = line.replace("TODO", "Cy decides; owner unknown")
         elif line == "TODO":
@@ -59,10 +88,11 @@ def test_the_check_refuses_an_unfinished_brief_and_accepts_a_filled_one():
     assert m.check("\n".join(filled)) == []
 
 
-def test_an_answer_needs_a_file_line_or_a_reason_and_the_table_needs_a_row():
+def test_an_answer_needs_a_file_line_or_a_reason_and_the_table_needs_a_row(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(tmp_path))   # no clones here
     m = load()
     md = m.render(ticket())
-    md = md.replace("Answer from code: TODO (file:line, `cannot answer from code: what would settle it`, or `same as Qn` for a repeat, or `not a code question: why` for a request or a nudge)", "Answer from code: it is probably fine")
+    md = md.replace('Answer from code: TODO (path:line "the words on that line" as they are on origin/main, `cannot answer from code: what would settle it`, `same as Qn` for a repeat, or `not a code question: why` for a request or a nudge)', "Answer from code: it is probably fine")
     assert any("needs a file:line" in p for p in m.check(md))
     assert any("deviation table has no row" in p for p in m.check(md.replace("TODO", "x")))
 
@@ -102,3 +132,26 @@ def test_a_behaviour_question_shows_replies_that_share_its_topic():
         {"author": "Cy", "created": "2026-10-03", "text": "Retained conversations are never deleted: the recovery window job skips them."}]}
     q = m.digest(t)["questions"][0]
     assert [r["who"] for r in q["replies"]] == ["Cy"]
+
+
+def test_a_code_answer_quotes_its_line_and_the_quote_holds_on_origin_main(tmp_path, monkeypatch):
+    """Run 5 on PD-132025 cited Organization_DeleteUser.sql:664 from the person's feature branch; on origin/main that line said something else."""
+    clones(tmp_path, monkeypatch)
+    m = load()
+    def problems(answer):
+        md = "### Q1 [behaviour] (Ann, 2026-10-06): why?\nAlready answered on the ticket: no\nAnswer from code: %s\n\n## Deviation\n| expectation | verdict |\n|---|---|\n| x | deviates |\n## Conflicts\nnone found\n" % answer
+        return m.check(md)
+    assert problems('Stored Procedures/Organization_DeleteUser.sql:617 "/* aicoach / Maestro */"') == []
+    assert problems('Organization_DeleteUser.sql:618 "delete mf"') == []                                  # a bare file name resolves too
+    assert any("needs the words on that line in quotes" in p for p in problems("Organization_DeleteUser.sql:617"))
+    branch = problems('Organization_DeleteUser.sql:602 "/* aicoach / Maestro */"')                         # true on the branch only
+    assert any("on origin/main does not say" in p and "not on a branch" in p for p in branch)
+    assert any("is not a file on origin/main" in p for p in problems('Nope.sql:3 "anything at all"'))
+
+
+def test_without_clones_a_quote_is_still_required_but_not_checked(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(tmp_path))
+    m = load()
+    md = "### Q1 [behaviour] (Ann, 2026-10-06): why?\nAlready answered on the ticket: no\nAnswer from code: %s\n\n## Deviation\n| expectation | verdict |\n|---|---|\n| x | deviates |\n## Conflicts\nnone found\n"
+    assert m.check(md % 'Organization_DeleteUser.sql:617 "/* aicoach / Maestro */"') == []
+    assert any("in quotes" in p for p in m.check(md % "Organization_DeleteUser.sql:617"))
