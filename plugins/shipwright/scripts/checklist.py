@@ -851,6 +851,9 @@ def close_without(key: str, s: dict, n: int, how: str, reason: str, ask: str = "
                         "cannot reach staging) is `shipwright step block %d --ask stuck --reason TEXT` with every attempt" % (n, n))
     if len((reason or "").strip()) < 20:
         raise StepError("--reason must say why, in a sentence (what was tried, what stopped it)")
+    if ask and ask != "stuck" and s.get("kind") == "bug" and n < 9:
+        raise StepError("a decision for a person is asked at item 9, once the cause is reproduced and rechecked (items 3 to 8 change nothing, so they run first): "
+                        "the choice depends on the cause. Do item %d; a real dead end here is `--ask stuck` with every attempt" % n)
     if ask:   # the decision and the default you would take go to the person; nothing past this item is built
         reason = "needs a person (%s): %s" % (ask, reason.strip())
         cur["ask"] = ask
@@ -858,6 +861,23 @@ def close_without(key: str, s: dict, n: int, how: str, reason: str, ask: str = "
     journal(key, "[%d %s] %s: %s" % (n, cur["title"], cur["status"], cur["reason"]))
     save(key, s)
     return show(key, s)
+
+
+def reopen_early_asks(key: str, s: dict) -> str:
+    """A bug blocked for a person's decision before item 9 (allowed before 0.14.9) is reopened: the cause comes first. "" when there is none."""
+    if s.get("kind") != "bug":
+        return ""
+    it = blocked(s)
+    if not it or it["id"] >= 9 or it.get("ask", "stuck") == "stuck":
+        return ""
+    it.setdefault("previous", []).append({"closed": it.get("closed"), "reason": it.get("reason", ""), "status": "blocked"})
+    it["status"] = "open"
+    it.pop("reason", None)
+    msg = ("item %d was blocked for a person's decision (%s) before the cause was proven; reopened: items 3 to 8 run first, and the "
+           "decision is asked at item 9 with the cause and its evidence" % (it["id"], it.pop("ask")))
+    journal(key, "[%d %s] %s" % (it["id"], it["title"], msg))
+    save(key, s)
+    return msg
 
 
 def unblock(key: str, s: dict, n: int, decision: str) -> str:
@@ -976,6 +996,9 @@ def main(a: list, run=subprocess.run) -> int:
             return 0
         key = _key(rest)
         s = load(key)
+        early = reopen_early_asks(key, s)
+        if early:
+            print(early + "\n", file=sys.stderr)
         again = refresh(key, s, run)
         if again:
             print("reopened item(s) %s: the worktree changed after they closed, so they are proven again on the code as it is now"
