@@ -39,10 +39,14 @@ def test_the_check_refuses_an_unfinished_brief_and_accepts_a_filled_one():
     m = load()
     md = m.render(ticket(), today=date(2026, 11, 16))
     assert "TODO" in md and "days ago" in md and m.check(md)
-    filled = []
+    filled, replied = [], False
     for line in md.splitlines():
+        if line.startswith("### Q"):
+            replied = False
+        elif line.startswith("Later replies"):
+            replied = True
         if line.startswith("Already answered"):
-            line = "Already answered on the ticket: no"
+            line = "Already answered on the ticket: " + ("yes: Dee, 2026-11-05" if replied else "no")
         elif line.startswith("Answer from code:"):
             line = "Answer from code: Organization_DeleteUser.sql:617" 
         elif line.startswith("who decides") or line.startswith("my reading"):
@@ -69,3 +73,32 @@ def test_the_triage_and_bug_skills_require_the_brief_and_the_check():
     for need in ("1a.", "shipwright triage brief KEY", "shipwright triage brief KEY --check", "A question the code or the ticket can answer is never left to the person", "9a.", "A bug that waits on a decision still ends complete", "never with 'shall I build it'"):
         assert need in t, need
     assert "shipwright triage brief KEY" in b and "shipwright triage brief KEY --check" in b
+
+
+def test_a_later_answer_shows_under_its_question_and_no_cannot_ignore_it():
+    """PD-132025: 'which team owns it?' was answered two days later by someone else; the brief must show that reply and the check must not take 'no'."""
+    m = load()
+    d = m.digest(ticket())
+    owner_q = next(q for q in d["questions"] if q["kind"] == "ownership")
+    assert [r["who"] for r in owner_q["replies"]] == ["Dee"]
+    assert ("2026-11-05", "Dee", "ownership") in [(s["date"], s["who"], s["kind"]) for s in d["statements"]]
+    assert not any(s["who"] == "Ann" and s["kind"] == "ownership" for s in d["statements"])   # asking who owns it is not saying who does
+    assert d["status"] == "deferred"                                                           # an ownership statement is not a decision
+    md = m.render(ticket())
+    assert "Later replies that may answer it (read each):\n- 2026-11-05, Dee: Jordan confirmed it too: CE does not own this." in md
+    block = md.split("Which team owns the purge?")[1].split("### ")[0]
+    said = lambda s: md.replace(block, block.replace(block.split("Already answered on the ticket: ")[1].split("\n")[0], s))   # noqa: E731
+    assert any("a later reply may answer it (Dee 2026-11-05)" in p for p in m.check(said("no: unconfirmed as of 2026-11-05 x")))   # names a date, not the reply
+    assert any("a later reply may answer it" in p for p in m.check(said("no")))
+    assert not any("later reply" in p for p in m.check(said("no: Dee only says CE does not own it, not who does")))
+    assert not any("later reply" in p for p in m.check(said("yes: Dee, 2026-11-05 (not CE)")))
+
+
+def test_a_behaviour_question_shows_replies_that_share_its_topic():
+    m = load()
+    t = {"key": "PD-2", "comments": [
+        {"author": "Ann", "created": "2026-10-01", "text": "Are retained conversations deleted when the recovery window ends?"},
+        {"author": "Bob", "created": "2026-10-02", "text": "Nudge: are retained conversations deleted when the recovery window ends?"},
+        {"author": "Cy", "created": "2026-10-03", "text": "Retained conversations are never deleted: the recovery window job skips them."}]}
+    q = m.digest(t)["questions"][0]
+    assert [r["who"] for r in q["replies"]] == ["Cy"]

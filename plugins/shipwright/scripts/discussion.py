@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """shipwright triage brief KEY [--check] [--force]: make the run read the ticket's discussion itself.
 
-`brief` turns the saved (redacted) ticket into a scaffold: the expected behaviour, who said what that looks like a decision or a direction, the decision status, every question asked on the ticket, and an empty deviation table. The run then fills each TODO from the code and the comments; `--check` refuses to pass while any TODO is left, a question has no answer from code (a file:line, or 'cannot answer from code: what would settle it'), or the deviation table is empty. Deterministic and read-only (no model, no network). Standard library only."""
+`brief` turns the saved (redacted) ticket into a scaffold: the expected behaviour, who said what that looks like a decision or a direction, the decision status, every question asked on the ticket with the later replies by someone else that may answer it (an ownership statement for a who-owns question, a reply on the same topic otherwise), and an empty deviation table. The run then fills each TODO from the code and the comments; `--check` refuses to pass while any TODO is left, a question has no answer from code (a file:line, or 'cannot answer from code: what would settle it'), the deviation table is empty, or a question with a flagged later reply is marked not answered without naming whoever replied. Deterministic and read-only (no model, no network). Standard library only."""
 
 from __future__ import annotations
 
@@ -19,7 +19,11 @@ KINDS = (
     ("proposal", re.compile(r"\b(proposal|we propose|i propose|we could|options? (a|b|1|2)|currently discussing)\b", re.I)),
     ("direction", re.compile(r"\b(should (be|align|follow|respect)|must (be|align|follow)|expected? (to|behaviou?r)|in my mind|all (three|the) .{0,30} should|needs? to (be|align|match))\b", re.I)),
 )
-STRENGTH = {"decided": 4, "deferred": 3, "proposal": 2, "direction": 1}
+STRENGTH = {"decided": 4, "deferred": 3, "proposal": 2, "direction": 1, "ownership": 0.5}
+# a statement of who owns or will take the work: never a decision on the behaviour, but it answers "who owns this?"
+OWNS = re.compile(r"(\bdo(es)?n'?t own\b|\bdo(es)? not own\b|\bowned by\b|\bis owned\b|\bowner (is|of)\b|\b(we|they|team|teams) own\b|\bowns (this|it|the)\b|\bpick (this|it) up\b|\bis responsible\b|\bbelongs to\b|\bconfirmed (it|this|that)\b)", re.I)
+STOP = {"this", "that", "with", "from", "have", "what", "when", "which", "there", "their", "they", "them", "will", "would", "could", "should",
+        "about", "after", "before", "these", "those", "some", "into", "your", "please", "thanks", "currently", "being", "been", "does", "were"}
 
 
 def _section(text: str, names: tuple) -> str:
@@ -88,22 +92,45 @@ def _dup(q: str, existing: list) -> bool:
     return False
 
 
+def owns(text: str) -> bool:
+    """An ownership statement: a sentence that says who owns or will take the work, not one that asks it."""
+    return any(OWNS.search(s) and "?" not in s for s in _sentences(text))
+
+
+def _topic(text: str) -> set:
+    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) > 3 and w not in STOP}
+
+
+def replies(q: str, kind: str, asker: str, later: list, limit: int = 3) -> list:
+    """Later comments by someone else that may answer q: for a who-owns question, any ownership statement; otherwise one sharing three or more topic words."""
+    out, words = [], _topic(q)
+    for c in later:
+        text = c.get("text") or ""
+        if not text.strip() or c.get("author", "") == asker:
+            continue
+        stated = " ".join(s for s in _sentences(text) if "?" not in s)   # a nudge that repeats the question is not an answer
+        hit = owns(text) if kind == "ownership" else len(words & _topic(stated)) >= 3
+        if hit:
+            out.append({"date": c.get("created", ""), "who": c.get("author", "?"), "quote": " ".join(text.split())[:240]})
+    return out[-limit:]   # the latest replies: an answer usually comes after the nudges
+
+
 def digest(ticket: dict) -> dict:
     cs = [c for c in ticket.get("comments") or [] if isinstance(c, dict)]
     desc = ticket.get("description") or ""
     stmts, qs = [], []
-    for c in cs:
-        k = kind_of(c.get("text", ""))
+    for ci, c in enumerate(cs):
+        k = kind_of(c.get("text", "")) or ("ownership" if owns(c.get("text", "")) else "")
         if k:
             stmts.append({"date": c.get("created", ""), "who": c.get("author", "?"), "kind": k, "quote": " ".join((c.get("text") or "").split())[:320]})
         for q in questions(c.get("text", "")):
             if _dup(q, qs):
                 continue
-            qs.append({"date": c.get("created", ""), "who": c.get("author", "?"), "q": q, "kind": question_kind(q)})
+            qs.append({"date": c.get("created", ""), "who": c.get("author", "?"), "q": q, "kind": question_kind(q), "replies": replies(q, question_kind(q), c.get("author", ""), cs[ci + 1:])})
     for q in questions(desc):
         if not _dup(q, qs):
             qs.insert(0, {"date": "description", "who": "ticket", "q": q, "kind": question_kind(q)})
-    strong = [s for s in stmts if s["kind"] in ("decided", "deferred")]
+    strong = [s for s in stmts if s["kind"] in ("decided", "deferred")]   # ownership and direction statements never set the status
     decisive = strong or [s for s in stmts if s["kind"] == "proposal"]
     last = max(decisive, key=lambda s: (s["date"], STRENGTH[s["kind"]]), default=None)
     # a later direction or question does not undo a decision; the status is the strongest of the latest decision-like statements
@@ -145,8 +172,11 @@ def render(ticket: dict, today=None) -> str:
           "## Questions asked on the ticket"]
     if d["questions"]:
         for i, q in enumerate(d["questions"], 1):
-            L += ["### Q%d [%s] (%s, %s): %s" % (i, q["kind"], q["who"], q["date"], q["q"]),
-                  "Already answered on the ticket: TODO (yes: by whom and when | no)",
+            L.append("### Q%d [%s] (%s, %s): %s" % (i, q["kind"], q["who"], q["date"], q["q"]))
+            if q.get("replies"):
+                L.append("Later replies that may answer it (read each):")
+                L += ["- %s, %s: %s" % (r["date"], r["who"], r["quote"].replace("\n", " ")) for r in q["replies"]]
+            L += ["Already answered on the ticket: TODO (yes: by whom and when | no%s)" % (": name each reply above and why it does not answer" if q.get("replies") else ""),
                   "Answer from code: TODO (file:line, `cannot answer from code: what would settle it`, or `same as Qn` for a repeat, or `not a code question: why` for a request or a nudge)", ""]
     else:
         L += ["no questions found in the comments or the description", ""]
@@ -174,6 +204,14 @@ def check(md: str) -> list:
             continue
         if not (FILE_REF.search(ans) or "cannot answer from code:" in ans or re.search(r"same as Q\d+", ans) or "not a code question:" in ans):
             p.append("%s: the answer needs a file:line, or 'cannot answer from code: what would settle it'" % m.group(1))
+    for m in re.finditer(r"^### (Q\d+)[^\n]*\nLater replies that may answer it[^\n]*\n((?:- [^\n]*\n)+)(?:[^\n]*\n)*?Already answered on the ticket: ([^\n]*)", md, re.M):
+        said = m.group(3).strip()
+        if "TODO" in said or not re.match(r"no\b", said, re.I):
+            continue
+        listed = [re.match(r"- ([^,]*), ([^:]*):", l) for l in m.group(2).splitlines()]
+        names = [(x.group(1).strip()[:10], x.group(2).split()[0] if x.group(2).split() else "") for x in listed if x]
+        if not any(w and re.search(r"\b%s\b" % re.escape(w), said, re.I) for _d, w in names):   # name the person: a date alone can match by chance
+            p.append("%s: a later reply may answer it (%s); say yes with who and when, or name that reply and why it does not answer" % (m.group(1), "; ".join("%s %s" % (w, d) for d, w in names)))
     rows = [l for l in md.split("## Deviation", 1)[-1].split("## Conflicts", 1)[0].splitlines() if l.startswith("|") and not l.startswith("|---") and "expectation" not in l.split("|")[1].lower()[:12]]
     if not rows:
         p.append("the deviation table has no row: compare each expectation with what the code does")
