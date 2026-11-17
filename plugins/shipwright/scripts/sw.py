@@ -3,6 +3,8 @@
 test-user profiles. No install step, no network except what the `jira` command itself does.
 
     shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
+    shipwright triage start --text FILE [--type Bug] [--key NEW-1]   the same from a pasted report (redacted; a NEW-n key when none is given)
+    shipwright step [start KEY|list|done N|verify|skip N|block N] ...   the guided checklist: one item at a time, each closed on evidence the code checks
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright worktree new KEY --repo NAME | list | clean [--yes]   a worktree from the latest main for the work, and removing the finished ones (merged PR, no changes)
@@ -1954,6 +1956,13 @@ def split_globs(values: list) -> list:
     return [x for x in out if x]
 
 
+def next_local_key() -> str:
+    """NEW-n for a report pasted as text: one more than the highest NEW-n already used under $SHIPWRIGHT_HOME."""
+    used = [int(m.group(1)) for d in ("triage", "tasks", "investigations") for p in (home() / d).glob("*")
+            for m in [re.match(r"^new-(\d+)$", p.name, re.IGNORECASE)] if m]
+    return "NEW-%d" % (max(used, default=0) + 1)
+
+
 def _arg(args: list, flag: str, default=None):
     return args[args.index(flag) + 1] if flag in args and args.index(flag) + 1 < len(args) else default
 
@@ -1964,6 +1973,21 @@ def main(argv: list) -> int:
         if a[:2] == ["triage", "brief"] and len(a) >= 3:
             import discussion
             return discussion.main(["brief"] + a[2:])
+        if a[:2] == ["triage", "start"] and "--text" in a:
+            from ticket import ticket_from_text
+            src = Path(_arg(a, "--text", ""))
+            if not src.is_file():
+                raise ValueError("--text needs a file holding the pasted report (save the text to a file first)")
+            key = _arg(a, "--key") or next_local_key()
+            ticket = redact.ticket(ticket_from_text(key, src.read_text(errors="replace"), _arg(a, "--type", "Bug")))
+            out = Path(_arg(a, "--out") or home() / "triage" / key.lower())
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "ticket.json").write_text(json.dumps(ticket, indent=2))
+            (out / "ticket.md").write_text(render_ticket_md(ticket))
+            rt = route_for(ticket)
+            print("%s: %s\n  from pasted text (no Jira ticket) · type %s\n  route: %s (%s)\n  written: %s"
+                  % (key, ticket["summary"], ticket["type"], rt["route"], rt["why"], out / "ticket.md"))
+            return 0
         if a[:2] == ["triage", "start"] and len(a) >= 3:
             ticket = fetch_ticket(a[2])
             out = Path(_arg(a, "--out") or home() / "triage" / ticket["key"].lower())
@@ -2232,6 +2256,9 @@ def main(argv: list) -> int:
         if a[:1] == ["doctor"]:
             import doctor
             return doctor.main(a[1:])
+        if a[:1] == ["step"]:
+            import checklist
+            return checklist.main(a[1:])
         if a[:1] == ["resume"]:
             import resume
             return resume.main(a[1:])

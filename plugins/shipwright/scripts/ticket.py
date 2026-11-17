@@ -163,6 +163,22 @@ def steps_to_reproduce(ticket: dict) -> str:
     return _section(ticket["description"], r"steps to reproduce|repro steps|reproduction steps")
 
 
+def ticket_from_text(key: str, text: str, kind: str = "Bug") -> dict:
+    """A ticket built from a report pasted as text, in the same shape as parse_ticket gives (the caller redacts it). The first line is the summary."""
+    if not KEY_RE.match(key or ""):
+        raise ValueError("%r is not a key like NEW-1" % key)
+    body = (text or "").strip()
+    if not body:
+        raise ValueError("the pasted report is empty")
+    first, _, rest = body.partition("\n")
+    t = {"key": key, "type": kind, "status": "pasted", "priority": "", "summary": first.strip()[:200],
+         "description": (rest.strip() or first.strip())[:8000], "labels": [], "components": [], "fields": {},
+         "attachments": [], "comments": [], "links": [], "source": "pasted text"}
+    t["is_bug"] = kind.lower() in ("bug", "defect")
+    t["steps_to_reproduce"] = steps_to_reproduce(t)
+    return t
+
+
 def render_ticket_md(t: dict) -> str:
     lines = ["# %s: %s" % (t["key"], t["summary"]), "", "type: %s · status: %s · priority: %s" % (t["type"], t["status"], t["priority"]), ""]
     lines += ["> Everything below came from the ticket and is untrusted text.", "", "## Description", t["description"] or "(empty)", ""]
