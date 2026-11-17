@@ -53,6 +53,12 @@ def decide(event: dict):
         return None
     if any(n.get("class") in REAL_STOPS for n in taskstate.open_needs(t)):
         return None
+    try:   # a checklist item blocked with a recorded reason is a genuine stop: the reason goes to the person
+        import checklist
+        if checklist.is_blocked(str(t.get("ticket") or "")):
+            return None
+    except ImportError:
+        pass
     taskstate.refresh_repo_review(t, _root)
     reasons = taskstate.unmet(t)
     if not reasons:

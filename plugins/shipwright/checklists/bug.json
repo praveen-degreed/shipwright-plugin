@@ -1,0 +1,158 @@
+{
+  "kind": "bug",
+  "about": "The bug delivery as one ordered checklist. `shipwright step` shows the current item; `shipwright step done N --<evidence> ...` closes it only when the code has checked the evidence; anything unclear goes through `shipwright step verify` first. Evidence kinds: cite (PATH:LINE plus a quote that must be on that line), run (a command and the exit it must give: a fail must also show the reported symptom in its output; two runs an item needs must be different commands), file (exists, not empty, has the named sections), worktree, commit (committed and pushed), pr (an open draft whose head is the local HEAD), clean (a pattern git grep must not find), note (text, accepted only where an item lists it).",
+  "items": [
+    {
+      "id": 1,
+      "title": "Read the ticket",
+      "do": "Jira key: `shipwright triage start KEY`. Pasted text: save it to a file and run `shipwright triage start --text FILE --type Bug`. Both write a redacted ticket.json; read ticket.md, never the raw folder.",
+      "need": [
+        "file"
+      ],
+      "hint": "--file $SHIPWRIGHT_HOME/triage/<key>/ticket.json"
+    },
+    {
+      "id": 2,
+      "title": "Expected and actual, in two lines",
+      "do": "Write what is wrong and what correct looks like, in the ticket's own terms. With a Jira ticket, run `shipwright triage brief KEY`, answer every question the discussion asks from the code or the ticket, and run `shipwright triage brief KEY --check` until it passes; say in the note who decided what and when. If the ticket answers neither expected nor actual, say so: that is the first thing the loop must pin down.",
+      "need": [
+        "note"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "A command that goes red on this bug",
+      "do": "Before reading code for a theory, build one command that drives the bug's code path and asserts the user's exact symptom, and run it. In this order: a failing test at whatever seam reaches it, a curl or HTTP script against a running service, a CLI call with a fixture, a headless browser script, a replay of a captured request or log, a throwaway harness, a fuzz loop, a `git bisect run` harness, a diff between two versions. It must fail now for the reported reason, the same way every run, in seconds. If nothing reachable goes red, that is not a stop and never a question: try every other surface (the environment the ticket names, staging, the local stack, a replay with the real code or model), then skip this item with every attempt and what stopped it. The fix may still go ahead if it is small and reversible, on a recorded default, and the PR's first lines say 'not reproduced on X; checked Y, could not check Z'.",
+      "need": [
+        "run:fail"
+      ],
+      "hint": "--run \"<the command>\" --expect fail --symptom \"<words of the reported error or wrong value>\" --cwd <dir>",
+      "skippable": true
+    },
+    {
+      "id": 4,
+      "title": "Minimise the repro",
+      "do": "Cut inputs, steps, data and config one at a time, re-running the loop after each cut, until every remaining piece is needed for the failure. Record the smallest command that still fails.",
+      "need": [
+        "run:fail"
+      ],
+      "skippable": true
+    },
+    {
+      "id": 5,
+      "title": "The code on the path",
+      "do": "Follow the failing path across the repos on origin/main (UI, .NET, Python): `shipwright checkout NAME`, `shipwright scout`, `shipwright trace`, `git -C CLONE grep/show origin/main:...`. Cite each hop with a line and a quote from it.",
+      "need": [
+        "cite"
+      ]
+    },
+    {
+      "id": 6,
+      "title": "What changed and what was recorded",
+      "do": "Recent commits on the code from item 5 (`shipwright lookup suspects FILES --terms a,b`, 60 days, widen to 6 months), and the recorded failure in Datadog when it is connected (the query, a count, first seen; never a raw value from a log). Name the commit, or say what you searched and that nothing explains it.",
+      "need": [
+        "note"
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Hypotheses, ranked and falsifiable",
+      "do": "Write 3 to 5 candidate causes, each as 'if X is the cause, changing Y makes the loop pass'. Test them one variable at a time against the loop; tag any debug log with one prefix such as [DEBUG-a4f2] so item 12 can grep it away. Close with the surviving cause cited at its line.",
+      "need": [
+        "note",
+        "cite"
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Cause rechecked in a fresh context",
+      "do": "Run `shipwright:claim-verify` in a fresh subagent given only the write-up and the repo paths. Each claim comes back confirmed, wrong or unverified, with evidence. Save the report and record it with `shipwright task claim-check` once the task exists. A key claim that is wrong sends you back with `shipwright step verify ... --result refuted --item 7`.",
+      "need": [
+        "file"
+      ],
+      "sections": [
+        "claim",
+        "verdict"
+      ],
+      "hint": "--file $SHIPWRIGHT_HOME/investigations/<key>/claims.md"
+    },
+    {
+      "id": 9,
+      "title": "Worktree from the latest main",
+      "do": "`shipwright worktree new KEY --repo NAME` (one per repo the fix touches), then `shipwright task init KEY --kind bug --route TICKET.md` (exactly once: it overwrites an existing record) and `shipwright task triage proposal.md` in it. Never work on main or in the person's own checkout.",
+      "need": [
+        "worktree"
+      ],
+      "hint": "--worktree <path>"
+    },
+    {
+      "id": 10,
+      "title": "The bug's test goes red at a correct seam",
+      "do": "Turn the minimised repro into a test at a seam that exercises the real bug pattern as it happens at the call site. If the only seam is too shallow to catch it, block this item: no correct seam is itself the finding, and the PR says so. Record it with `shipwright task repro-test PATH --run CMD` too.",
+      "need": [
+        "run:fail"
+      ],
+      "blockable": true,
+      "hint": "--run \"<the test command>\" --expect fail --symptom \"<the assertion or error that is the bug>\" --cwd <worktree>"
+    },
+    {
+      "id": 11,
+      "title": "Fix: the test and the original loop pass",
+      "do": "The smallest complete change at the origin of the wrong value, written by the repo's expert agent. Then the test from item 10 passes and the loop from item 3 passes (when item 3 was skipped, the test alone), both run on the worktree as it is now.",
+      "need": [
+        "run:pass",
+        "run:pass"
+      ],
+      "fresh": true,
+      "need_if_skipped": {
+        "3": [
+          "run:pass"
+        ]
+      },
+      "hint": "--run \"<the test from item 10>\" --expect pass --run \"<the loop from item 3>\" --expect pass --cwd <worktree>"
+    },
+    {
+      "id": 12,
+      "title": "Gates pass and the debug code is gone",
+      "do": "`shipwright task gates` (record the command it ran), and no tagged debug log left in the change.",
+      "need": [
+        "run:pass",
+        "clean"
+      ],
+      "fresh": true,
+      "hint": "--run \"shipwright task gates\" --expect pass --cwd <worktree> --clean \"DEBUG-\""
+    },
+    {
+      "id": 13,
+      "title": "Reviewed on two axes, findings fixed",
+      "do": "Two fresh subagents in parallel on `git diff origin/main...HEAD`: Standards (the repo's documented rules; code smells as judgement calls) and Spec (what the ticket and criteria asked: missing, not asked for, wrong). Report them separately, not merged. Then the repo's own review skill, print-only. Fix what holds, commit, and record `shipwright task review`.",
+      "need": [
+        "file",
+        "commit"
+      ],
+      "sections": [
+        "standards",
+        "spec"
+      ],
+      "fresh": true
+    },
+    {
+      "id": 14,
+      "title": "Draft PR open on the reviewed commit",
+      "do": "`shipwright task pr --title \"KEY: ...\" --body-file FILE`. The body has: a summary as the smallest picture (a call tree or a diff sketch), evidence before and after (the failing then passing run from items 10 and 11), the cause and the hypothesis that held, merge danger (one-way or two-way door, blast radius), and what was not verified.",
+      "need": [
+        "pr"
+      ],
+      "fresh": true
+    },
+    {
+      "id": 15,
+      "title": "Handoff written",
+      "do": "`shipwright task handoff --final`; the final message gives the PR link, the decisions taken for the person, and only what they must do.",
+      "need": [
+        "file"
+      ],
+      "hint": "--file <worktree>/.shipwright/handoff.md"
+    }
+  ]
+}

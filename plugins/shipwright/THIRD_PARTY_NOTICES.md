@@ -43,6 +43,17 @@ The MIT and Apache-2.0 license texts apply to the adapted portions; see the sour
 - License: the source's plugin manifest declares MIT; its repository has no separate LICENSE file. The copy keeps that notice here.
 - Changes: the stack root and the state folder come from `SHIPWRIGHT_STACK_ROOT` and `SHIPWRIGHT_STACK_HOME` (default stack root `<repos root>/local-stack`, state under `~/.shipwright/local-stack`) instead of the folder the file sits in; an optional legacy environment file path was replaced. Behaviour is otherwise unchanged. Reviewed before copying: it reads credentials only from the developer's own `.env`, `az` login and App Config, and puts them into child processes, never into output or state.
 
+## Matt Pocock's skills (mattpocock/skills)
+- Source: https://github.com/mattpocock/skills (read 2026-11-16)
+- License: MIT, Copyright (c) Matt Pocock.
+- Adapted into: `checklists/bug.json` (from `engineering/diagnosing-bugs`: a command that goes red on the bug before any theory, the order of ways to build one,
+  minimising the repro, 3 to 5 falsifiable hypotheses, tagged debug logs removed before done, a regression test only at a correct seam and "no correct seam is
+  itself the finding", re-running the original loop after the fix; from `engineering/code-review`: Standards and Spec reviewed by separate fresh agents and
+  reported unmerged; from `engineering/pr`: a summary as the smallest picture, before and after evidence, merge danger as a one-way or two-way door and blast
+  radius) and `skills/bug/SKILL.md` (from `in-progress/chief-of-staff`: date every entry and supersede rather than rewrite).
+- Changes: rewritten as checklist items whose evidence the `shipwright step` CLI checks; the user checkpoints (agree seams, show hypotheses) become recorded
+  defaults because Shipwright asks nothing mid-run; no text copied beyond short phrases.
+
 ## Ideas in the stack experts (paraphrased, no text copied)
 Shipwright's own `dotnet-expert`, `fastapi-expert` and `angular-nx-expert` agents carry a few one-line checks whose ideas come from vendor-owned agent skills. Each is paraphrased and tied to the repo's own rules; the survey is in `docs/research/expert-agents.md` (paraphrase only; if wording is ever copied beyond a short phrase, ship the source's MIT notice).
 - `dotnet-expert`: evidence-gated data-access findings, keep query behaviour when changing a query, no EF advice on stored-procedure paths. Source: https://github.com/dotnet/skills (MIT, Copyright (c) .NET Foundation and Contributors).

@@ -1,0 +1,691 @@
+#!/usr/bin/env python3
+"""shipwright step: one ordered checklist per ticket, worked one item at a time, each item closed only on evidence the code has checked.
+
+    shipwright step start KEY [--kind bug] [--force]     begin the checklist for a ticket
+    shipwright step [KEY]                                the current item: what to do and what closes it
+    shipwright step list [KEY]                           every item with its state
+    shipwright step done N [KEY] EVIDENCE...             add evidence to the current item; it closes when its needs are met
+    shipwright step verify "CLAIM" --result confirmed|refuted|unconfirmed EVIDENCE... [--instead T] [--missing T] [--item N] [KEY]
+    shipwright step skip N --reason TEXT [KEY]           only items marked skippable
+    shipwright step block N --reason TEXT [KEY]          only items marked blockable: the flow stops here, the reason goes to the person
+
+EVIDENCE (repeatable, combined freely):
+    --cite PATH:LINE --quote TEXT [--repo DIR] [--ref REF]   the quote must be on that line (+/-2); REF reads through git (e.g. origin/main)
+    --run CMD --expect fail|pass [--symptom TEXT] [--cwd DIR] [--timeout S]
+                                                             runs it; a fail must show the symptom in its output, and a missing
+                                                             command, a missing test runner or a timeout is never a valid fail
+    --file PATH                                              exists, has content, has the item's sections
+    --worktree PATH                                          a branch (not main) that contains origin/main
+    --commit                                                 the worktree has no uncommitted changes and HEAD is on a remote branch
+    --pr URL                                                 an open draft PR whose head is the worktree's HEAD
+    --clean PATTERN                                          no added line in the change contains it
+    --note TEXT                                              text, accepted only where an item needs a note
+
+State: $SHIPWRIGHT_HOME/tasks/KEY/checklist.json. Every closing, skip, block, stale item and verification is appended to
+$SHIPWRIGHT_HOME/tasks/KEY/scratchpad.md with the date and its evidence, so the journey is written even when nobody writes it.
+Items marked `fresh` are reopened when the worktree's content changes after they closed. Standard library only.
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import KEY_RE, home  # noqa: E402
+import redact  # noqa: E402
+
+TEMPLATES = Path(__file__).resolve().parent.parent / "checklists"
+RUN_TIMEOUT = 900
+NOT_A_RED = (124, 126, 127)            # timeout, not executable, not found: the command never ran the bug's path
+DID_NOT_RUN = re.compile(r"No module named '?(pytest|jest|unittest|nose)|can't open file|command not found|No such file or directory: '[^']*(pytest|jest|npm|npx|dotnet)"
+                         r"|no tests ran|No tests found|ERROR: file or directory not found|Unknown command|is not recognized as an internal", re.IGNORECASE)
+CLOSED = ("done", "skipped")
+
+
+class StepError(ValueError):
+    pass
+
+
+# ---------------------------------------------------------------- state
+
+def task_dir(key: str) -> Path:
+    return home() / "tasks" / key
+
+
+def state_path(key: str) -> Path:
+    return task_dir(key) / "checklist.json"
+
+
+def template(kind: str) -> dict:
+    f = TEMPLATES / ("%s.json" % kind)
+    if not f.is_file():
+        raise StepError("no checklist for kind %r (have: %s)" % (kind, ", ".join(sorted(p.stem for p in TEMPLATES.glob("*.json")))))
+    return json.loads(f.read_text())
+
+
+def load(key: str) -> dict:
+    f = state_path(key)
+    if not f.is_file():
+        raise StepError("no checklist for %s: shipwright step start %s --kind bug" % (key, key))
+    try:
+        s = json.loads(f.read_text())
+    except ValueError as e:
+        raise StepError("%s cannot be read (%s)" % (f, e))
+    if not isinstance(s, dict) or not isinstance(s.get("items"), list):
+        raise StepError("%s is not a checklist" % f)
+    return s
+
+
+def save(key: str, s: dict) -> None:
+    f = state_path(key)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(f.parent), prefix=".checklist.")
+    with os.fdopen(fd, "w") as fh:
+        fh.write(json.dumps(s, indent=1))
+    os.replace(tmp, f)
+
+
+def exists(key: str) -> bool:
+    return bool(key) and state_path(key).is_file()
+
+
+def start(key: str, kind: str = "bug", force: bool = False) -> dict:
+    if not KEY_RE.match(key or ""):
+        raise StepError("%r is not a ticket key like PD-12345 (pasted text gets one from `shipwright triage start --text FILE`)" % key)
+    if exists(key) and not force:
+        raise StepError("%s already has a checklist (shipwright step %s shows where it stands; --force starts over)" % (key, key))
+    tpl = template(kind)
+    s = {"ticket": key, "kind": kind, "started": _today(), "items": [
+        {"id": it["id"], "title": it["title"], "status": "open", "evidence": []} for it in tpl["items"]], "verifications": []}
+    save(key, s)
+    journal(key, "[checklist] started the %s checklist (%d items)" % (kind, len(s["items"])))
+    return s
+
+
+def spec(s: dict, n: int) -> dict:
+    for it in template(s["kind"])["items"]:
+        if it["id"] == n:
+            return it
+    raise StepError("the %s checklist has no item %s" % (s["kind"], n))
+
+
+def item(s: dict, n: int) -> dict:
+    for it in s["items"]:
+        if it["id"] == n:
+            return it
+    raise StepError("no item %s" % n)
+
+
+def current(s: dict):
+    """The first item that is not closed (a blocked item stays current: the flow stops there)."""
+    return next((it for it in s["items"] if it["status"] not in CLOSED), None)
+
+
+def blocked(s: dict):
+    it = current(s)
+    return it if it and it["status"] == "blocked" else None
+
+
+def worktree(s: dict) -> str:
+    for it in s["items"]:
+        for e in it.get("evidence", []):
+            if e.get("kind") == "worktree" and e.get("ok"):
+                return e["path"]
+    return ""
+
+
+# ---------------------------------------------------------------- journal (the scratchpad)
+
+def _today() -> str:
+    return datetime.date.today().isoformat()
+
+
+def journal(key: str, line: str) -> None:
+    d = task_dir(key)
+    d.mkdir(parents=True, exist_ok=True)
+    with (d / "scratchpad.md").open("a") as fh:
+        fh.write("- %s %s\n" % (_today(), redact.text(line).replace("\n", " ")))
+
+
+def _brief(e: dict) -> str:
+    k = e["kind"]
+    if k == "cite":
+        return "%s:%s \"%s\"%s" % (e["path"], e["line"], e["quote"][:80], " @" + e["ref"] if e.get("ref") else "")
+    if k == "run":
+        return "`%s` exit %s (expected %s)" % (e["cmd"][:100], e["exit"], e["expect"])
+    if k == "file":
+        return e["path"]
+    if k == "worktree":
+        return "%s on %s, base %s" % (e["path"], e.get("branch", "?"), e.get("base", "?")[:9])
+    if k == "commit":
+        return "commit %s pushed" % e.get("head", "?")[:9]
+    if k == "pr":
+        return e.get("url", "")
+    if k == "clean":
+        return "no added line contains %r" % e["pattern"]
+    return e.get("text", "")[:160]
+
+
+# ---------------------------------------------------------------- evidence checks
+
+def _git(args, cwd, run=subprocess.run, env=None):
+    return run(["git"] + args, cwd=cwd, capture_output=True, text=True, env=env)
+
+
+def fingerprint(wt: str, run=subprocess.run) -> str:
+    """The content of the worktree as a git tree id, the same before and after a commit of the same files; `.shipwright/` is left out."""
+    if not wt or not Path(wt).is_dir():
+        return ""
+    fd, idx = tempfile.mkstemp(prefix="sw-index.")
+    os.close(fd)
+    os.unlink(idx)
+    env = dict(os.environ, GIT_INDEX_FILE=idx)
+    try:
+        if _git(["read-tree", "HEAD"], wt, run, env).returncode != 0:
+            return ""
+        _git(["add", "-A", "--", ".", ":(exclude).shipwright"], wt, run, env)
+        r = _git(["write-tree"], wt, run, env)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    finally:
+        if os.path.exists(idx):
+            os.unlink(idx)
+
+
+def check_cite(spec_: str, quote: str, repo: str = "", ref: str = "", run=subprocess.run) -> dict:
+    m = re.match(r"^(.+):(\d+)$", spec_ or "")
+    if not m or not (quote or "").strip():
+        raise StepError("--cite needs PATH:LINE and --quote TEXT (a few words that are on that line)")
+    path, line = m.group(1), int(m.group(2))
+    base = repo or os.getcwd()
+    e = {"kind": "cite", "path": path, "line": line, "quote": quote, "repo": base, "ref": ref, "ok": False}
+    if ref:
+        r = _git(["show", "%s:%s" % (ref, path)], base, run)
+        if r.returncode != 0:
+            e["why"] = "git show %s:%s failed: %s" % (ref, path, (r.stderr or "").strip()[:120])
+            return e
+        text = r.stdout
+    else:
+        f = Path(path) if os.path.isabs(path) else Path(base) / path
+        if not f.is_file():
+            e["why"] = "no such file: %s" % f
+            return e
+        text = f.read_text(errors="replace")
+    lines = text.splitlines()
+    norm = lambda s: " ".join(s.split())  # noqa: E731
+    window = lines[max(0, line - 3): line + 2]
+    e["ok"] = any(norm(quote) in norm(x) for x in window)
+    if not e["ok"]:
+        e["why"] = "the quote is not on line %d (+/-2); line %d is: %s" % (line, line, norm(lines[line - 1])[:120] if 0 < line <= len(lines) else "(past the end)")
+    return e
+
+
+def check_run(cmd: str, expect: str, cwd: str = "", timeout: int = RUN_TIMEOUT, run=subprocess.run, wt: str = "", symptom: str = "") -> dict:
+    if expect not in ("fail", "pass"):
+        raise StepError("--run needs --expect fail or --expect pass")
+    if expect == "fail" and not (symptom or "").strip():
+        raise StepError("a run expected to fail needs --symptom TEXT: words of the reported symptom its output must contain (the error text, the wrong value), "
+                        "so a red for another reason (a missing tool, a typo) is not taken for the bug")
+    cwd = cwd or os.getcwd()
+    e = {"kind": "run", "cmd": cmd, "expect": expect, "cwd": cwd, "ok": False, **({"symptom": symptom} if symptom else {})}
+    t0 = datetime.datetime.now()
+    try:
+        r = run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        code, out = r.returncode, (r.stdout or "") + (r.stderr or "")
+    except subprocess.TimeoutExpired:
+        code, out = 124, "timed out after %ss" % timeout
+    e["exit"] = code
+    e["seconds"] = round((datetime.datetime.now() - t0).total_seconds(), 1)
+    e["tail"] = redact.text("\n".join(out.strip().splitlines()[-25:]))
+    if expect == "pass":
+        e["ok"] = code == 0
+    else:
+        norm = lambda x: " ".join(x.split())  # noqa: E731
+        miss = DID_NOT_RUN.search(out)
+        e["ok"] = code != 0 and code not in NOT_A_RED and not miss and norm(symptom) in norm(out)
+        if code in NOT_A_RED:
+            e["why"] = "exit %s means the command did not run (not found, not executable or timed out), so it is not a red on the bug" % code
+        elif miss:
+            e["why"] = "the output says the command itself did not run (%r), so it is not a red on the bug" % miss.group(0)
+        elif code != 0 and norm(symptom) not in norm(out):
+            e["why"] = "it failed, but its output does not contain the symptom %r: it may be failing for another reason" % symptom[:80]
+    if not e["ok"] and "why" not in e:
+        e["why"] = "exit %s, expected %s" % (code, expect)
+    if wt and str(Path(cwd).resolve()).startswith(str(Path(wt).resolve())):
+        e["fingerprint"] = fingerprint(wt, run)
+    return e
+
+
+def check_file(path: str, sections=()) -> dict:
+    f = Path(path).expanduser()
+    e = {"kind": "file", "path": str(f), "ok": False}
+    if not f.is_file():
+        e["why"] = "no such file"
+        return e
+    text = f.read_text(errors="replace")
+    if len("".join(text.split())) < 20:
+        e["why"] = "the file is (nearly) empty"
+        return e
+    low = text.lower()
+    missing = [s for s in sections if s.lower() not in low]
+    e["ok"] = not missing
+    if missing:
+        e["why"] = "missing section(s): %s" % ", ".join(missing)
+    return e
+
+
+def check_worktree(path: str, run=subprocess.run) -> dict:
+    p = str(Path(path).expanduser().resolve())
+    e = {"kind": "worktree", "path": p, "ok": False}
+    br = _git(["rev-parse", "--abbrev-ref", "HEAD"], p, run)
+    if br.returncode != 0:
+        e["why"] = "not a git checkout"
+        return e
+    e["branch"] = br.stdout.strip()
+    if e["branch"] in ("main", "master", "HEAD"):
+        e["why"] = "on %s: the work goes on its own branch (shipwright worktree new)" % e["branch"]
+        return e
+    base = _git(["rev-parse", "origin/main"], p, run)
+    if base.returncode != 0:
+        e["why"] = "origin/main does not resolve here (fetch it): the base cannot be checked"
+        return e
+    e["base"] = base.stdout.strip()
+    if _git(["merge-base", "--is-ancestor", "origin/main", "HEAD"], p, run).returncode != 0:
+        e["why"] = "the branch does not contain origin/main: cut it from the latest main"
+        return e
+    e["ok"] = True
+    return e
+
+
+def check_commit(wt: str, run=subprocess.run) -> dict:
+    e = {"kind": "commit", "ok": False}
+    if not wt:
+        e["why"] = "no worktree recorded yet (item with --worktree)"
+        return e
+    dirty = [l for l in _git(["status", "--porcelain"], wt, run).stdout.splitlines() if l.strip() and not l[3:].startswith(".shipwright")]
+    head = _git(["rev-parse", "HEAD"], wt, run).stdout.strip()
+    e["head"] = head
+    if dirty:
+        e["why"] = "uncommitted changes: %s" % ", ".join(l[3:] for l in dirty[:4])
+        return e
+    remote = _git(["branch", "-r", "--contains", head], wt, run)
+    if remote.returncode != 0 or not remote.stdout.strip():
+        e["why"] = "HEAD %s is not on any remote branch: push it" % head[:9]
+        return e
+    e["ok"] = True
+    return e
+
+
+def check_pr(url: str, wt: str, run=subprocess.run) -> dict:
+    e = {"kind": "pr", "url": url, "ok": False}
+    try:
+        r = run(["gh", "pr", "view", url, "--json", "state,isDraft,headRefOid,url"], capture_output=True, text=True, timeout=60)
+    except (FileNotFoundError, subprocess.TimeoutExpired) as x:
+        e["why"] = "gh could not be run: %s" % type(x).__name__
+        return e
+    if r.returncode != 0:
+        e["why"] = "gh pr view failed: %s" % (r.stderr or "").strip()[:120]
+        return e
+    try:
+        d = json.loads(r.stdout)
+    except ValueError:
+        e["why"] = "gh did not return JSON"
+        return e
+    head = _git(["rev-parse", "HEAD"], wt, run).stdout.strip() if wt else ""
+    e.update({"state": d.get("state"), "draft": d.get("isDraft"), "head": d.get("headRefOid")})
+    if d.get("state") != "OPEN":
+        e["why"] = "the PR is %s, not open" % d.get("state")
+    elif not d.get("isDraft"):
+        e["why"] = "the PR is not a draft (marking ready stays with the person)"
+    elif head and d.get("headRefOid") != head:
+        e["why"] = "the PR head %s is not the worktree HEAD %s: push the reviewed commit" % (str(d.get("headRefOid"))[:9], head[:9])
+    else:
+        e["ok"] = True
+    return e
+
+
+def check_clean(pattern: str, wt: str, run=subprocess.run) -> dict:
+    e = {"kind": "clean", "pattern": pattern, "ok": False}
+    if not wt:
+        e["why"] = "no worktree recorded yet"
+        return e
+    mb = _git(["merge-base", "origin/main", "HEAD"], wt, run)
+    if mb.returncode != 0:
+        e["why"] = "origin/main does not resolve: the change cannot be read"
+        return e
+    d = _git(["diff", mb.stdout.strip(), "--", ".", ":(exclude).shipwright"], wt, run)
+    if d.returncode != 0:
+        e["why"] = "git diff failed"
+        return e
+    hits = [l[1:].strip() for l in d.stdout.splitlines() if l.startswith("+") and not l.startswith("+++") and pattern in l]
+    for rel in _git(["ls-files", "--others", "--exclude-standard", "--", ".", ":(exclude).shipwright"], wt, run).stdout.splitlines():
+        try:   # new files are not in the diff until added; read them without touching the index
+            hits += [l.strip() for l in (Path(wt) / rel).read_text(errors="replace").splitlines() if pattern in l]
+        except OSError:
+            continue
+    e["ok"] = not hits
+    if hits:
+        e["why"] = "%d added line(s) still contain it, e.g. %s" % (len(hits), hits[0][:100])
+    return e
+
+
+def check_note(text: str) -> dict:
+    t = (text or "").strip()
+    return {"kind": "note", "text": redact.text(t), "ok": len(t) >= 20, **({} if len(t) >= 20 else {"why": "a note needs at least a sentence"})}
+
+
+# ---------------------------------------------------------------- argument parsing
+
+def _vals(a: list, flag: str) -> list:
+    return [a[i + 1] for i, x in enumerate(a) if x == flag and i + 1 < len(a)]
+
+
+def _val(a: list, flag: str, default=""):
+    v = _vals(a, flag)
+    return v[0] if v else default
+
+
+def gather(a: list, s: dict, sections=(), run=subprocess.run) -> list:
+    """Every piece of evidence named on the command line, each checked."""
+    wt = worktree(s)
+    out = []
+    cites, quotes = _vals(a, "--cite"), _vals(a, "--quote")
+    if len(cites) != len(quotes):
+        raise StepError("each --cite needs its own --quote")
+    for c, q in zip(cites, quotes):
+        out.append(check_cite(c, q, _val(a, "--repo"), _val(a, "--ref"), run))
+    runs, expects = _vals(a, "--run"), _vals(a, "--expect")
+    if len(runs) != len(expects):
+        raise StepError("each --run needs its own --expect fail|pass")
+    cwds, symptoms = _vals(a, "--cwd"), _vals(a, "--symptom")
+    fails = [i for i, x in enumerate(expects) if x == "fail"]
+    for i, (c, x) in enumerate(zip(runs, expects)):
+        sym = symptoms[fails.index(i)] if x == "fail" and fails.index(i) < len(symptoms) else ""
+        out.append(check_run(c, x, cwds[i] if i < len(cwds) else (cwds[-1] if cwds else wt), int(_val(a, "--timeout", RUN_TIMEOUT)), run, wt, sym))
+    out += [check_file(p, sections) for p in _vals(a, "--file")]
+    out += [check_worktree(p, run) for p in _vals(a, "--worktree")]
+    if "--commit" in a:
+        out.append(check_commit(wt, run))
+    out += [check_pr(u, wt, run) for u in _vals(a, "--pr")]
+    out += [check_clean(p, wt, run) for p in _vals(a, "--clean")]
+    out += [check_note(t) for t in _vals(a, "--note")]
+    return out
+
+
+def _meets(req: str, e: dict) -> bool:
+    if not e.get("ok"):
+        return False
+    kind, _, sub = req.partition(":")
+    return e["kind"] == kind and (not sub or e.get("expect") == sub)
+
+
+def needs(sp: dict, s: dict = None) -> list:
+    """An item's needs; `need_if_skipped` replaces them when a named earlier item was skipped (no loop: the fix is proven by its test alone)."""
+    for n, alt in (sp.get("need_if_skipped") or {}).items():
+        if s and any(x["id"] == int(n) and x["status"] == "skipped" for x in s["items"]):
+            return list(alt)
+    return list(sp.get("need", []))
+
+
+def unmet_needs(sp: dict, evidence: list, s: dict = None) -> list:
+    """The needs no recorded evidence covers yet; each piece of evidence covers one need."""
+    pool = [e for e in evidence if e.get("ok")]
+    left, used_cmds = [], set()
+    for req in needs(sp, s):
+        hit = next((e for e in pool if _meets(req, e) and not (e["kind"] == "run" and e["cmd"].strip() in used_cmds)), None)
+        if hit is None:
+            left.append(req)
+        else:
+            pool.remove(hit)
+            if hit["kind"] == "run":
+                used_cmds.add(hit["cmd"].strip())   # two runs an item needs are two different commands (the test and the loop), not one run twice
+    return left
+
+
+# ---------------------------------------------------------------- freshness
+
+def refresh(key: str, s: dict, run=subprocess.run) -> list:
+    """Reopen every fresh item whose evidence was taken on different worktree content. Returns the ids reopened."""
+    wt = worktree(s)
+    if not wt:
+        return []
+    now = fingerprint(wt, run)
+    if not now:
+        return []
+    reopened = []
+    for it in s["items"]:
+        if it["status"] != "done" or not spec(s, it["id"]).get("fresh"):
+            continue
+        if it.get("fingerprint") and it["fingerprint"] != now:
+            it.setdefault("previous", []).append({"closed": it.get("closed"), "evidence": it["evidence"]})
+            it["evidence"], it["status"], it["fingerprint"] = [], "open", ""
+            reopened.append(it["id"])
+    if reopened:
+        save(key, s)
+        journal(key, "[checklist] reopened item(s) %s: the worktree changed after they closed, so their evidence no longer describes it" % ", ".join(map(str, reopened)))
+    return reopened
+
+
+# ---------------------------------------------------------------- commands
+
+def show(key: str, s: dict) -> str:
+    it = current(s)
+    done = sum(1 for x in s["items"] if x["status"] in CLOSED)
+    head = "%s · %s checklist · %d/%d closed" % (key, s["kind"], done, len(s["items"]))
+    if it is None:
+        return head + "\nAll items are closed. Finish with `shipwright task done`."
+    sp = spec(s, it["id"])
+    lines = [head, "", "%s %d. %s" % ("BLOCKED" if it["status"] == "blocked" else "NOW", it["id"], it["title"]), "  do: " + sp["do"]]
+    if it["status"] == "blocked":
+        lines.append("  blocked: %s (the flow stops here; this goes to the person in the final message)" % it.get("reason", ""))
+        return "\n".join(lines)
+    left = unmet_needs(sp, it["evidence"], s)
+    lines.append("  closes with: %s%s" % (", ".join(needs(sp, s)), ("  (still needed: %s)" % ", ".join(left)) if it["evidence"] else ""))
+    if sp.get("sections"):
+        lines.append("  the file must name: %s" % ", ".join(sp["sections"]))
+    if sp.get("hint"):
+        lines.append("  e.g. shipwright step done %d %s" % (it["id"], sp["hint"]))
+    extra = [w for w, f in (("skip", "skippable"), ("block", "blockable")) if sp.get(f)]
+    if extra:
+        lines.append("  or: shipwright step %s %d --reason TEXT" % ("|".join(extra), it["id"]))
+    lines.append("  unclear? shipwright step verify \"CLAIM\" --result confirmed|refuted|unconfirmed --cite PATH:LINE --quote T | --run CMD --expect E")
+    for e in it["evidence"]:
+        lines.append("  %s %s%s" % ("ok " if e.get("ok") else "no ", _brief(e), "" if e.get("ok") else "  (%s)" % e.get("why", "")))
+    return "\n".join(lines)
+
+
+def listing(s: dict) -> str:
+    mark = {"done": "[x]", "skipped": "[-]", "blocked": "[!]", "open": "[ ]"}
+    cur = current(s)
+    return "\n".join("%s %2d. %s%s%s" % (mark.get(it["status"], "[ ]"), it["id"], it["title"], "   <- now" if cur is it else "",
+                                         ("   (%s)" % it.get("reason", "")) if it["status"] in ("skipped", "blocked") else "") for it in s["items"])
+
+
+def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
+    cur = current(s)
+    if cur is None:
+        raise StepError("every item is already closed")
+    if cur["id"] != n:
+        raise StepError("item %d is the current one (%s); items close in order, one at a time" % (cur["id"], cur["title"]))
+    if cur["status"] == "blocked":
+        raise StepError("item %d is blocked (%s); it cannot be closed" % (n, cur.get("reason", "")))
+    sp = spec(s, n)
+    new = gather(a, s, sp.get("sections", ()), run)
+    if not new:
+        raise StepError("no evidence given; item %d closes with: %s" % (n, ", ".join(sp["need"])))
+    allowed = {r.partition(":")[0] for r in sp["need"]}
+    stray = [e["kind"] for e in new if e["kind"] not in allowed]
+    if stray:
+        raise StepError("item %d does not take %s evidence (it needs: %s)" % (n, ", ".join(sorted(set(stray))), ", ".join(sp["need"])))
+    cur["evidence"] += new
+    left = unmet_needs(sp, cur["evidence"], s)
+    if not left:
+        cur["status"], cur["closed"] = "done", _today()
+        if sp.get("fresh"):
+            cur["fingerprint"] = fingerprint(worktree(s), run)
+        journal(key, "[%d %s] done: %s" % (n, cur["title"], "; ".join(_brief(e) for e in cur["evidence"] if e.get("ok"))))
+    for e in new:
+        if not e.get("ok"):
+            journal(key, "[%d %s] evidence rejected: %s (%s)" % (n, cur["title"], _brief(e), e.get("why", "")))
+    save(key, s)
+    return show(key, s)
+
+
+def verify(key: str, s: dict, claim: str, a: list, run=subprocess.run) -> str:
+    result = _val(a, "--result")
+    if result not in ("confirmed", "refuted", "unconfirmed"):
+        raise StepError("--result is confirmed, refuted or unconfirmed")
+    if not (claim or "").strip():
+        raise StepError("verify needs the claim in quotes")
+    ev = gather(a, s, (), run) if result != "unconfirmed" else []
+    if result == "confirmed" and not any(e.get("ok") and e["kind"] in ("cite", "run") for e in ev):
+        raise StepError("confirmed needs a cite whose quote is on the line, or a run that gives the expected exit: %s"
+                        % ("; ".join(e.get("why", "") for e in ev) or "none given"))
+    if result == "refuted":
+        if not any(e.get("ok") and e["kind"] in ("cite", "run") for e in ev):
+            raise StepError("refuted needs a cite or a run that shows what is true instead")
+        if not _val(a, "--instead"):
+            raise StepError("refuted needs --instead TEXT: what is true instead")
+    if result == "unconfirmed" and not _val(a, "--missing"):
+        raise StepError("unconfirmed needs --missing TEXT: what would settle it")
+    rec = {"claim": redact.text(claim), "result": result, "date": _today(), "evidence": ev,
+           "instead": redact.text(_val(a, "--instead")), "missing": redact.text(_val(a, "--missing"))}
+    s["verifications"].append(rec)
+    note = rec["instead"] and " instead: " + rec["instead"] or rec["missing"] and " missing: " + rec["missing"] or ""
+    journal(key, "[verify] %s: %s%s%s" % (result, rec["claim"][:160], (" (%s)" % "; ".join(_brief(e) for e in ev if e.get("ok"))) if ev else "", note))
+    target = _val(a, "--item")
+    if result == "refuted" and target:
+        n = int(target)
+        it = item(s, n)
+        later = [x for x in s["items"] if x["id"] >= n and x["status"] in CLOSED + ("blocked",)]
+        for x in later:
+            x.setdefault("previous", []).append({"closed": x.get("closed"), "evidence": x["evidence"]})
+            x["evidence"], x["status"] = [], "open"
+        journal(key, "[checklist] back to item %d (%s): its claim was refuted; item(s) %s reopened" % (n, it["title"], ", ".join(str(x["id"]) for x in later) or "none"))
+    save(key, s)
+    return show(key, s)
+
+
+def close_without(key: str, s: dict, n: int, how: str, reason: str) -> str:
+    cur = current(s)
+    if cur is None or cur["id"] != n:
+        raise StepError("only the current item can be %s" % ("skipped" if how == "skip" else "blocked"))
+    sp = spec(s, n)
+    flag = "skippable" if how == "skip" else "blockable"
+    if not sp.get(flag):
+        raise StepError("item %d is not %s: it closes only on evidence (%s)" % (n, flag, ", ".join(sp["need"])))
+    if len((reason or "").strip()) < 20:
+        raise StepError("--reason must say why, in a sentence (what was tried, what stopped it)")
+    cur["status"], cur["reason"], cur["closed"] = ("skipped" if how == "skip" else "blocked"), redact.text(reason.strip()), _today()
+    journal(key, "[%d %s] %s: %s" % (n, cur["title"], cur["status"], cur["reason"]))
+    save(key, s)
+    return show(key, s)
+
+
+# ---------------------------------------------------------------- for the task state and the Stop hook
+
+def unmet(key: str) -> list:
+    """Reasons the ticket is not finished by its checklist; empty when there is no checklist or every item is closed."""
+    if not exists(key):
+        return []
+    try:
+        s = load(key)
+        refresh(key, s)
+    except (StepError, OSError) as e:
+        return ["the checklist cannot be read: %s" % e]
+    out = []
+    for it in s["items"]:
+        if it["status"] == "blocked":
+            out.append("checklist item %d (%s) is blocked: %s" % (it["id"], it["title"], it.get("reason", "")))
+        elif it["status"] not in CLOSED:
+            out.append("checklist item %d (%s) is open (shipwright step %s)" % (it["id"], it["title"], key))
+    return out
+
+
+def is_blocked(key: str) -> bool:
+    try:
+        return exists(key) and blocked(load(key)) is not None
+    except (StepError, OSError):
+        return False
+
+
+# ---------------------------------------------------------------- CLI
+
+def _key(a: list) -> str:
+    """The ticket: a KEY argument, else the task in this folder, else the most recently touched open checklist."""
+    for x in a:
+        if KEY_RE.match(x):
+            return x
+    try:
+        import taskstate
+        _root, t = taskstate.find_task(os.getcwd())
+        if t and t.get("ticket"):
+            return t["ticket"]
+    except Exception:  # noqa: BLE001
+        pass
+    cands = []
+    for f in (home() / "tasks").glob("*/checklist.json"):
+        try:
+            s = json.loads(f.read_text())
+            if current(s) is not None:
+                cands.append((f.stat().st_mtime, f.parent.name))
+        except (OSError, ValueError):
+            continue
+    if not cands:
+        raise StepError("no open checklist found: shipwright step start KEY --kind bug")
+    return max(cands)[1]
+
+
+def main(a: list, run=subprocess.run) -> int:
+    """a: the arguments after `step`."""
+    try:
+        sub = a[0] if a and not KEY_RE.match(a[0]) and not a[0].startswith("--") else "show"
+        rest = a[1:] if sub != "show" or (a and a[0] == "show") else a
+        if sub == "start":
+            key = next((x for x in rest if KEY_RE.match(x)), "")
+            s = start(key, _val(rest, "--kind", "bug"), "--force" in rest)
+            print(show(key, s))
+            return 0
+        if sub == "verify":
+            if not rest:
+                raise StepError("usage: shipwright step verify \"CLAIM\" --result ... EVIDENCE")
+            key = _key(rest[1:])
+            s = load(key)
+            print(verify(key, s, rest[0], rest[1:], run))
+            return 0
+        key = _key(rest)
+        s = load(key)
+        again = refresh(key, s, run)
+        if again:
+            print("reopened item(s) %s: the worktree changed after they closed, so they are proven again on the code as it is now"
+                  % ", ".join(map(str, again)), file=sys.stderr)
+        if sub == "show":
+            print(show(key, s))
+        elif sub == "list":
+            print(listing(s))
+        elif sub in ("done", "skip", "block"):
+            if not rest or not rest[0].isdigit():
+                raise StepError("usage: shipwright step %s N ..." % sub)
+            n = int(rest[0])
+            if sub == "done":
+                print(done(key, s, n, rest[1:], run))
+            else:
+                print(close_without(key, s, n, sub, _val(rest, "--reason")))
+        else:
+            print(__doc__, file=sys.stderr)
+            return 2
+        return 0
+    except StepError as e:
+        print("step: %s" % e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

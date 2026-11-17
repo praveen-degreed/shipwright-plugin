@@ -256,6 +256,11 @@ def unmet(t: dict) -> list:
     elif repo_review_missing(t):
         out.append("the repo's own review skill was not run or waived (%s, print-only; then shipwright task review --verdict ... --repo-review NAME, or --repo-review none --repo-review-why TEXT)"
                    % ", ".join(t["repo_review_skills"]))
+    try:   # a ticket worked through `shipwright step` is finished only when its checklist is
+        import checklist
+        out += checklist.unmet(str(t.get("ticket") or ""))
+    except ImportError:
+        pass
     return out
 
 

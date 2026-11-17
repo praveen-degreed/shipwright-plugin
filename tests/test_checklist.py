@@ -1,0 +1,246 @@
+"""The guided checklist (`shipwright step`): items close in order, only on evidence the code checked, and fresh items reopen when the code changes."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "plugins" / "shipwright" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import checklist as cl  # noqa: E402
+
+GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull}
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True, env={**os.environ, **GIT_ENV}).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """A clone of a bare origin, on a branch cut from origin/main, with one source file."""
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    git(seed, "init", "-q", "-b", "main")
+    (seed / "a.py").write_text("def f():\n    return 1\n")
+    git(seed, "add", ".")
+    git(seed, "commit", "-qm", "init")
+    git(tmp_path, "clone", "-q", "--bare", str(seed), "origin.git")
+    git(tmp_path, "clone", "-q", "origin.git", "wt")
+    wt = tmp_path / "wt"
+    git(wt, "checkout", "-qb", "shipwright/PD-1")
+    return wt
+
+
+def step(*a):
+    return cl.main(list(a))
+
+
+def state():
+    return cl.load("PD-1")
+
+
+def close_until(n, wt, tmp_path):
+    """Close items 1..n-1 with real evidence (the cheapest form each accepts)."""
+    if not cl.exists("PD-1"):
+        step("start", "PD-1")
+    f = tmp_path / "ticket.json"
+    f.write_text('{"key": "PD-1", "summary": "f returns 1, should return 2"}')
+    claims = tmp_path / "claims.md"
+    claims.write_text("| claim | verdict |\n|---|---|\n| f returns 1 at a.py:2 | confirmed |\n")
+    red = "python3 -c 'import sys; sys.path.insert(0, \".\"); from a import f; assert f() == 2'"
+    plan = {
+        1: ["--file", str(f)],
+        2: ["--note", "Expected f() to return 2; it returns 1 for every caller."],
+        3: ["--run", red, "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(wt)],
+        4: ["--run", red, "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(wt)],
+        5: ["--cite", "a.py:2", "--quote", "return 1", "--repo", str(wt)],
+        6: ["--note", "No commit in the last six months touches a.py; Datadog not connected."],
+        7: ["--note", "1) the constant is wrong 2) a caller overrides it 3) a cache. 1 holds.", "--cite", "a.py:2", "--quote", "return 1", "--repo", str(wt)],
+        8: ["--file", str(claims)],
+        9: ["--worktree", str(wt)],
+        10: ["--run", red + " # the test", "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(wt)],
+    }
+    for i in range(1, n):
+        assert step("done", str(i), "PD-1", *plan[i]) == 0, i
+    return red
+
+
+def test_start_shows_the_first_item_and_items_close_in_order(repo, tmp_path, capsys):
+    assert step("start", "PD-1", "--kind", "bug") == 0
+    assert "NOW 1. Read the ticket" in capsys.readouterr().out
+    assert step("done", "2", "PD-1", "--note", "x" * 30) == 1
+    assert "item 1 is the current one" in capsys.readouterr().err
+    assert len(state()["items"]) == 15
+
+
+def test_evidence_of_a_kind_the_item_does_not_take_is_refused(repo, tmp_path, capsys):
+    step("start", "PD-1")
+    assert step("done", "1", "PD-1", "--note", "I read the ticket carefully today.") == 1
+    assert "does not take note evidence" in capsys.readouterr().err
+
+
+def test_a_note_must_say_something_and_a_file_must_exist(repo, tmp_path):
+    step("start", "PD-1")
+    step("done", "1", "PD-1", "--file", str(tmp_path / "missing.json"))
+    assert state()["items"][0]["status"] == "open"
+    assert state()["items"][0]["evidence"][0]["why"] == "no such file"
+    f = tmp_path / "t.json"
+    f.write_text('{"key": "PD-1", "summary": "a real summary here"}')
+    step("done", "1", "PD-1", "--file", str(f))
+    step("done", "2", "PD-1", "--note", "short")
+    assert state()["items"][1]["status"] == "open"
+
+
+def test_a_missing_command_is_not_a_red(repo, tmp_path):
+    close = close_until(3, repo, tmp_path)
+    step("done", "3", "PD-1", "--run", "no-such-command-xyz", "--expect", "fail", "--symptom", "x", "--cwd", str(repo))
+    it = state()["items"][2]
+    assert it["status"] == "open" and it["evidence"][0]["exit"] == 127 and "did not run" in it["evidence"][0]["why"]
+    step("done", "3", "PD-1", "--run", close, "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(repo))
+    assert state()["items"][2]["status"] == "done"
+
+
+def test_a_red_must_show_the_symptom_and_a_missing_test_runner_is_not_a_red(repo, tmp_path, capsys):
+    close = close_until(3, repo, tmp_path)
+    assert step("done", "3", "PD-1", "--run", close, "--expect", "fail", "--cwd", str(repo)) == 1
+    assert "needs --symptom" in capsys.readouterr().err
+    step("done", "3", "PD-1", "--run", close, "--expect", "fail", "--symptom", "KeyError", "--cwd", str(repo))
+    assert "does not contain the symptom" in state()["items"][2]["evidence"][0]["why"]
+    step("done", "3", "PD-1", "--run", "echo \"No module named pytest\" >&2; exit 1", "--expect", "fail", "--symptom", "pytest", "--cwd", str(repo))
+    last = state()["items"][2]["evidence"][-1]
+    assert not last["ok"] and "did not run" in last["why"]
+    assert state()["items"][2]["status"] == "open"
+
+
+def test_a_cite_must_quote_its_line_also_through_git(repo, tmp_path):
+    close_until(5, repo, tmp_path)
+    step("done", "5", "PD-1", "--cite", "a.py:2", "--quote", "return 2", "--repo", str(repo))
+    assert state()["items"][4]["status"] == "open"
+    step("done", "5", "PD-1", "--cite", "a.py:2", "--quote", "return 1", "--repo", str(repo), "--ref", "origin/main")
+    assert state()["items"][4]["status"] == "done"
+
+
+def test_the_worktree_must_be_a_branch_that_contains_origin_main(repo, tmp_path):
+    close_until(9, repo, tmp_path)
+    git(repo, "checkout", "-q", "main")
+    step("done", "9", "PD-1", "--worktree", str(repo))
+    assert state()["items"][8]["status"] == "open"
+    git(repo, "checkout", "-q", "shipwright/PD-1")
+    step("done", "9", "PD-1", "--worktree", str(repo))
+    assert state()["items"][8]["status"] == "done"
+
+
+def test_the_fix_needs_the_test_and_the_original_loop_and_reopens_when_the_code_changes(repo, tmp_path):
+    red = close_until(11, repo, tmp_path)
+    (repo / "a.py").write_text("def f():\n    return 2\n")
+    step("done", "11", "PD-1", "--run", red, "--expect", "pass", "--cwd", str(repo))
+    assert state()["items"][10]["status"] == "open"          # one of the two runs
+    step("done", "11", "PD-1", "--run", red, "--expect", "pass", "--cwd", str(repo))
+    assert state()["items"][10]["status"] == "open"          # the same command twice is not the test and the loop
+    step("done", "11", "PD-1", "--run", red + " # the test", "--expect", "pass", "--cwd", str(repo))
+    assert state()["items"][10]["status"] == "done"
+    git(repo, "add", "a.py")
+    git(repo, "commit", "-qm", "fix")                         # same content committed: still fresh
+    cl.refresh("PD-1", state())
+    assert state()["items"][10]["status"] == "done"
+    (repo / "a.py").write_text("def f():\n    return 3\n")   # the code changed after the fix was proven
+    assert cl.refresh("PD-1", state()) == [11]
+    assert state()["items"][10]["status"] == "open"
+    assert "reopened item(s) 11" in (cl.task_dir("PD-1") / "scratchpad.md").read_text()
+
+
+def test_skipping_the_loop_is_allowed_with_a_reason_and_the_fix_then_needs_only_its_test(repo, tmp_path):
+    close_until(3, repo, tmp_path)
+    assert step("skip", "3", "PD-1", "--reason", "short") == 1
+    assert step("skip", "3", "PD-1", "--reason", "staging signed out, local stack has no data, replay needs the org's config") == 0
+    assert step("skip", "5", "PD-1", "--reason", "x" * 40) == 1   # not current
+    sp = cl.spec(state(), 11)
+    assert cl.needs(sp, state()) == ["run:pass"]
+
+
+def test_only_marked_items_can_be_skipped_or_blocked(repo, tmp_path, capsys):
+    step("start", "PD-1")
+    assert step("skip", "1", "PD-1", "--reason", "the ticket is obvious enough to skip") == 1
+    assert "not skippable" in capsys.readouterr().err
+
+
+def test_verify_needs_evidence_and_a_refuted_claim_sends_the_flow_back(repo, tmp_path):
+    close_until(9, repo, tmp_path)
+    assert step("verify", "f returns 2", "PD-1", "--result", "confirmed", "--cite", "a.py:2", "--quote", "return 2", "--repo", str(repo)) == 1
+    assert step("verify", "a cache causes it", "PD-1", "--result", "unconfirmed") == 1
+    assert step("verify", "a cache causes it", "PD-1", "--result", "unconfirmed", "--missing", "a trace of the cache hit") == 0
+    assert step("verify", "the constant is the cause", "PD-1", "--result", "refuted", "--cite", "a.py:2", "--quote", "return 1",
+                "--repo", str(repo), "--instead", "a caller overrides it", "--item", "7") == 0
+    s = state()
+    assert [it["status"] for it in s["items"][:9]] == ["done"] * 6 + ["open", "open", "open"]
+    assert cl.current(s)["id"] == 7
+    pad = (cl.task_dir("PD-1") / "scratchpad.md").read_text()
+    assert "[verify] refuted" in pad and "back to item 7" in pad
+
+
+def test_clean_finds_a_tagged_debug_line_in_a_new_file_and_in_the_diff(repo):
+    s = {"items": [{"id": 9, "status": "done", "evidence": [{"kind": "worktree", "ok": True, "path": str(repo)}]}]}
+    assert cl.check_clean("DEBUG-", cl.worktree(s))["ok"]
+    (repo / "new.py").write_text("print('[DEBUG-a4f2] x')\n")
+    assert not cl.check_clean("DEBUG-", str(repo))["ok"]
+    (repo / "new.py").unlink()
+    (repo / "a.py").write_text("def f():\n    print('[DEBUG-a4f2]')\n    return 1\n")
+    assert not cl.check_clean("DEBUG-", str(repo))["ok"]
+    assert git(repo, "status", "--porcelain") == "M a.py"     # the index was not touched
+
+
+def test_pr_must_be_an_open_draft_on_the_worktree_head(repo):
+    head = git(repo, "rev-parse", "HEAD")
+
+    def fake(cmd, **kw):
+        if cmd[0] == "gh":
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"state": "OPEN", "isDraft": fake.draft, "headRefOid": fake.head}), "")
+        return subprocess.run(cmd, **kw)
+    fake.draft, fake.head = True, head
+    assert cl.check_pr("https://x/pull/1", str(repo), fake)["ok"]
+    fake.draft = False
+    assert "not a draft" in cl.check_pr("https://x/pull/1", str(repo), fake)["why"]
+    fake.draft, fake.head = True, "0" * 40
+    assert "push the reviewed commit" in cl.check_pr("https://x/pull/1", str(repo), fake)["why"]
+
+
+def test_task_done_and_the_stop_hook_follow_the_checklist(repo, tmp_path):
+    import taskstate
+    import finish_gate
+    step("start", "PD-1")
+    t = {"ticket": "PD-1", "kind": "bug", "status": "active"}
+    assert any("checklist item 1 (Read the ticket) is open" in r for r in taskstate.unmet(t))
+    assert not cl.is_blocked("PD-1")
+    close_until(10, repo, tmp_path)
+    step("block", "10", "PD-1", "--reason", "the only seam is a unit test that cannot replay the two-caller chain")
+    assert cl.is_blocked("PD-1")
+    assert any("is blocked" in r for r in taskstate.unmet(t))
+    (repo / ".shipwright").mkdir(exist_ok=True)
+    (repo / ".shipwright" / "task.json").write_text(json.dumps({**t, "triage": {"file": "p.md"}}))
+    assert finish_gate.decide({"cwd": str(repo), "stop_hook_active": False}) is None   # a recorded block is a genuine stop
+
+
+def test_every_step_lands_in_the_scratchpad(repo, tmp_path):
+    close_until(4, repo, tmp_path)
+    pad = (cl.task_dir("PD-1") / "scratchpad.md").read_text().splitlines()
+    assert pad[0].endswith("started the bug checklist (15 items)")
+    assert any("[3 A command that goes red on this bug] done:" in l and "exit 1 (expected fail)" in l for l in pad)
+
+
+def test_a_pasted_report_becomes_a_redacted_ticket_with_a_local_key(tmp_path, capsys):
+    import sw
+    src = tmp_path / "report.txt"
+    src.write_text("Saving a pathway gives a 500\nSince Tuesday. Reported by jane.doe@example.com\nSteps to reproduce:\n1. open a pathway\n2. save\n")
+    assert sw.main(["sw", "triage", "start", "--text", str(src), "--type", "Bug"]) == 0
+    out = capsys.readouterr().out
+    assert "NEW-1: Saving a pathway gives a 500" in out and "route: triage" in out
+    t = json.loads((cl.home() / "triage" / "new-1" / "ticket.json").read_text())
+    assert "[email]" in t["description"] and "jane.doe" not in t["description"]
+    assert t["steps_to_reproduce"] and t["source"] == "pasted text"
+    assert sw.next_local_key() == "NEW-2"
