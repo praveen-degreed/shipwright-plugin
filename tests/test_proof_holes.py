@@ -124,10 +124,11 @@ def test_telemetry_records_steps_rejections_and_gates_and_summarises_them(repo, 
     import json
     import telemetry
     close_until(4, repo, tmp_path)
+    assert step("need", "4", "PD-1", "--reason", "the red case has many inputs to cut") == 0
     step("done", "4", "PD-1", "--run", "echo nope; exit 1", "--expect", "fail", "--symptom", "nope", "--cwd", str(tmp_path))
     rows = telemetry.load(key="PD-1")
     ev = [r["event"] for r in rows]
-    assert ev[0] == "checklist_started" and ev.count("step_closed") == 3 and "evidence_rejected" in ev
+    assert ev[0] == "checklist_started" and ev.count("step_closed") == 3 and "evidence_rejected" in ev and "step_planned_in" in ev
     rej = next(r for r in rows if r["event"] == "evidence_rejected")
     assert rej["item"] == 4 and rej["kind"] == "run" and "drives nothing" in rej["why"]
     s = telemetry.summary(rows)
