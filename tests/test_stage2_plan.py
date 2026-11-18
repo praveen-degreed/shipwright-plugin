@@ -196,3 +196,17 @@ def test_phase_1_stops_on_an_undecided_person_decision(repo, tmp_path, monkeypat
     base = ["--repo", "wt", "--proof", "AC1=unit", "--datadog-none", "a library function with no service logs", "--docs-none", "no doc describes f"]
     assert _facts(*base) == 1 and "privacy decision" in capsys.readouterr().err
     assert _facts(*base, "--decided", "Product (A. Owner) decided on 2026-11-18: delete on removal") == 0
+
+
+def test_a_commit_in_the_plugins_own_repo_is_not_a_fix(tmp_path, monkeypatch):
+    """AIDATASCI-5083 run: a TODO line in shipwright-plugin naming the ticket started the confirm checklist as if the bug were fixed."""
+    for name, url in (("shipwright-plugin", "https://github.com/x/shipwright-plugin.git"), ("Degreed", "https://github.com/degreed/Degreed.git")):
+        d = tmp_path / name
+        d.mkdir()
+        git(d, "init", "-q", "-b", "main")
+        git(d, "commit", "-q", "--allow-empty", "-m", "%s mentions AIDATASCI-5083" % name)
+        git(d, "remote", "add", "origin", url)
+        git(d, "update-ref", "refs/remotes/origin/main", "HEAD")
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(tmp_path))
+    hits = cl.main_commits("AIDATASCI-5083")
+    assert len(hits) == 1 and hits[0].startswith("Degreed ")

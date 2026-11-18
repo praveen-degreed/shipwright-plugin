@@ -124,6 +124,15 @@ def repos_root() -> Path:
     return Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
 
 
+def _own_repo() -> str:
+    """The git common dir of the repo this plugin runs from (a checkout of shipwright-plugin), or ""."""
+    try:
+        r = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=str(Path(__file__).resolve().parent), capture_output=True, text=True, timeout=10)
+        return str((Path(__file__).resolve().parent / r.stdout.strip()).resolve()) if r.returncode == 0 and r.stdout.strip() else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def main_commits(key: str, run=subprocess.run, days: int = 365) -> list:
     """Commits on origin/main in the person's clones whose message names KEY: someone may already have fixed it. ["repo sha subject", ...]"""
     out, seen = [], set()
@@ -140,6 +149,9 @@ def main_commits(key: str, run=subprocess.run, days: int = 365) -> list:
             if common in seen:
                 continue                    # a second worktree of a clone already searched
             seen.add(common)
+            url = _git(["remote", "get-url", "origin"], str(d), run).stdout.strip().lower()
+            if common == _own_repo() or re.search(r"shipwright|claude-plugins|degreed-harness", url):
+                continue                    # the plugin's own repo: a TODO naming a ticket is not a fix (AIDATASCI-5083 run, 2026-11-18)
             r = run(["git", "log", "origin/main", "-i", "--grep", key, "--since=%d.days" % days, "--format=%h %s", "-n", "5"],
                     cwd=str(d), capture_output=True, text=True, timeout=20)
         except (OSError, subprocess.SubprocessError):
