@@ -1069,6 +1069,7 @@ def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
     (repo / "backend").mkdir()
     (repo / "backend" / "x.py").write_text("x = 1\n")
     (repo / "t.py").write_text("")
+    (repo / "test_ok.py").write_text("def test_ok():\n    assert True\n")
     for f in ("plan.md", "blast.md", "shot.txt", "tri.json", "sf.json"):
         (repo / f).write_text("x")
     (repo / "plan.md").write_text("Repo experts: fastapi-expert follows the repo's CLAUDE.md (the repo has no agent of its own)\n")
@@ -1077,7 +1078,7 @@ def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
     def phase():
         return [l for l in run("show").stdout.splitlines() if "phase:" in l][0].split("phase:")[1].strip()
 
-    assert "end-to-end verification: api" in run("init", "AIDATASCI-9", "--kind", "bug", "--gate", "unit=true").stdout
+    assert "end-to-end verification: api" in run("init", "AIDATASCI-9", "--kind", "bug", "--gate", "unit=%s -m pytest -q -p no:cacheprovider test_ok.py" % sys.executable).stdout
     assert phase() == "triage"
     (repo / "tri.json").write_text(json.dumps({"ticket": "AIDATASCI-9", "verdict": "reproduced"}))
     assert run("triage", "tri.json").returncode == 0 and phase() == "surface-map"

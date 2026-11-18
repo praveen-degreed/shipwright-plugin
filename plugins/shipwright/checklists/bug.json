@@ -140,7 +140,7 @@
   {
    "id": 13,
    "title": "Reviewed on two axes, findings fixed",
-   "do": "Two fresh subagents in parallel on `git diff origin/main...HEAD`: Standards (the repo's documented rules; code smells as judgement calls) and Spec (what the ticket and criteria asked: missing, not asked for, wrong). Report them separately, not merged. Then the repo's own review skill, print-only. Fix what holds, commit, and record `shipwright task review`. Before this item, the task's verification runs (`shipwright task show` names it): each criterion checked on the local stack first, in a browser for a UI fix or with a real request for an API fix, and blast radius. The review here is the whole review: the independent reviewer and the repo's own review skill; there is no separate plan review, surface map or UX review for a bug.",
+   "do": "`shipwright task review-run` starts one independent reviewer itself, in a fresh headless session that sees only the diff (`git diff origin/main...HEAD`), the approved criteria and the repo's CLAUDE.md, never the author's reasoning. It writes `.shipwright/review.md` with a Standards and a Spec section and a VERDICT, stamped with the worktree's content; a review written by hand, or one of older code, does not close this item. Then the repo's own review skill, print-only. Fix what holds, commit, run `review-run` again, and record `shipwright task review`. Before this item, the task's verification runs (`shipwright task show` names it): each criterion checked on the local stack first, in a browser for a UI fix or with a real request for an API fix, and blast radius. The review here is the whole review: the independent reviewer and the repo's own review skill; there is no separate plan review, surface map or UX review for a bug.",
    "need": [
     "file",
     "commit"
@@ -150,7 +150,9 @@
     "spec"
    ],
    "fresh": true,
-   "open_at_pr": true
+   "open_at_pr": true,
+   "cli_review": true,
+   "hint": "--file <worktree>/.shipwright/review.md --commit"
   },
   {
    "id": 14,
