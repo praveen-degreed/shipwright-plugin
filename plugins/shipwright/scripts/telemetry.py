@@ -87,7 +87,10 @@ def load(month: str = "", key: str = "") -> list:
         rows = [json.loads(l) for l in path(month).read_text().splitlines() if l.strip()]
     except (OSError, ValueError):
         return []
-    return [r for r in rows if not key or r.get("key") == key]
+    if not key:
+        return rows
+    sessions = {r.get("session") for r in rows if r.get("key") == key and r.get("session")}   # hooks run before a task exists: join them by session
+    return [r for r in rows if r.get("key") == key or (not r.get("key") and r.get("session") in sessions)]
 
 
 def summary(rows: list) -> dict:
