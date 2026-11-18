@@ -39,7 +39,7 @@ claude plugin install shipwright@degreed-harness
 ```
 Restart Claude Code after installing or updating (`claude plugin update shipwright@degreed-harness`). To run a working copy: `claude --plugin-dir plugins/shipwright`.
 
-Needs: Python 3.9+ (standard library only; `shipwright doctor` checks all of this); the Jira CLI (`jira`, logged in, `JIRA_API_TOKEN` set); `gh` (logged in); for browser checks `agent-browser`; for the local stack docker or colima, `pwsh`, `az`.
+Needs: Python 3.9+ (standard library only; `shipwright doctor` checks all of this); the Jira CLI (`jira`, logged in, `JIRA_API_TOKEN` set); `gh` (logged in); for browser checks Playwright's `playwright-cli`; for the local stack docker or colima, `pwsh`, `az`.
 
 ## Use
 First time on a machine: `/shipwright:setup` (checks it and walks you through the one-time steps; a fresh install suggests it). In a Claude Code session: `/shipwright:ship KEY` routes a bug to the `bug` workflow and a story or task to `feature`.
@@ -80,7 +80,7 @@ Ticket text is redacted before the model reads it: `shipwright triage start KEY`
 - Never merge, deploy, mark ready, or push to a protected branch; never production. Approving and commenting on reviews are allowed.
 - A run works in a worktree of your own clone, cut from the freshly fetched `origin/main`; your clone's branch and files are not touched.
 - Investigations are read-only; edits stay inside the approved scope; no Jira, Confluence or Slack writes.
-- Credentials: the plugin never reads, prints or stores a token or password. A session you signed in, or a login saved with `agent-browser auth save`, is used as it is.
+- Credentials: the plugin never reads, prints or stores a token or password. A session you signed in, or the Playwright profile saved by `shipwright browser login`, is used as it is.
 - The repo's own skills, reviewers and PR template win; the plugin calls them and does not copy them, and never writes into a product repo's `CLAUDE.md`.
 - Nothing from a repo outside Degreed is used, except the credited ideas and the copied stack tool in `plugins/shipwright/THIRD_PARTY_NOTICES.md`.
 

@@ -59,7 +59,7 @@
   {
    "id": 6,
    "title": "The fix in a real browser",
-   "do": "When the fix changes what a person sees (`step done 2` says so: html, css, component files), drive the ticket's own steps in a real browser against the FIX. It needs no deployment: serve the fix checkout with the repo's playbook (`shipwright playbook` names it; for fe-workspace `PROXY_HOST=https://staging.degreed.com PROXY_LOCAL_PORT=PORT npx nx serve app-lxp --port PORT --no-tui` from DIR_AT_FIX, against staging data, signed in as the staging TEST user: `shipwright browser check --host https://localhost:PORT`). Use the reproducer agent or `agent-browser`: the ticket's steps, the symptom checked by a command that exits 0 only when it is gone (an `agent-browser eval` assertion on the page), run from DIR_AT_FIX, and a screenshot taken now (earlier screenshots are not evidence for this run). The writes allowed are those of bug item 3 (the TEST user's own learner actions). Stop only the dev server you started, by its port (`lsof -ti tcp:PORT -sTCP:LISTEN | xargs kill`), never by name (`pkill -f \"nx serve\"` also kills the person's own servers). A UI fix cannot skip this item; a real dead end (the dev server will not start, the browser cannot reach staging) is `step block 6 --ask stuck` with every attempt. A fix that changes no UI skips it, saying so.",
+   "do": "When the fix changes what a person sees (`step done 2` says so: html, css, component files), drive the ticket's own steps in a real browser against the FIX. It needs no deployment: serve the fix checkout with the repo's playbook (`shipwright playbook` names it; for fe-workspace `PROXY_HOST=https://staging.degreed.com PROXY_LOCAL_PORT=PORT npx nx serve app-lxp --port PORT --no-tui` from DIR_AT_FIX, against staging data, signed in as the staging TEST user: `shipwright browser check --host https://localhost:PORT`). Use the reproducer agent or `playwright-cli`: the ticket's steps, the symptom checked by a command that exits 0 only when it is gone (an `playwright-cli eval` assertion on the page), run from DIR_AT_FIX, and a screenshot taken now (earlier screenshots are not evidence for this run). The writes allowed are those of bug item 3 (the TEST user's own learner actions). Stop only the dev server you started, by its port (`lsof -ti tcp:PORT -sTCP:LISTEN | xargs kill`), never by name (`pkill -f \"nx serve\"` also kills the person's own servers). A UI fix cannot skip this item; a real dead end (the dev server will not start, the browser cannot reach staging) is `step block 6 --ask stuck` with every attempt. A fix that changes no UI skips it, saying so.",
    "need": [
     "run:pass",
     "file"
@@ -68,7 +68,7 @@
    "this_run": true,
    "skippable": true,
    "browser": true,
-   "hint": "--run \"agent-browser eval 'document.activeElement.tagName' | grep -q FIELDSET\" --expect pass --cwd DIR_AT_FIX --file ~/.shipwright/shots/KEY-fix.png"
+   "hint": "--run \"playwright-cli -s=SESSION --raw eval '() => document.activeElement.tagName' | grep -q FIELDSET\" --expect pass --cwd DIR_AT_FIX --file ~/.shipwright/shots/KEY-fix.png"
   },
   {
    "id": 7,

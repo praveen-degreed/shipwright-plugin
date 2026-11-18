@@ -13,7 +13,7 @@ and the tolerance the human set (default 1px for sizes and spacing, colour chann
 1. **Design values:** with the Figma MCP read the design context and variables for each component: font size and weight, line height, letter spacing, padding, margin, gap, width and height where fixed,
    border radius, colours (fill, text, border), and shadows. Use the variable names where Figma has them. Write `.shipwright/design/expected.json`:
    `{"components": [{"id": "Primary button", "figma_node": "12:34", "props": {"font-size": "14px", "padding-left": "16px", "background-color": "#1a73e8"}}]}`.
-2. **Browser values:** in the human-signed-in browser session (agent-browser or Playwright; you never sign in or handle credentials), open the page at the arranged URL and read the COMPUTED style of each
+2. **Browser values:** in the human-signed-in browser session (Playwright's playwright-cli; you never sign in or handle credentials), open the page at the arranged URL and read the COMPUTED style of each
    component at the viewport(s) the design targets (`getComputedStyle`; sizes from `getBoundingClientRect`). Write `.shipwright/design/actual.json` with the same component ids and property names,
    plus `"environment": {"url": "...", "viewport": "1440x900", "browser": "chromium"}`. Take a screenshot per component.
 3. **Compare:** `shipwright design-compare --expected .shipwright/design/expected.json --actual .shipwright/design/actual.json --out .shipwright/design/report.json [--tolerance-px N]`.

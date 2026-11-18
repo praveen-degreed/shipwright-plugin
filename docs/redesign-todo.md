@@ -42,9 +42,9 @@ The steps already exist as skills: `shipwright:browser-verify` (staging reproduc
 - [ ] Rerun on one real ticket; compare cost and time from telemetry
 
 ## Stage 3: phase 2, gates and proof
-- [ ] Retire agent-browser; use Playwright (`npx playwright cli`), as fe-workspace `browser-session`/`playwright` and maestro-qa do. Sign-in: a person signs in once, `state-save` keeps the session, no password in the plugin. Rewrite `browser ready` in sw.py, `browser-verify`, the reproducer, acceptance-verifier, design-verifier, setup, doctor and the fe-workspace playbook. Replace the agent-browser extras: console (`console`), network (`run-code` with request events), accessibility (axe-core through `run-code`), video and trace (built in); screenshot diff only if a criterion needs it.
-- [ ] Unit tests after the fix: the CLI runs each new test against origin/main's files and refuses a test that passes there
-- [ ] Local browser verify is the green proof for a UI fix; "unverified" only when the CLI's own attempt failed, never on a written reason
+- [x] Retire agent-browser; use Playwright (`npx playwright cli`), as fe-workspace `browser-session`/`playwright` and maestro-qa do. Sign-in: a person signs in once, `state-save` keeps the session, no password in the plugin. Rewrite `browser ready` in sw.py, `browser-verify`, the reproducer, acceptance-verifier, design-verifier, setup, doctor and the fe-workspace playbook. Replace the agent-browser extras: console (`console`), network (`run-code` with request events), accessibility (axe-core through `run-code`), video and trace (built in); screenshot diff only if a criterion needs it. (done 2026-11-18; browser.py on playwright-cli with a persistent profile per session; browser ready, check, login, doctor, skills and agents switched; tests/test_browser_playwright.py)
+- [x] Unit tests after the fix: the CLI runs each new test against origin/main's files and refuses a test that passes there (done 2026-11-18; `step done 10 --red-on-main CMD --test PATH`; test_a_test_written_after_the_fix_is_proven_red_on_mains_code, test_a_test_that_passes_on_mains_code_is_refused)
+- [x] Local browser verify is the green proof for a UI fix; "unverified" only when the CLI's own attempt failed, never on a written reason (done 2026-11-18; criteria-check: a UI pass only on localhost or the task's stack; unverified only with browser ready's own blocked result on the task; test_criteria_check_cli_rules)
 - [ ] Test lock (G3): hash the red test (browser script or unit test); a later change to it is refused
 - [ ] Gates judged against the main baseline (G5)
 - [ ] One independent reviewer started by the CLI (G6)
@@ -59,6 +59,8 @@ The steps already exist as skills: `shipwright:browser-verify` (staging reproduc
 - [ ] Drop `ux-critic` and dead parts (check each first)
 - [ ] Resolve the 14 instruction conflicts; cut repeated text
 - [ ] Subagent cap in code
+- [ ] The guard's inline-code rule refuses any script that names `task.json` and writes something, even a test file (2026-11-18: it blocked an edit of tests/test_sw.py); match the written path, not the whole script
+- [ ] Old base copies (`$SHIPWRIGHT_HOME/base-copies`, made by `--red-on-main`) are cleaned with their worktree
 
 ## Stage 5: knowledge and observability
 - [ ] G9 handoff closes only with notes that pass `knowledge check`, or a reason
