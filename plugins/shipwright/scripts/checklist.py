@@ -9,6 +9,13 @@
     shipwright step done N [KEY] EVIDENCE...             add evidence to the current item; it closes when its needs are met
     shipwright step verify "CLAIM" --result confirmed|refuted|unconfirmed EVIDENCE... [--instead T] [--missing T] [--item N] [KEY]
     shipwright step skip N --reason TEXT [KEY]           only items marked skippable
+    shipwright step probe [KEY]                          before any work: is a signed-in browser on staging ready, and is the local stack set up?
+                                                         The CLI records what it found (item 3 and the browser checks read it)
+    shipwright step facts [KEY] --repo NAME... --proof ACn=unit|browser-local|api-local|eval|none... --datadog "query=..; env=..; window=..; count=N" | --datadog-none TEXT
+                         --docs REPO:PATH... | --docs-none TEXT [--reuse TEXT] [--decided TEXT]
+                                                         phase 1: every data point the build needs, checked; item 9 refuses without it
+    shipwright step need N --reason TEXT [KEY]           add an optional item to this ticket's plan (items 4, 6, 7, 8 run only when a recorded
+                                                         fact calls for them: a slow red run, a regression, a cause not shown by a run)
     shipwright step block N --reason TEXT [KEY]          only items marked blockable: the flow stops here, the reason goes to the person
     shipwright step unblock N --decision TEXT [KEY]      the person decided: record it and reopen the blocked item
     shipwright step block N --ask CLASS --reason TEXT    any item: the next step needs a decision only a person may take
@@ -22,6 +29,9 @@ EVIDENCE (repeatable, combined freely):
                                                              runs it; a fail must show the symptom in its output, and a missing
                                                              command, a missing test runner or a timeout is never a valid fail
     --file PATH                                              exists, has content, has the item's sections
+    --repro FILE                                             a browser reproduction on staging: reproduction.json with status reproduced,
+                                                             surface browser, a staging URL, steps and screenshots that exist (hashed)
+    --no-screen TEXT                                         item 3: why no screen shows this bug, so a run alone confirms it
     --worktree PATH                                          a branch (not main) that contains origin/main
     --commit                                                 the worktree has no uncommitted changes and HEAD is on a remote branch
     --pr URL                                                 an open draft PR whose head is the worktree's HEAD
@@ -279,6 +289,8 @@ def _brief(e: dict) -> str:
                                                    " [static: reads the code, does not run it]" if e.get("static") else "")
     if k == "file":
         return e["path"]
+    if k == "repro":
+        return "browser reproduction %s on %s, %d screenshot(s)" % (e.get("status") or "?", e.get("env") or "?", len(e.get("screenshots") or {}))
     if k == "worktree":
         return "%s on %s, base %s" % (e["path"], e.get("branch", "?"), e.get("base", "?")[:9])
     if k == "commit":
@@ -415,6 +427,47 @@ def named_files(cmd: str, cwd: str) -> dict:
         except OSError:
             pass
     return out
+
+
+STAGING = re.compile(r"https?://(staging\.degreed\.com|[\w-]+\.staging\.degreed\.dev)\b", re.IGNORECASE)
+IMAGE = re.compile(r"\.(png|jpe?g|webp|gif|webm|mp4)$", re.IGNORECASE)
+
+
+def check_repro(path: str, started_ts: float = 0) -> dict:
+    """A browser reproduction on staging (reproduction.json from the reproducer, `shipwright:browser-verify` step 5): status reproduced, a staging URL,
+    the steps, and screenshots that exist (hashed, so they cannot be swapped later). Written in this run."""
+    f = Path(path).expanduser()
+    e = {"kind": "repro", "path": str(f), "ok": False}
+    try:
+        r = json.loads(f.read_text())
+    except (OSError, ValueError) as x:
+        e["why"] = "cannot read %s as JSON (%s)" % (f, str(x)[:80])
+        return e
+    if started_ts and f.stat().st_mtime < started_ts:
+        e["why"] = "the reproduction was written before this checklist started: confirm the bug again in this run"
+        return e
+    env = " ".join(str(r.get(k) or "") for k in ("environment", "url"))
+    shots = [x for x in (r.get("evidence") or r.get("screenshots") or []) if isinstance(x, str) and IMAGE.search(x)]
+    found = {}
+    for x in shots:
+        p = Path(x).expanduser()
+        p = p if p.is_absolute() else f.parent / p
+        if p.is_file():
+            found[x] = hashlib.sha256(p.read_bytes()).hexdigest()
+    e.update(status=r.get("status"), surface=r.get("surface"), env=STAGING.search(env).group(0) if STAGING.search(env) else "", screenshots=found)
+    if r.get("status") != "reproduced":
+        e["why"] = "status is %r: the bug is confirmed only when the reported symptom appeared (reproduced)" % r.get("status")
+    elif r.get("surface") != "browser":
+        e["why"] = "surface is %r: this proof is the bug seen in a browser" % r.get("surface")
+    elif not e["env"]:
+        e["why"] = "the environment names no staging URL (https://staging.degreed.com): a bug is confirmed on staging, which runs main"
+    elif not (r.get("steps") or []):
+        e["why"] = "no steps: say what was clicked, in order, so a person can do it again"
+    elif not found:
+        e["why"] = "no screenshot that exists next to the file: the symptom on screen is the evidence"
+    else:
+        e["ok"] = True
+    return e
 
 
 def check_file(path: str, sections=()) -> dict:
@@ -653,6 +706,7 @@ def gather(a: list, s: dict, sections=(), run=subprocess.run) -> list:
             e["static"] = True
         out.append(e)
     out += [check_file(p, sections) for p in _vals(a, "--file")]
+    out += [check_repro(p, s.get("started_ts", 0)) for p in _vals(a, "--repro")]
     out += [check_worktree(p, run) for p in _vals(a, "--worktree")]
     if "--commit" in a:
         out.append(check_commit(wt, run))
@@ -664,8 +718,8 @@ def gather(a: list, s: dict, sections=(), run=subprocess.run) -> list:
 
 
 def _meets(req: str, e: dict) -> bool:
-    if not e.get("ok"):
-        return False
+    if "|" in req:                                   # alternatives: any one of them
+        return any(_meets(r, e) for r in req.split("|"))
     kind, _, sub = req.partition(":")
     return e["kind"] == kind and (not sub or e.get("expect") == sub)
 
@@ -673,8 +727,9 @@ def _meets(req: str, e: dict) -> bool:
 def needs(sp: dict, s: dict = None) -> list:
     """An item's needs; `need_if_skipped` replaces them when a named earlier item was skipped (no loop: the fix is proven by its test alone)."""
     for n, alt in (sp.get("need_if_skipped") or {}).items():
-        if s and any(x["id"] == int(n) and x["status"] == "skipped" for x in s["items"]):
-            return list(alt)
+        if s and any(x["id"] == int(n) and (x["status"] == "skipped" or (x["status"] == "done" and not any(
+                e.get("ok") and e["kind"] == "run" for e in x["evidence"]))) for x in s["items"]):
+            return list(alt)                         # skipped, or closed by a browser reproduction: no command to rerun, the fix is shown in the browser after it
     return list(sp.get("need", []))
 
 
@@ -737,6 +792,8 @@ def show(key: str, s: dict) -> str:
         lines.append("  blocked: %s (the flow stops here; this goes to the person in the final message)" % it.get("reason", ""))
         lines.append("  once the person decides: shipwright step unblock %d --decision \"WHAT, WHO, WHEN\"" % it["id"])
         return "\n".join(lines)
+    if sp.get("optional") and it.get("plan_why"):
+        lines.append("  in this ticket's plan because %s" % it["plan_why"])
     left = unmet_needs(sp, it["evidence"], s)
     lines.append("  closes with: %s%s" % (", ".join(needs(sp, s)), ("  (still needed: %s)" % ", ".join(left)) if it["evidence"] else ""))
     if sp.get("sections"):
@@ -769,10 +826,14 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
     if cur["status"] == "blocked":
         raise StepError("item %d is blocked (%s); it cannot be closed" % (n, cur.get("reason", "")))
     sp = spec(s, n)
+    if sp.get("needs_phase1") and not s.get("phase1"):
+        raise StepError("record the data points first: `shipwright step facts --repo NAME --proof AC1=browser-local|unit|api-local|eval|none "
+                        "--datadog \"query=...; env=...; window=...; count=N\" | --datadog-none TEXT --docs REPO:PATH | --docs-none TEXT` "
+                        "(after `shipwright step probe`): nothing is discovered after the build starts")
     new = gather(a, s, sp.get("sections", ()), run)
     if not new:
         raise StepError("no evidence given; item %d closes with: %s" % (n, ", ".join(sp["need"])))
-    allowed = {r.partition(":")[0] for r in sp["need"]}
+    allowed = {alt.partition(":")[0] for r in sp["need"] for alt in r.split("|")}
     stray = [e["kind"] for e in new if e["kind"] not in allowed]
     if stray:
         raise StepError("item %d does not take %s evidence (it needs: %s)" % (n, ", ".join(sorted(set(stray))), ", ".join(sp["need"])))
@@ -786,6 +847,14 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
                 why = off_main(e, run)
                 if why:
                     e["ok"], e["why"] = False, why
+    if sp.get("browser_first"):
+        why = browser_first_problem(s, new, _val(a, "--no-screen"))
+        if why:
+            for e in new:
+                if e["kind"] == "run" and e.get("ok"):
+                    e["ok"], e["why"] = False, why
+        elif _val(a, "--no-screen"):
+            cur["no_screen"] = " ".join(_val(a, "--no-screen").split())
     fx = s.get("fix") or {}
     if sp.get("at"):
         for e in new:
@@ -872,6 +941,251 @@ def _with_scripts(e: dict) -> str:
     return text
 
 
+# ---------------------------------------------------------------- the plan for this ticket
+# Items marked `optional` in the template run only when a fact the CLI reads says this ticket needs them (research 2026-11-18: one fixed route
+# for every ticket made every run walk steps that did not fit it). The facts come from evidence already recorded, never from the agent's say-so.
+# `shipwright step need N --reason TEXT` adds an optional item back (the plan can grow); a triggered item cannot be dropped.
+REGRESSION = re.compile(r"\b(regress\w*|used to|worked (before|fine|until)|was working|stopped working|no longer|since (the|last) (release|deploy|update)|"
+                        r"after (the|last) (release|deploy|update|upgrade)|broke|broken since)\b", re.IGNORECASE)
+
+
+def _reds(s: dict, n: int) -> list:
+    return [e for e in item(s, n)["evidence"] if e.get("ok") and ((e["kind"] == "run" and e.get("expect") == "fail") or e["kind"] == "repro")]
+
+
+def _ticket_text(s: dict) -> str:
+    text = []
+    for e in item(s, 1)["evidence"] + item(s, 2)["evidence"]:
+        if e.get("ok") and e["kind"] == "file":
+            try:
+                text.append(Path(e["path"]).read_text(errors="replace")[:50000])
+            except OSError:
+                pass
+        if e.get("ok") and e["kind"] == "note":
+            text.append(e.get("text", ""))
+    return "\n".join(text)
+
+
+def needed(s: dict, n: int) -> tuple:
+    """(True, why) when this ticket needs optional item n, else (False, why it does not). Read from recorded evidence only."""
+    rule = spec(s, n).get("optional", "")
+    it = item(s, n)
+    if it.get("forced"):
+        return True, "added to the plan: %s" % it["forced"]
+    reds = _reds(s, 3)
+    if rule == "slow_red":
+        if not reds:
+            return False, "item 3 has no red run to minimise"
+        slow = [e for e in reds if (e.get("seconds") or 0) > 60]
+        return (True, "the red run takes %ss" % slow[0]["seconds"]) if slow else (False, "the red run already takes %ss" % max(e.get("seconds") or 0 for e in reds))
+    if rule == "regression":
+        m = REGRESSION.search(_ticket_text(s))
+        return (True, "the ticket says %r" % m.group(0)) if m else (False, "the ticket does not say it used to work (no regression words in items 1 and 2)")
+    if rule == "cause_unproven":
+        executed = [e for e in reds if not e.get("static")]
+        if not executed:
+            return True, "no run on main executed the code red (item 3 skipped or static), so the cause is inferred, not shown"
+        if not any(e.get("ok") for e in item(s, 5)["evidence"]):
+            return True, "item 5 cites no line yet"
+        return False, "item 3 ran the code red and item 5 cites the path: the cause is shown, not inferred"
+    return True, ""
+
+
+def apply_plan(key: str, s: dict) -> list:
+    """Close each optional item that comes up and is not needed, with the reason; stop at the first item that is. Returns the ids closed."""
+    passed = []
+    while True:
+        cur = current(s)
+        if cur is None or cur["status"] != "open" or cur["evidence"] or not spec(s, cur["id"]).get("optional"):
+            break
+        need, why = needed(s, cur["id"])
+        if need:
+            if cur.get("plan_why") != why:
+                cur["plan_why"] = why
+                save(key, s)
+            break
+        cur.update(status="skipped", reason="not needed for this ticket: " + why, closed=_today(), plan=True)
+        telemetry.emit("step_planned_out", key=key, item=cur["id"], why=why[:80])
+        journal(key, "[%d %s] not needed for this ticket: %s" % (cur["id"], cur["title"], why))
+        passed.append(cur["id"])
+    if passed:
+        save(key, s)
+    return passed
+
+
+def probe(key: str, s: dict, browser=None, stack_root=None) -> str:
+    """Check, before any work, what the proof steps will need: a signed-in browser on staging (`browser ready --no-serve`) and a local stack with its
+    clones. The CLI records the real result; a blocked staging is what later lets a run alone confirm the bug, never a sentence the agent writes."""
+    if browser is None:
+        import sw
+        browser = lambda: sw.browser_ready(Path.cwd(), serve=False)      # noqa: E731
+    if stack_root is None:
+        import sw
+        stack_root = sw.stack_root()
+    try:
+        r = browser()
+    except Exception as x:  # noqa: BLE001
+        r = {"ready": False, "origins": [], "text": "ENV: browser check failed: %s" % str(x)[:120]}
+    o = next(iter(r.get("origins") or []), {})
+    clones = sorted(p.name for p in Path(stack_root).iterdir() if (p / ".git").exists()) if Path(stack_root).is_dir() else []
+    s["probe"] = {"at": int(time.time()), "staging": o.get("status") or ("ready" if r.get("ready") else "unreachable"), "staging_origin": o.get("origin", ""),
+                  "staging_text": redact.text(str(o.get("text") or r.get("text") or ""))[:240], "local_stack": bool(clones), "stack_clones": clones,
+                  "stack_root": str(stack_root)}
+    pr = s["probe"]
+    telemetry.emit("probe", key=key, staging=pr["staging"], local_stack=pr["local_stack"])
+    journal(key, "[probe] staging %s; local stack %s" % (pr["staging"], "has %s" % ", ".join(clones) if clones else "has no clones in %s" % stack_root))
+    save(key, s)
+    lines = ["probe for %s:" % key,
+             "  staging browser: %s %s" % (pr["staging"], pr["staging_text"] if pr["staging"] != "ready" else pr["staging_origin"]),
+             "  local stack: %s" % ("ready to use (%s)" % ", ".join(clones) if clones else
+                                    "not set up (%s has no clones): a fix in .NET or Python cannot be checked locally until a person sets it up "
+                                    "(docs/local-stack-setup.md); a frontend fix can be served with `shipwright serve up`" % stack_root)]
+    if pr["staging"] != "ready":
+        lines.append("  the bug cannot be confirmed in a browser now: item 3 accepts a run alone, and the PR says why")
+    return "\n".join(lines)
+
+
+PROOFS = ("unit", "browser-local", "api-local", "eval", "none")
+DATADOG_FIELDS = ("query", "env", "window", "count")
+
+
+def _origin_main_has(clone: Path, path: str, run=subprocess.run) -> bool:
+    return _git(["cat-file", "-e", "origin/main:%s" % path], str(clone), run).returncode == 0
+
+
+def _repo_owners(clone: Path, run=subprocess.run) -> dict:
+    """What the repo itself carries on origin/main for a change: its CLAUDE.md, its agents and its skills (P9). The build uses these, not copies."""
+    names = _git(["ls-tree", "-r", "--name-only", "origin/main", "--", ".claude/agents", ".claude/skills", "CLAUDE.md"], str(clone), run).stdout.split()
+    return {"claude_md": "CLAUDE.md" in names,
+            "agents": sorted({Path(n).stem for n in names if n.startswith(".claude/agents/") and n.endswith(".md")}),
+            "skills": sorted({n.split("/")[2] for n in names if n.startswith(".claude/skills/") and n.count("/") >= 3})}
+
+
+def facts(key: str, s: dict, a: list, run=subprocess.run) -> str:
+    """Phase 1: every data point the build needs, recorded before the worktree (item 9 refuses without it). The CLI reads what it can itself (the
+    ticket, open work, the red proof, the cite, the probe, the repos' own agents and standards, ask-class words) and checks what the agent names
+    (repos exist, docs exist on origin/main, a proof for each criterion, a Datadog lookup or why not)."""
+    errs, p1 = [], {}
+    done1 = item(s, 1)["status"] == "done" and item(s, 2)["status"] == "done"
+    p1["P1_ticket"] = {"ok": done1, "expected_actual": next((e.get("text") for e in item(s, 2)["evidence"] if e.get("ok") and e["kind"] == "note"), "")}
+    p1["P2_existing_work"] = s.get("note", "")[:300] or "no finished task, commit on main or open PR names this ticket"
+    reds = _reds(s, 3)
+    p1["P3_main"] = {"red": [_brief(e) for e in reds], "no_screen": item(s, 3).get("no_screen", ""),
+                     "cites": [_brief(e) for e in item(s, 5)["evidence"] if e.get("ok") and e["kind"] == "cite"]}
+    if item(s, 3)["status"] == "skipped":
+        p1["P3_main"]["not_reproduced"] = item(s, 3).get("reason", "")      # every surface tried; the PR's first lines say so
+    if item(s, 3)["status"] not in CLOSED or item(s, 5)["status"] != "done":
+        errs.append("items 3 and 5 first: the bug confirmed on main (or every surface tried) and the code on its path cited")
+    repos = _vals(a, "--repo")
+    if not repos:
+        errs.append("--repo NAME for each repo the fix touches (P4), in the order their PRs go")
+    p1["P4_repos"] = []
+    for r in repos:
+        clone = repos_root() / r
+        if not (clone / ".git").exists():
+            errs.append("--repo %s: no clone at %s" % (r, clone))
+            continue
+        p1["P4_repos"].append({"repo": r, "owners": _repo_owners(clone, run)})
+    p1["P5_reuse"] = _val(a, "--reuse")
+    proofs = {}
+    for x in _vals(a, "--proof"):
+        ac, _, how = x.partition("=")
+        if how not in PROOFS:
+            errs.append("--proof %s: the way is one of %s" % (x, "|".join(PROOFS)))
+        proofs[ac.strip()] = how
+    if not proofs:
+        errs.append("--proof AC1=browser-local (one per criterion: %s): how each criterion will be shown after the fix (P6)" % "|".join(PROOFS))
+    p1["P6_proof"] = proofs
+    pr = s.get("probe")
+    if not pr:
+        errs.append("`shipwright step probe` first: whether the staging browser and the local stack are ready (P7)")
+    p1["P7_prerequisites"] = pr or {}
+    if pr and not pr.get("local_stack") and any(v in ("browser-local", "api-local") for v in proofs.values()):
+        p1["P7_gap"] = ("the local stack is not set up, so %s cannot run as planned: the PR lists those criteria as not verified locally unless a person "
+                        "sets it up (docs/local-stack-setup.md); a frontend-only fix can still be served with `shipwright serve up`"
+                        % ", ".join(k for k, v in proofs.items() if v in ("browser-local", "api-local")))
+    p1["P8_baseline"] = "recorded by the gates on main (stage 3)"
+    p1["P9_owners"] = {r["repo"]: r["owners"] for r in p1["P4_repos"]}
+    try:
+        import taskstate
+        words = " ".join([_ticket_text(s)] + list(proofs))
+        hint = taskstate.ask_class_hint(words)
+    except Exception:  # noqa: BLE001
+        hint = ""
+    decided = _val(a, "--decided")
+    p1["P10_decisions"] = {"hint": hint, "decided": decided}
+    if hint and not decided and not any(x.get("ask") for x in s["items"]):
+        errs.append("the ticket reads like a %s decision: either `--decided \"who decided what, when\"` or block item 9 with `--ask %s` (P10)" % (hint, hint))
+    dd = _val(a, "--datadog")
+    if dd:
+        fields = dict((k.strip(), v.strip()) for k, _, v in (x.partition("=") for x in dd.split(";")) if k.strip())
+        missing = [f for f in DATADOG_FIELDS if not fields.get(f)]
+        if missing:
+            errs.append("--datadog \"query=...; env=...; window=...; count=N; first=...\" is missing %s" % ", ".join(missing))
+        p1["datadog"] = fields
+    elif len(" ".join(_val(a, "--datadog-none").split())) >= 20:
+        p1["datadog"] = {"none": _val(a, "--datadog-none")}
+    else:
+        errs.append("--datadog \"query=...; env=...; window=...; count=N; first=...\" (what the logs show for this symptom) or --datadog-none \"why not\" (20+ characters)")
+    docs = _vals(a, "--docs")
+    p1["docs"] = docs or [_val(a, "--docs-none") or ""]
+    for d in docs:
+        repo, _, path = d.partition(":")
+        if not path or not (repos_root() / repo / ".git").exists() or not _origin_main_has(repos_root() / repo, path, run):
+            errs.append("--docs %s: give REPO:PATH of a doc on origin/main that this change makes stale (it is updated in the same PR)" % d)
+    if not docs and len(_val(a, "--docs-none")) < 10:
+        errs.append("--docs REPO:PATH for each doc this change makes stale (for example fe-workspace kb/ feature pages), or --docs-none \"why none\"")
+    if errs:
+        raise StepError("the data points are not complete:\n- " + "\n- ".join(errs))
+    p1["at"] = int(time.time())
+    s["phase1"] = p1
+    (task_dir(key) / "phase1.json").write_text(json.dumps(p1, indent=1))
+    journal(key, "[phase 1] data points recorded: repos %s; proofs %s%s" % (", ".join(repos), ", ".join("%s=%s" % kv for kv in proofs.items()),
+                                                                          "; gap: " + p1["P7_gap"][:120] if p1.get("P7_gap") else ""))
+    telemetry.emit("phase1", key=key, repos=len(repos), proofs=len(proofs), gap=bool(p1.get("P7_gap")))
+    save(key, s)
+    out = ["phase 1 recorded for %s (%s):" % (key, task_dir(key) / "phase1.json")]
+    for r in p1["P4_repos"]:
+        o = r["owners"]
+        out.append("  %s: build with its own agents %s and skills %s%s" % (r["repo"], ", ".join(o["agents"]) or "(none)", ", ".join(o["skills"][:8]) or "(none)",
+                                                                    "; read its CLAUDE.md first" if o["claude_md"] else ""))
+    if p1.get("P7_gap"):
+        out.append("  gap: " + p1["P7_gap"])
+    return "\n".join(out)
+
+
+def need(key: str, s: dict, n: int, reason: str) -> str:
+    """Add optional item n to the plan (it reopens when the plan had passed it): the plan can grow, never shrink."""
+    if not spec(s, n).get("optional"):
+        raise StepError("item %d is always in the plan" % n)
+    if len(" ".join((reason or "").split())) < 15:
+        raise StepError("--reason TEXT: why this ticket needs item %d" % n)
+    it = item(s, n)
+    it["forced"] = reason
+    if it.get("plan"):
+        it.update(status="open", evidence=[], reason="", plan=False)
+    journal(key, "[%d %s] added to the plan: %s" % (n, it["title"], reason))
+    telemetry.emit("step_planned_in", key=key, item=n)
+    save(key, s)
+    return show(key, s)
+
+
+def browser_first_problem(s: dict, new: list, no_screen: str) -> str:
+    """Why a run alone may not confirm the bug, or "". The person's rule (2026-11-18): a bug is first confirmed signed in on staging, end to end.
+    A run alone is accepted with --no-screen REASON (no screen shows the bug) or when `shipwright step probe` recorded staging as blocked."""
+    if any(e["kind"] == "repro" and e.get("ok") for e in new + item(s, 3)["evidence"]):
+        return ""
+    if not any(e["kind"] == "run" for e in new):
+        return ""
+    if len(" ".join((no_screen or "").split())) >= 20:
+        return ""
+    probe = s.get("probe") or {}
+    if probe and probe.get("staging") not in ("ready", None):
+        return ""
+    return ("confirm the bug in a browser on staging first (`shipwright browser ready --no-serve`, the reproducer agent, then --repro reproduction.json). "
+            "A run alone is accepted with --no-screen \"why no screen shows this bug\" (20+ characters), or after `shipwright step probe` found staging blocked")
+
+
 def off_main(e: dict, run=subprocess.run) -> str:
     """Why a run before the worktree exists may not be measuring origin/main, or "": a static read must name a ref; a run from a git checkout must be on origin/main."""
     text = _with_scripts(e)
@@ -942,6 +1256,8 @@ def verify(key: str, s: dict, claim: str, a: list, run=subprocess.run) -> str:
         for x in later:
             x.setdefault("previous", []).append({"closed": x.get("closed"), "evidence": x["evidence"]})
             x["evidence"], x["status"] = [], "open"
+            if spec(s, x["id"]).get("optional"):       # a refuted claim means the cause was not shown after all: these steps are now needed
+                x.update(forced="a claim was refuted: %s" % rec["claim"][:100], plan=False, reason="")
         journal(key, "[checklist] back to item %d (%s): its claim was refuted; item(s) %s reopened" % (n, it["title"], ", ".join(str(x["id"]) for x in later) or "none"))
     save(key, s)
     return show(key, s)
@@ -1120,12 +1436,25 @@ def main(a: list, run=subprocess.run) -> int:
         if again:
             print("reopened item(s) %s: the worktree changed after they closed, so they are proven again on the code as it is now"
                   % ", ".join(map(str, again)), file=sys.stderr)
+        if sub not in ("need", "probe", "facts"):
+            planned = apply_plan(key, s)
+            if planned:
+                print("not needed for this ticket: item(s) %s (`shipwright step list` says why; `shipwright step need N --reason TEXT` adds one back)"
+                      % ", ".join(map(str, planned)), file=sys.stderr)
         if sub in ("show", "list") and current(s) is not None and os.environ.get("CLAUDE_CODE_SESSION_ID", "") not in s.get("sessions", [""]):
             save(key, s)        # a session that looked at an open checklist owns it: the Stop hook holds it until the checklist is closed
         if sub == "show":
             print(show(key, s))
         elif sub == "list":
             print(listing(s))
+        elif sub == "facts":
+            print(facts(key, s, rest, run))
+        elif sub == "probe":
+            print(probe(key, s))
+        elif sub == "need":
+            if not rest or not rest[0].isdigit():
+                raise StepError("usage: shipwright step need N --reason TEXT")
+            print(need(key, s, int(rest[0]), _val(rest, "--reason")))
         elif sub == "unblock":
             if not rest or not rest[0].isdigit():
                 raise StepError("usage: shipwright step unblock N --decision TEXT")
@@ -1135,7 +1464,10 @@ def main(a: list, run=subprocess.run) -> int:
                 raise StepError("usage: shipwright step %s N ..." % sub)
             n = int(rest[0])
             if sub == "done":
-                print(done(key, s, n, rest[1:], run))
+                out = done(key, s, n, rest[1:], run)
+                if apply_plan(key, s):
+                    out = show(key, s)
+                print(out)
             else:
                 print(close_without(key, s, n, sub, _val(rest, "--reason"), _val(rest, "--ask") if sub == "block" else ""))
         else:

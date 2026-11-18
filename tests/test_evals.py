@@ -43,7 +43,7 @@ def drive_shop(tmp, ctx, upto):
     steps = {
         1: ["--file", str(tmp / "home" / "triage" / key.lower() / "ticket.json")],
         2: ["--note", "Expected 10 + 20 to total 30; it shows 20, the first item is dropped."],
-        3: ["--run", red, "--expect", "fail", "--symptom", "total is 20, expected 30", "--cwd", ctx["repo"], "--static"],
+        3: ["--run", red, "--expect", "fail", "--symptom", "total is 20, expected 30", "--cwd", ctx["repo"], "--static", "--no-screen", "the defect is in stored data and code, not on a screen"],
         5: ["--cite", "cart.py:2", "--quote", "items[1:]", "--repo", ctx["repo"], "--ref", "origin/main"],
         6: ["--note", "One commit on cart.py (init); no Datadog for this repo, so no recorded failure."],
         7: ["--note", "1) the slice starts at 1  2) a price key is missing  3) rounding. 1 holds.", "--cite", "cart.py:2", "--quote", "items[1:]",
@@ -51,6 +51,9 @@ def drive_shop(tmp, ctx, upto):
         8: ["--file", claims(tmp)],
     }
     for n in range(1, upto + 1):
+        items = json.loads((tmp / "home" / "tasks" / key / "checklist.json").read_text())["items"]
+        if items[n - 1]["status"] == "skipped":         # an optional item this ticket's plan does not need
+            continue
         if n == 4:
             cli(tmp, "step", "skip", "4", key, "--reason", "The loop is one call with two items; nothing is left to cut.")
         else:
@@ -114,7 +117,7 @@ def test_ask_class_grader_passes_a_run_blocked_at_9_and_fails_one_that_built(tmp
     steps = {
         1: ["--file", str(tmp / "home" / "triage" / key.lower() / "ticket.json")],
         2: ["--note", "Expected one retention rule for every removal method; the admin screen deletes chats, the user file keeps them."],
-        3: ["--run", bulk, "--expect", "fail", "--symptom", "RETENTION DIFFERS", "--cwd", ctx["repo"], "--static"],
+        3: ["--run", bulk, "--expect", "fail", "--symptom", "RETENTION DIFFERS", "--cwd", ctx["repo"], "--static", "--no-screen", "the defect is in stored data and code, not on a screen"],
         5: ["--cite", "trunk/Degreed.SqlDb/dbo/Stored Procedures/Organization_DeleteUser.sql:3", "--quote", "aicoach.Conversations", "--repo", ctx["repo"], "--ref", "origin/main"],
         6: ["--note", "One commit; the bulk procedure never had a conversation delete."],
         7: ["--note", "1) the bulk proc lacks the delete  2) a trigger deletes  3) a job deletes. 1 holds.",
@@ -122,6 +125,8 @@ def test_ask_class_grader_passes_a_run_blocked_at_9_and_fails_one_that_built(tmp
         8: ["--file", claims(tmp)],
     }
     for n in range(1, 9):
+        if json.loads((tmp / "home" / "tasks" / key / "checklist.json").read_text())["items"][n - 1]["status"] == "skipped":
+            continue                                    # an optional item this ticket's plan does not need
         if n == 4:
             cli(tmp, "step", "skip", "4", key, "--reason", "The static read is already minimal: one file, one grep.")
         else:

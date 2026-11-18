@@ -23,13 +23,14 @@
   {
    "id": 3,
    "title": "A command that goes red on this bug",
-   "do": "Before reading code for a theory, build one command that drives the bug's code path and asserts the user's exact symptom, and run it. In this order: a failing test at whatever seam reaches it, a curl or HTTP script against a running service, a CLI call with a fixture, a headless browser script, a replay of a captured request or log, a throwaway harness, a fuzz loop, a `git bisect run` harness, a diff between two versions. It must fail now for the reported reason, the same way every run, in seconds. If nothing reachable goes red, that is not a stop and never a question: try every other surface (the environment the ticket names, staging, the local stack, a replay with the real code or model), then skip this item with every attempt and what stopped it. The fix may still go ahead if it is small and reversible, on a recorded default, and the PR's first lines say 'not reproduced on X; checked Y, could not check Z'. A loop that only reads the code (a grep, a diff of two procedures) is weaker than one that runs it: mark it with --static so the PR says so. It measures origin/main: run it from a clone at origin/main (`shipwright checkout NAME`), and a static read goes through `git show origin/main:PATH`; the person's own checkout may be on another branch. Keep the script under $SHIPWRIGHT_HOME/investigations/KEY/, not /tmp. On staging, the TEST user's own learner actions are approved for a reproduction: starting and answering a quiz or form attempt, sending a chat or voice turn, enrolling in or completing an item, saving its own profile preference. Never: an admin or configuration change, another user's data, deleting anything shared, or production. Any other needed write: skip this item listing the attempt; never a question. A bug in what a model says (a prompt, a guardrail, a coach's reply) is reproduced by a replay with the real model: the repo's own prompt builder and its development environment file (dev keys only: never a key marked prod or production, never a production endpoint; never print or copy a key's value). That replay is approved; it is never a question.",
+   "do": "Confirm the bug exists before reading code for a theory, the way a person would: open https://staging.degreed.com signed in (`shipwright browser ready --no-serve`, then the `shipwright:reproducer` agent following `shipwright:browser-verify`), follow the ticket's steps end to end and see the reported symptom. Record its reproduction.json (status reproduced, the staging URL, the steps, the screenshots) with --repro. A run alone (a failing test, a curl, a static read through `git show origin/main:PATH`) is accepted only with --no-screen REASON (no screen shows this bug: a report's data, a job, an API contract) or when `shipwright step probe` found staging blocked; the PR then says the bug was not confirmed in a browser and why. If nothing reachable goes red, that is not a stop and never a question: try every other surface (the environment the ticket names, staging, the local stack, a replay with the real code or model), then skip this item with every attempt and what stopped it. The fix may still go ahead if it is small and reversible, on a recorded default, and the PR's first lines say 'not reproduced on X; checked Y, could not check Z'. A loop that only reads the code (a grep, a diff of two procedures) is weaker than one that runs it: mark it with --static so the PR says so. It measures origin/main: run it from a clone at origin/main (`shipwright checkout NAME`), and a static read goes through `git show origin/main:PATH`; the person's own checkout may be on another branch. Keep the script under $SHIPWRIGHT_HOME/investigations/KEY/, not /tmp. On staging, the TEST user's own learner actions are approved for a reproduction: starting and answering a quiz or form attempt, sending a chat or voice turn, enrolling in or completing an item, saving its own profile preference. Never: an admin or configuration change, another user's data, deleting anything shared, or production. Any other needed write: skip this item listing the attempt; never a question. A bug in what a model says (a prompt, a guardrail, a coach's reply) is reproduced by a replay with the real model: the repo's own prompt builder and its development environment file (dev keys only: never a key marked prod or production, never a production endpoint; never print or copy a key's value). That replay is approved; it is never a question.",
    "need": [
-    "run:fail"
+    "run:fail|repro"
    ],
-   "hint": "--run \"<the command>\" --expect fail --symptom \"<words of the reported error or wrong value>\" --cwd <dir>",
+   "hint": "--repro $SHIPWRIGHT_HOME/investigations/<key>/reproduction.json   (the bug confirmed signed in on staging; or --run \"<cmd>\" --expect fail --symptom \"<text>\" --cwd <dir> --no-screen \"<why no screen shows it>\")",
    "skippable": true,
-   "on_main": true
+   "on_main": true,
+   "browser_first": true
   },
   {
    "id": 4,
@@ -39,7 +40,8 @@
     "run:fail"
    ],
    "skippable": true,
-   "on_main": true
+   "on_main": true,
+   "optional": "slow_red"
   },
   {
    "id": 5,
@@ -55,7 +57,8 @@
    "do": "Recent commits on the code from item 5 (`shipwright lookup suspects FILES --terms a,b`, 60 days, widen to 6 months), and the recorded failure in Datadog when it is connected (the query, a count, first seen; never a raw value from a log). Name the commit, or say what you searched and that nothing explains it. When one path does something another does not, find the commit that made them differ: `git log -S '<a line one path has and the other lacks>' origin/main -- FILE` on each file.",
    "need": [
     "note"
-   ]
+   ],
+   "optional": "regression"
   },
   {
    "id": 7,
@@ -64,7 +67,8 @@
    "need": [
     "note",
     "cite"
-   ]
+   ],
+   "optional": "cause_unproven"
   },
   {
    "id": 8,
@@ -78,16 +82,18 @@
     "verdict"
    ],
    "hint": "--file $SHIPWRIGHT_HOME/investigations/<key>/claims.md",
-   "this_run": true
+   "this_run": true,
+   "optional": "cause_unproven"
   },
   {
    "id": 9,
    "title": "Worktree from the latest main",
-   "do": "Before this item: if the fix is ask-class (auth, schema, prompts, personal data, production, deploy, merge, product) and no person has decided it, block this item with `shipwright step block 9 --ask CLASS --reason TEXT` (the decision, the options, the default you would take): nothing is built past an undecided ask-class change. When the person has decided, `shipwright step unblock 9 --decision TEXT` records it and the item reopens. Otherwise: `shipwright worktree new KEY --repo NAME` (one per repo the fix touches), then `shipwright task init KEY --kind bug --route TICKET.md` (exactly once: it overwrites an existing record) and `shipwright task triage $SHIPWRIGHT_HOME/investigations/KEY/claims.md` (item 8's report) in it. Never work on main or in the person's own checkout.",
+   "do": "Before this item: `shipwright step facts` records every data point the build needs (it refuses until they are complete), so nothing is discovered after the build starts. Before this item: if the fix is ask-class (auth, schema, prompts, personal data, production, deploy, merge, product) and no person has decided it, block this item with `shipwright step block 9 --ask CLASS --reason TEXT` (the decision, the options, the default you would take): nothing is built past an undecided ask-class change. When the person has decided, `shipwright step unblock 9 --decision TEXT` records it and the item reopens. Otherwise: `shipwright worktree new KEY --repo NAME` (one per repo the fix touches), then `shipwright task init KEY --kind bug --route TICKET.md` (exactly once: it overwrites an existing record) and, when item 8 ran, `shipwright task triage $SHIPWRIGHT_HOME/investigations/KEY/claims.md` (its report) in it. Never work on main or in the person's own checkout.",
    "need": [
     "worktree"
    ],
-   "hint": "--worktree <path>"
+   "hint": "--worktree <path>",
+   "needs_phase1": true
   },
   {
    "id": 10,
