@@ -56,7 +56,7 @@ NOT_A_RED = (124, 126, 127)            # timeout, not executable, not found: the
 DID_NOT_RUN = re.compile(r"No module named '?(pytest|jest|unittest|nose)|can't open file|command not found|No such file or directory: '[^']*(pytest|jest|npm|npx|dotnet)"
                          r"|no tests ran|No tests found|ERROR: file or directory not found|Unknown command|is not recognized as an internal", re.IGNORECASE)
 CLOSED = ("done", "skipped")
-ASK_CLASSES = ("auth", "schema", "prompts", "personal-data", "production", "deploy", "merge", "product", "stuck")   # stuck: a real dead end (no access, a service down), with what was tried
+ASK_CLASSES = ("auth", "schema", "prompts", "personal-data", "production", "deploy", "merge", "product", "duplicate", "stuck")   # stuck: a real dead end (no access, a service down), with what was tried
 
 
 class StepError(ValueError):
@@ -137,6 +137,31 @@ def main_commits(key: str, run=subprocess.run, days: int = 365) -> list:
     return out
 
 
+def open_prs(key: str, run=subprocess.run, own=()) -> list:
+    """Open PRs in the GitHub org whose title names KEY: someone may already be fixing it (PD-135540 had two, and a run proposed the same changes as a
+    third). One search for the whole org, so repos with no clone count too. [{"repo", "number", "title", "url", "author", "draft"}]; PRs in `own` are left out."""
+    org = os.environ.get("SHIPWRIGHT_GH_ORG", "degreed")
+    if not org:
+        return []
+    try:
+        r = run(["gh", "search", "prs", key, "--owner", org, "--state", "open", "--limit", "20", "--json", "number,title,url,author,repository,isDraft"],
+                capture_output=True, text=True, timeout=30)
+        rows = json.loads(r.stdout or "[]") if r.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    word = re.compile(r"(?<![\w])%s(?![\w])" % re.escape(key), re.I)
+    out = []
+    for x in rows if isinstance(rows, list) else []:
+        if isinstance(x, dict) and x.get("url") not in own and word.search(x.get("title") or ""):
+            out.append({"repo": (x.get("repository") or {}).get("name", ""), "number": x.get("number"), "title": x.get("title") or "", "url": x.get("url") or "",
+                        "author": (x.get("author") or {}).get("login", ""), "draft": bool(x.get("isDraft"))})
+    return out
+
+
+def pr_lines(prs: list) -> str:
+    return "\n".join("  %s#%s %s (%s%s) %s" % (x["repo"], x["number"], x["title"][:70], x["author"], ", draft" if x["draft"] else "", x["url"]) for x in prs)
+
+
 def already_fixed(key: str, run=subprocess.run) -> str:
     """Why KEY looks fixed already (a finished Shipwright task with its PR, or commits on origin/main naming it), or "". Looking fixed is a claim to prove, not a result."""
     try:
@@ -149,6 +174,14 @@ def already_fixed(key: str, run=subprocess.run) -> str:
     hits = main_commits(key, run)
     if hits:
         return "origin/main already has commits naming %s: %s" % (key, "; ".join(hits[:3]))
+    try:
+        own = (json.loads((task_dir(key) / "state.json").read_text()).get("pr"),)   # this ticket's own Shipwright PR is not someone else's
+    except (OSError, ValueError, AttributeError):
+        own = ()
+    prs = open_prs(key, run, own=own)
+    if prs:
+        return ("%d open PR(s) already name %s, not merged:\n%s\nProve the fix on that PR's head (item 2: `git -C CLONE fetch origin pull/N/head:pr-N`, then "
+                "`--fix pr-N --repo CLONE`); with several, the most recently updated one first, and say in item 2 why that one" % (len(prs), key, pr_lines(prs)))
     return ""
 
 
@@ -164,6 +197,9 @@ def start(key: str, kind: str = "", force: bool = False, cause_only: bool = Fals
             note = ("%s. Looking fixed is a claim, not a result: started the confirm checklist instead, and the run ends only when it is closed "
                     "(red before the fix, green on it, a verdict). A change the person asked for on that fix, or a fix proven not to work: "
                     "`shipwright step start %s --kind bug --reopen`, as work on the same PR." % (why, key))
+            if "open PR(s)" in why:
+                note += (" These PRs are other people's work in progress: the verdict goes to the person with the PR links, and a PR of this run's own "
+                         "for the same ticket opens only when the person asks for one (`shipwright task pr` refuses until then).")
     if exists(key):
         old = load(key)
         if old.get("kind") == kind and not force:
