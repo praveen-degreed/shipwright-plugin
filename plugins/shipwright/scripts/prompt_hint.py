@@ -81,6 +81,11 @@ def decide(event: dict):
     except Exception:  # noqa: BLE001
         info = {}
     done = {k: i["finished"] for k, i in info.items() if i.get("finished") and str(i.get("next", "")).startswith("finished")}   # the same rule as `shipwright resume`
+    closed = [k for k in saved if k in done and not done[k].get("pr")]
+    if closed:
+        return out("Shipwright closed %s earlier without a code change (for example works as designed): there is no fix to prove. Report that decision from "
+                   "`shipwright resume %s` and its scratchpad. If the person asks for new work on it, start it fresh with the shipwright:ship skill."
+                   % (", ".join(closed), closed[0]))
     over = [k for k in saved if k in done]
     if over:
         return out("Shipwright already finished %s%s. Do not redo it: prove the fix works instead. `shipwright step start %s` starts the confirm checklist (the same command red before the fix and green on it, the fix's tests, a verdict), "

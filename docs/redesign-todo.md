@@ -34,7 +34,7 @@ The steps already exist as skills: `shipwright:browser-verify` (staging reproduc
 - [x] Sign-in probe at the start: a signed-in browser session on staging exists, or the run asks the person once, before any work (done 2026-11-18; `shipwright step probe`; test_a_probe_that_found_staging_blocked_lets_a_run_confirm_the_bug, test_a_ready_probe_records_the_stack_clones)
 - [x] Phase 1 data points P1-P10 for bugs, one schema shared with `surface-map` and `change-proposal.md` (done 2026-11-18; `shipwright step facts`, item 9 waits for it; test_phase_1_lists_every_missing_data_point_and_item_9_waits_for_it, test_phase_1_checks_what_the_agent_names, test_phase_1_stops_on_an_undecided_person_decision. Own schema for now; sharing it with surface-map is left)
 - [x] Prerequisite probe at the start (P7): sign-in, staging, dev keys, local stack, Datadog (done 2026-11-18; staging browser and local stack; dev keys and Datadog reach are not probed yet)
-- [ ] Test baseline on main (P8) for Jest and xUnit, not only pytest (moved to stage 3 with the gates)
+- [x] Test baseline on main (P8) for Jest and xUnit, not only pytest (moved to stage 3 with the gates) (done 2026-11-18; a failing Jest or dotnet gate is rerun on a copy of the base; tests/test_stage3b.py::test_failing_tests_are_read_from_jest_pytest_and_dotnet)
 - [x] Datadog data point: query, environment, window, count, first seen, trace id (done 2026-11-18; `step facts --datadog` with query, env, window, count (or --datadog-none with a reason); trace id optional)
 - [x] Docs this change makes stale (for example fe-workspace `kb/`) go in the same PR (done 2026-11-18; `step facts --docs REPO:PATH` checked on origin/main, or --docs-none)
 - [~] `plan.json` made by the CLI: 9 gates fixed, optional steps added by trigger rules, can grow, cannot shrink (2026-11-18: the plan lives in the checklist and `step list` shows it; a separate plan.json is not built)
@@ -46,11 +46,11 @@ The steps already exist as skills: `shipwright:browser-verify` (staging reproduc
 - [x] Unit tests after the fix: the CLI runs each new test against origin/main's files and refuses a test that passes there (done 2026-11-18; `step done 10 --red-on-main CMD --test PATH`; test_a_test_written_after_the_fix_is_proven_red_on_mains_code, test_a_test_that_passes_on_mains_code_is_refused)
 - [x] Local browser verify is the green proof for a UI fix; "unverified" only when the CLI's own attempt failed, never on a written reason (done 2026-11-18; criteria-check: a UI pass only on localhost or the task's stack; unverified only with browser ready's own blocked result on the task; test_criteria_check_cli_rules)
 - [ ] Test lock (G3): hash the red test (browser script or unit test); a later change to it is refused
-- [ ] Gates judged against the main baseline (G5)
-- [ ] One independent reviewer started by the CLI (G6)
-- [ ] Ask-class stop matches changed paths (G7)
-- [ ] Proof section in the PR body written by the CLI (red on main, green on head, tree hash, gates, reviewer, screenshots, CI, not verified)
-- [ ] Cap of 2 fix rounds applied on the bug path
+- [x] Gates judged against the main baseline (G5) (done 2026-11-18; pytest by export, Jest and dotnet test on the base copy; plus `tests-for-change`: changed code must be run by a test (`task gates --tests`))
+- [x] One independent reviewer started by the CLI (G6) (done 2026-11-18; `shipwright task review-run`; item 13 takes only its stamped review of the current code; test_the_cli_starts_the_reviewer..., test_item_13_takes_only...)
+- [ ] Ask-class stop matches changed paths (G7) (not built in stage 3b)
+- [x] Proof section in the PR body written by the CLI (red on main, green on head, tree hash, gates, reviewer, screenshots, CI, not verified) (done 2026-11-18; evidence block: how the bug was confirmed, the test red on main, green on the fix, steps left out, local browser, covering tests, gates, CI state on item 14)
+- [x] Cap of 2 fix rounds applied on the bug path (done 2026-11-18; an item reopened by code changes more than twice must be blocked --ask stuck; test_after_two_fix_rounds_the_item_is_handed_over)
 - [ ] Rerun on one real ticket
 
 ## Stage 4: trim

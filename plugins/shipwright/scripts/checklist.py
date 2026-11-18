@@ -68,6 +68,7 @@ NOT_A_RED = (124, 126, 127)            # timeout, not executable, not found: the
 DID_NOT_RUN = re.compile(r"No module named '?(pytest|jest|unittest|nose)|can't open file|command not found|No such file or directory: '[^']*(pytest|jest|npm|npx|dotnet)"
                          r"|no tests ran|No tests found|ERROR: file or directory not found|Unknown command|is not recognized as an internal", re.IGNORECASE)
 CLOSED = ("done", "skipped")
+MAX_ROUNDS = 2                         # research 2026-11-18: retries pay off in the first two rounds; after that the run hands over
 ASK_CLASSES = COMMON_ASK + ("duplicate", "stuck")   # the person's decisions (one list with the task) plus duplicate (another PR) and stuck: a real dead end (no access, a service down), with what was tried
 
 
@@ -206,8 +207,8 @@ def already_fixed(key: str, run=subprocess.run) -> str:
         f = resume.finished(key)
     except Exception:  # noqa: BLE001
         f = {}
-    if f:
-        return "Shipwright already finished %s (%s%s)" % (key, f.get("status", "done"), ", " + f["pr"] if f.get("pr") else "")
+    if f and f.get("pr"):                        # finished with no PR (works as designed, nothing to change) has no fix to prove
+        return "Shipwright already finished %s (%s, %s)" % (key, f.get("status", "done"), f["pr"])
     hits = main_commits(key, run)
     if hits:
         return "origin/main already has commits naming %s: %s" % (key, "; ".join(hits[:3]))
@@ -324,7 +325,8 @@ def _brief(e: dict) -> str:
     if k == "commit":
         return "commit %s pushed" % e.get("head", "?")[:9]
     if k == "pr":
-        return e.get("url", "")
+        ci = e.get("ci") or {}
+        return e.get("url", "") + (" (CI: %d passing, %d pending, %d failing)" % (ci.get("passing", 0), ci.get("pending", 0), len(ci.get("failing") or [])) if ci and not ci.get("unknown") else "")
     if k == "clean":
         return "no added line contains %r" % e["pattern"]
     if k == "fix":
@@ -635,7 +637,23 @@ def check_pr(url: str, wt: str, run=subprocess.run) -> dict:
         e["why"] = "the PR head %s is not the worktree HEAD %s: push the reviewed commit" % (str(d.get("headRefOid"))[:9], head[:9])
     else:
         e["ok"] = True
+        ci = ci_state(url, run)
+        e["ci"] = ci
+        if ci.get("failing"):
+            e["ok"], e["why"] = False, ("CI fails on the PR head: %s. Fix it on the same branch (the fix and gate items reopen when the code changes), push, "
+                                        "and record the PR again" % ", ".join(ci["failing"][:5]))
     return e
+
+
+def ci_state(url: str, run=subprocess.run) -> dict:
+    """The repo's own CI on the PR head: {passing: n, pending: n, failing: [names]}. A check still running is not a failure; one that failed is."""
+    try:
+        r = run(["gh", "pr", "checks", url, "--json", "name,bucket"], capture_output=True, text=True, timeout=60)
+        rows = json.loads(r.stdout or "[]") if r.stdout.strip().startswith("[") else []
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {"unknown": True}
+    return {"passing": sum(1 for x in rows if x.get("bucket") == "pass"), "pending": sum(1 for x in rows if x.get("bucket") == "pending"),
+            "failing": [x.get("name", "?") for x in rows if x.get("bucket") == "fail"]}
 
 
 def check_clean(pattern: str, wt: str, run=subprocess.run) -> dict:
@@ -845,6 +863,7 @@ def refresh(key: str, s: dict, run=subprocess.run) -> list:
         if it["status"] != "done" or not spec(s, it["id"]).get("fresh"):
             continue
         if it.get("fingerprint") and it["fingerprint"] != now:
+            it["rounds"] = it.get("rounds", 0) + 1         # a fix round: the code changed after this item was proven
             it.setdefault("previous", []).append({"closed": it.get("closed"), "evidence": it["evidence"]})
             it["evidence"], it["status"], it["fingerprint"] = [], "open", ""
             reopened.append(it["id"])
@@ -908,6 +927,10 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
     if cur["status"] == "blocked":
         raise StepError("item %d is blocked (%s); it cannot be closed" % (n, cur.get("reason", "")))
     sp = spec(s, n)
+    if cur.get("rounds", 0) > MAX_ROUNDS:
+        raise StepError("item %d was reopened %d times by code changes (the cap is %d fix rounds): stop changing it; block it with "
+                        "`shipwright step block %d --ask stuck --reason TEXT` naming what still fails, what was tried and the next step for a person"
+                        % (n, cur["rounds"], MAX_ROUNDS, n))
     if sp.get("needs_phase1") and not s.get("phase1"):
         raise StepError("record the data points first: `shipwright step facts --repo NAME --proof AC1=browser-local|unit|api-local|eval|none "
                         "--datadog \"query=...; env=...; window=...; count=N\" | --datadog-none TEXT --docs REPO:PATH | --docs-none TEXT` "
@@ -929,6 +952,18 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
                 why = off_main(e, run)
                 if why:
                     e["ok"], e["why"] = False, why
+    if sp.get("cli_review"):                      # G6: the review the CLI started, of the code as it is now; never one written by hand
+        now = fingerprint(worktree(s), run) if worktree(s) else ""
+        for e in new:
+            if e["kind"] == "file" and e.get("ok"):
+                head = Path(e["path"]).read_text(errors="replace").splitlines()[:1]
+                m = re.match(r"<!-- shipwright:review tree=(\w*) verdict=(\w+) -->", head[0] if head else "")
+                if not m:
+                    e["ok"], e["why"] = False, "not a review the CLI started: run `shipwright task review-run` in the worktree (it writes .shipwright/review.md)"
+                elif now and m.group(1) != now:
+                    e["ok"], e["why"] = False, "the review is of older code (the worktree changed since): run `shipwright task review-run` again"
+                elif m.group(2) != "pass":
+                    e["ok"], e["why"] = False, "the reviewer's verdict is findings: fix what holds, commit, run `shipwright task review-run` again"
     if cur.get("needs_browser"):                 # the cause is in front-end code and staging is ready: only the browser confirms it
         for e in new:
             if e["kind"] == "run" and e.get("ok"):
@@ -1232,6 +1267,41 @@ def facts(key: str, s: dict, a: list, run=subprocess.run) -> str:
     if p1.get("P7_gap"):
         out.append("  gap: " + p1["P7_gap"])
     return "\n".join(out)
+
+
+def proof_lines(key: str) -> list:
+    """The bug's proof for the PR body, read from the evidence the CLI checked: how the bug was confirmed, the test red on main's code, the same
+    commands green on the fix, and which steps this ticket's plan left out and why. Nothing here comes from the agent's own words."""
+    if not exists(key):
+        return []
+    s = load(key)
+    if s.get("kind") != "bug":
+        return []
+    ok = lambda n: [e for e in item(s, n)["evidence"] if e.get("ok")]  # noqa: E731
+    lines = ["", "**How the bug was confirmed (before the fix)**"]
+    three = item(s, 3)
+    if three["status"] == "skipped":
+        lines.append("- not reproduced: %s" % three.get("reason", ""))
+    for e in ok(3):
+        if e["kind"] == "repro":
+            lines.append("- seen in a browser on %s: %d screenshot(s) (sha256 %s)" % (e.get("env"), len(e.get("screenshots") or {}),
+                                                                                 ", ".join(h[:12] for h in (e.get("screenshots") or {}).values())))
+        else:
+            lines.append("- `%s` failed with %r%s" % (" ".join(e["cmd"].split())[:160], (e.get("symptom") or "")[:80], " (a read of main, not a run)" if e.get("static") else ""))
+    if s.get("cause_layer"):
+        lines.append("- cause in %s code (item 5 cites %s)" % ("front-end" if s["cause_layer"] == "ui" else "back-end",
+                                                             ", ".join("%s:%s" % (e["path"], e["line"]) for e in ok(5) if e["kind"] == "cite")[:200]))
+    tens = ok(10)
+    if tens:
+        lines += ["", "**The bug's test**"] + ["- `%s` fails %s with %r" % (" ".join(e["cmd"].split())[:160], "on a copy of main's code" if e.get("red_on_main") else "before the fix",
+                                                                         (e.get("symptom") or "")[:80]) for e in tens]
+    elevens = ok(11)
+    if elevens:
+        lines += ["", "**Green on the fix**"] + ["- `%s` passes%s" % (" ".join(e["cmd"].split())[:160], " (tree %s)" % e["fingerprint"][:12] if e.get("fingerprint") else "") for e in elevens]
+    planned = [it for it in s["items"] if it.get("plan")]
+    if planned:
+        lines += ["", "**Left out by this ticket's plan**"] + ["- item %d %s: %s" % (it["id"], it["title"], it.get("reason", "").replace("not needed for this ticket: ", "")) for it in planned]
+    return lines
 
 
 def need(key: str, s: dict, n: int, reason: str) -> str:

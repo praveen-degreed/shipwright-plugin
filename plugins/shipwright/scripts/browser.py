@@ -78,15 +78,27 @@ def open_session(session: str, url: str, run=subprocess.run, headed: bool = Fals
     return pw(session, args, run)
 
 
+def state_file(session: str) -> Path:
+    """The saved sign-in (cookies and storage) of a session: a site's session cookies do not survive closing the browser, so `--done` saves them here."""
+    return profile_dir(session) / "signin.json"
+
+
 def current_url(session: str, run=subprocess.run) -> str:
     out = (pw(session, ["--raw", "eval", "() => location.href"], run, timeout=30).stdout or "").strip().splitlines()
     return out[-1].strip().strip('"') if out else ""
 
 
-def check_one(url: str, session: str, run=subprocess.run) -> tuple:
-    """(signed_in, text) for one origin: open /me and see where it lands; only a /account/login URL means signed out. Never signs in, never types."""
+def check_one(url: str, session: str, run=subprocess.run, live: bool = False) -> tuple:
+    """(signed_in, text) for one origin: open /me and see where it lands; only a /account/login URL means signed out. Never signs in, never types.
+    `live`: look in the browser that is already open (the window the person signed in to) instead of opening a fresh one."""
     try:
-        open_session(session, url + "/me", run)
+        if live:
+            pw(session, ["goto", url + "/me"], run)
+        else:
+            open_session(session, "about:blank", run)
+            if state_file(session).is_file():
+                pw(session, ["state-load", str(state_file(session))], run, timeout=30)
+            pw(session, ["goto", url + "/me"], run)
         landed = current_url(session, run)
     except (OSError, subprocess.SubprocessError) as e:
         return False, "ENV: could not run %s (%s): install it (`npm i -g @playwright/cli`), or record every browser criterion unverified" % (CLI, type(e).__name__)
@@ -108,9 +120,10 @@ def login(url: str, session: str, done: bool = False, run=subprocess.run) -> dic
             return {"ok": True, "text": ("opened %s/account/login in a visible window (session %s).\nSign in there as the staging TEST user, never a real person's account. "
                                          "The plugin types nothing and stores no password.\nWhen the page shows you signed in, run: shipwright browser login --done --host %s"
                                          % (url, session, url))}
-        ok, text = check_one(url, session, run)
+        ok, text = check_one(url, session, run, live=True)      # the window the person signed in to: closing it first would drop session cookies
         if not ok:
             return {"ok": False, "text": text}
+        pw(session, ["state-save", str(state_file(session))], run, timeout=30)
         pw(session, ["close"], run, timeout=60)
         n = lock(session)
         return {"ok": True, "text": "%s\nsaved in the session's profile (%d file(s) locked to your user). It lasts until the site expires the session; run `shipwright browser login` again then."

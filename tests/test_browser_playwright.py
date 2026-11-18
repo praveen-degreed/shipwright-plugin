@@ -80,3 +80,22 @@ def test_browser_ready_records_its_own_result_on_the_task(tmp_path):
     assert not sw.record_browser_ready(res, find=lambda cwd: (tmp_path, None))
     assert sw._local_env({}, "https://localhost:44330/x") and not sw._local_env({}, "https://staging.degreed.com")
     assert sw._local_env({"stack": {"url": "https://dg.stack.local:5001"}}, "https://dg.stack.local:5001/me")
+
+
+def test_done_reads_the_live_window_and_saves_its_sign_in_before_closing(monkeypatch):
+    """Degreed's sign-in cookie lasts for the browser session: closing the window first (the first version did) lost it."""
+    monkeypatch.setattr(sw, "list_profiles", lambda: [{"name": "p", "url": "https://staging.degreed.com", "session": "stg", "default": True}])
+    run = Fake()
+    assert sw.browser_login(done=True, run=run)["ok"]
+    verbs = [c[2] for c in run.calls if len(c) > 2 and not c[2].startswith("--")]
+    assert "open" not in verbs and verbs.index("state-save") < verbs.index("close")
+    assert str(browser.state_file("stg")) in next(c for c in run.calls if "state-save" in c)
+
+
+def test_a_fresh_check_loads_the_saved_sign_in(monkeypatch):
+    browser.state_file("stg").parent.mkdir(parents=True, exist_ok=True)
+    browser.state_file("stg").write_text("{}")
+    run = Fake()
+    ok, _ = browser.check_one("https://staging.degreed.com", "stg", run)
+    order = [c[2] for c in run.calls if len(c) > 2 and c[2] in ("open", "state-load", "goto")]
+    assert ok and order == ["open", "state-load", "goto"]
