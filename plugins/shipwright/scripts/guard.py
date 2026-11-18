@@ -29,7 +29,14 @@ SECRET_PATH = re.compile(
     re.IGNORECASE,
 )
 GIT_INTERNALS = re.compile(r"(^|/)\.git(/|$)")
-STATE_FILE = re.compile(r"(^|/)\.shipwright/task\.json$")
+# Shipwright's own records: the evidence a step closed on. Only the CLI writes them (audit 2026-11-18, defect 2: the guard covered task.json alone,
+# so the checklist that holds the evidence could be edited by hand). The scratchpad and handoff stay writable: the agent adds what the CLI cannot know.
+def state_file() -> re.Pattern:
+    """The records pattern, read at call time: SHIPWRIGHT_HOME may be set for this run."""
+    homes = "|".join(re.escape(h.rstrip("/")) for h in {os.path.expanduser("~/.shipwright"), os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")})
+    return re.compile(r"(^|/)\.shipwright/(task|base|stack)\.json$|(?:(^|/)\.shipwright|^(?:%s))/(tasks/[^/\s]+/(checklist[^/\s]*|state)\.json|telemetry/[^/\s]+\.jsonl)$" % homes)
+STATE_WORDS = re.compile(r"\b(task|checklist[\w.-]*|state)\.json|events-[\w-]+\.jsonl")
+CODE_WRITES = re.compile(r"write_text|\.write\(|json\.dump\b|writeFileSync|writeFile\b|open\s+\S+\s+(w|a|r\+|wb|ab)\b|os\.replace|shutil\.(copy|move)|unlink|os\.remove")
 PROTECTED = re.compile(r"^(main|master|develop|release/.+)$")
 SECRETISH_VAR = re.compile(r"(TOKEN|SECRET|PASSW(OR)?D|API_?KEY|CREDENTIAL|PRIVATE_?KEY|ACCESS_?KEY)", re.IGNORECASE)
 SECRET_VAR_USE = re.compile(r"\$\{?\w*(TOKEN|SECRET|PASSW(OR)?D|API_?KEY|CREDENTIAL)\w*\}?", re.IGNORECASE)
@@ -449,6 +456,8 @@ def check_code(code: str):
         return "secret files must not be read or sent"
     if re.search(r"(environ|getenv|process\.env)\W+\w*(TOKEN|SECRET|PASSWORD|API_?KEY)", flat, re.IGNORECASE):
         return "secret environment variables must not be read or printed"
+    if STATE_WORDS.search(flat) and CODE_WRITES.search(flat):
+        return "Shipwright's records (task, checklist and state files, telemetry) are written by the shipwright CLI only, never by inline code"
     return None
 
 
@@ -460,12 +469,12 @@ def writes_state(words: list):
             target = words[k + 1]
         elif w.startswith(">"):
             target = w.lstrip(">")
-        if target and STATE_FILE.search(target):
+        if target and state_file().search(target):
             return True
     cmd = os.path.basename(words[0]) if words else ""
     in_place = any(a == "--in-place" or a.startswith("--in-place=") or (a.startswith("-") and not a.startswith("--") and "i" in a[1:]) for a in words[1:])
     if cmd in ("cp", "mv", "rm", "tee", "dd", "ln", "install", "truncate", "touch") or cmd in ("sed", "perl") and in_place:
-        return any(STATE_FILE.search(w.split("=", 1)[-1]) for w in words[1:])
+        return any(state_file().search(w.split("=", 1)[-1]) for w in words[1:])
     return False
 
 
@@ -486,7 +495,7 @@ def check_segment(seg: str, cwd: str, depth: int):
     if not words:
         return None
     if writes_state(words):
-        return "the task state is written by `shipwright task` only, never by hand"
+        return "Shipwright's records (task, checklist and state files, telemetry) are written by the shipwright CLI only, never by hand"
     words, env_dump = unwrap(words)
     if env_dump:
         return "dumping the environment would show tokens"
@@ -600,8 +609,8 @@ def decide(event: dict) -> str | None:
         return f"{norm} looks like a secret file"
     if tool != "Read" and GIT_INTERNALS.search(norm):
         return "git internals must not be edited"
-    if tool != "Read" and STATE_FILE.search(norm):
-        return "the task state is written by `shipwright task` only, never by hand"
+    if tool != "Read" and state_file().search(norm):
+        return "Shipwright's records (task, checklist and state files, telemetry) are written by the shipwright CLI only, never by hand"
     return None
 
 
@@ -611,6 +620,14 @@ def main() -> int:
     except (ValueError, OSError):
         return 0  # not our input: never block on a parse problem
     why = decide(event)
+    try:
+        import telemetry
+        if event.get("tool_name") in ("Agent", "Task"):
+            telemetry.emit("subagent_start", type=((event.get("tool_input") or {}).get("subagent_type") or "general-purpose"))
+        if why:
+            telemetry.emit("guard_denied", tool=event.get("tool_name", ""), reason=why[:80])
+    except Exception:  # noqa: BLE001
+        pass
     if not why:
         try:                                                  # a corrupt task.json must not silently switch the task's rules off
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

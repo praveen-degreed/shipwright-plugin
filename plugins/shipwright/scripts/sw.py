@@ -5,6 +5,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
     shipwright triage start --text FILE [--type Bug] [--key NEW-1]   the same from a pasted report (redacted; a NEW-n key when none is given)
     shipwright step [start KEY|list|done N|verify|skip N|block N] ...   the guided checklist: one item at a time, each closed on evidence the code checks
+    shipwright telemetry [KEY] [--month YYYY-MM] [--json]      what runs cost and where they stalled (steps, rejections, gates, denials, subagents, tokens)
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright worktree new KEY --repo NAME | list | clean [--yes]   a worktree from the latest main for the work, and removing the finished ones (merged PR, no changes)
@@ -52,6 +53,7 @@ from checks import (_safe_rel, _check_ref, lint_report, KINDS, PLAYBOOK_LISTS, l
 import capabilities  # noqa: E402
 import integrity  # noqa: E402
 import redact  # noqa: E402
+import telemetry  # noqa: E402
 from capabilities import repo_review_skills, review_skills_config, review_skills_set  # noqa: E402,F401
 from profiles import (ProfileError, _profiles_path, _read_profiles, _write_profiles, add_profile, list_profiles, use_profile, remove_profile)  # noqa: E402,F401
 
@@ -1023,6 +1025,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             raise ValueError("fix-round needs --issue TEXT")
         n = ts.next_fix_round(t, issue)
         ts.save(root, t)
+        telemetry.emit("fix_round", key=t.get("ticket"), round=n or 0, escalated=n is None)
         if n is None:
             print("ESCALATE: %r has used all %d fix rounds. Record `shipwright task need-human --class stuck ...`, write what you tried and your best next step into the handoff, finish every independent part, then stop." % (issue, ts.MAX_FIX_ROUNDS), file=sys.stderr)
             return 3
@@ -1205,6 +1208,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
                 if bl:
                     t["gates"][name]["baseline"] = bl
             bl = t["gates"][name].get("baseline")
+            telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, baseline=bool(bl and bl.get("ok")), **{"pass": ts.gate_ok(t["gates"][name])})
             if r.returncode == 0:
                 print("%s: pass" % name)
             elif bl and bl["ok"]:
@@ -1216,6 +1220,10 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
         print(_integrity_gate(root, t, base))
         if "integrity" not in t.get("required_gates", []):
             t["required_gates"] = sorted(set(t.get("required_gates", [])) | {"integrity"})
+        # the exit code is the verdict: a step that closes on `--run "shipwright task gates" --expect pass` must not close on a red gate (audit 2026-11-18, defect 1)
+        gates_failed = [g for g in t.get("required_gates", []) if not ts.gate_ok((t.get("gates") or {}).get(g))]
+        if gates_failed:
+            print("gates failed: %s" % ", ".join(gates_failed), file=sys.stderr)
     elif sub == "integrity":
         findings = integrity.check(root, "origin/%s" % ((playbook_for(root) or {}).get("base_branch") or "main"))
         if "--allow-weaker-tests" in a:
@@ -1244,7 +1252,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
         q, chose = _arg(a, "--question"), _arg(a, "--chose")
         if not q or not chose:
             raise ValueError("default needs --question TEXT --chose TEXT (what nobody could be asked, and what was assumed); add --changes-scope when the choice adds or drops a repo, a layer or part of the fix")
-        cls, evidence, reversible = _arg(a, "--class", "other"), (_arg(a, "--evidence", "") or "").strip(), _arg(a, "--reversible", "")
+        cls, evidence, reversible = ts.ask_class(_arg(a, "--class", "other")), (_arg(a, "--evidence", "") or "").strip(), _arg(a, "--reversible", "")
         if cls not in ts.DECISION_CLASSES:
             raise ValueError("--class is one of: %s" % ", ".join(ts.DECISION_CLASSES))
         if reversible not in ("", "yes", "no"):
@@ -1276,7 +1284,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             entry.update({"status": "answered", "answer": text, "answered_at": int(time.time())})
             print("need-human %d answered; apply it and check that the default you took still holds" % n)
         else:
-            cls, q, dflt, evidence = _arg(a, "--class"), _arg(a, "--question"), _arg(a, "--default"), (_arg(a, "--evidence", "") or "").strip()
+            cls, q, dflt, evidence = ts.ask_class(_arg(a, "--class")), _arg(a, "--question"), _arg(a, "--default"), (_arg(a, "--evidence", "") or "").strip()
             if cls not in ts.NEED_CLASSES:
                 raise ValueError("--class is one of: %s (stuck = the fix rounds are used up; access-unrecoverable only when no route around the access exists)" % ", ".join(ts.NEED_CLASSES))
             if not q or not dflt or not evidence:
@@ -1331,7 +1339,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
         print("  next: " + nxt)
     for x in left:
         print("  - " + x)
-    return 0
+    return 1 if sub == "gates" and gates_failed else 0
 
 
 def changed_ui_files(t: dict, root, run=subprocess.run) -> list:
@@ -2390,6 +2398,8 @@ def main(argv: list) -> int:
         if a[:1] == ["step"]:
             import checklist
             return checklist.main(a[1:])
+        if a[:1] == ["telemetry"]:
+            return telemetry.main(a[1:])
         if a[:1] == ["resume"]:
             import resume
             return resume.main(a[1:])

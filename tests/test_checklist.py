@@ -276,9 +276,9 @@ def test_an_undecided_ask_class_fix_blocks_any_item_and_stops_the_run(repo, tmp_
     assert "one of: auth" in capsys.readouterr().err
     assert step("block", "9", "PD-1", "--ask", "personal-data", "--reason", "The fix deletes personal data; options A or B; default A.") == 0
     it = state()["items"][8]
-    assert it["status"] == "blocked" and it["ask"] == "personal-data" and it["reason"].startswith("needs a person (personal-data)")
+    assert it["status"] == "blocked" and it["ask"] == "privacy" and it["reason"].startswith("needs a person (privacy)")
     assert cl.is_blocked("PD-1")
-    assert "needs a person (personal-data)" in (cl.task_dir("PD-1") / "scratchpad.md").read_text()
+    assert "needs a person (privacy)" in (cl.task_dir("PD-1") / "scratchpad.md").read_text()
 
 
 def test_a_static_loop_is_recorded_as_static_and_the_bugs_test_must_execute(repo, tmp_path):
@@ -310,7 +310,7 @@ def test_resume_follows_the_checklist_not_an_older_next_line(repo, tmp_path):
     assert "next: checklist item 3 (A command that goes red on this bug)" in out and "checklist: 2/15 closed" in out
     close_until(9, repo, tmp_path)
     step("block", "9", "PD-1", "--ask", "personal-data", "--reason", "The fix deletes personal data and nobody has decided.")
-    assert "is blocked: needs a person (personal-data)" in resume.render_one(resume.describe("PD-1"))
+    assert "is blocked: needs a person (privacy)" in resume.render_one(resume.describe("PD-1"))
 
 
 def test_a_person_decision_unblocks_an_item_and_a_stale_claims_report_is_refused(repo, tmp_path):

@@ -166,7 +166,7 @@ def write_snapshot(root, t: dict) -> None:
 
 
 # Decisions the person keeps: hard to undo, or something the code cannot make safe. Everything else is resolved by looking, then by a recorded default.
-ASK_CLASSES = ("auth", "schema", "prompts", "privacy", "prod", "deploy", "merge", "product")
+from common import ASK_CLASSES, ask_class  # noqa: E402,F401  (one list for the checklist and the task)
 DECISION_CLASSES = ASK_CLASSES + ("other",)
 NEED_CLASSES = ASK_CLASSES + ("stuck", "access-unrecoverable")
 # Words that mark a question as belonging to an ask-class. A default for such a question cannot skip the evidence rule by leaving the class out.

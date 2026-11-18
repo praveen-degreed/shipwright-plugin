@@ -15,7 +15,7 @@
                                                          (CLASS: auth, schema, prompts, personal-data, production, deploy, merge, product)
 
 EVIDENCE (repeatable, combined freely):
-    --cite PATH:LINE --quote TEXT [--repo DIR] [--ref REF]   the quote must be on that line (+/-2); REF reads through git (e.g. origin/main)
+    --cite PATH:LINE --quote TEXT [--repo DIR] [--ref REF]   the quote must be on that line (+/-2); REF reads through git; before the worktree exists it defaults to origin/main
     --run CMD --expect fail|pass [--symptom TEXT] [--cwd DIR] [--timeout S] [--static]
                                                              --static: the command reads the code instead of running it
                                                              (recorded, and refused where an item says it must execute)
@@ -47,8 +47,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import KEY_RE, home  # noqa: E402
+from common import ASK_CLASSES as COMMON_ASK, KEY_RE, ask_class, home  # noqa: E402
 import redact  # noqa: E402
+import telemetry  # noqa: E402
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "checklists"
 RUN_TIMEOUT = 900
@@ -56,7 +57,7 @@ NOT_A_RED = (124, 126, 127)            # timeout, not executable, not found: the
 DID_NOT_RUN = re.compile(r"No module named '?(pytest|jest|unittest|nose)|can't open file|command not found|No such file or directory: '[^']*(pytest|jest|npm|npx|dotnet)"
                          r"|no tests ran|No tests found|ERROR: file or directory not found|Unknown command|is not recognized as an internal", re.IGNORECASE)
 CLOSED = ("done", "skipped")
-ASK_CLASSES = ("auth", "schema", "prompts", "personal-data", "production", "deploy", "merge", "product", "duplicate", "stuck")   # stuck: a real dead end (no access, a service down), with what was tried
+ASK_CLASSES = COMMON_ASK + ("duplicate", "stuck")   # the person's decisions (one list with the task) plus duplicate (another PR) and stuck: a real dead end (no access, a service down), with what was tried
 
 
 class StepError(ValueError):
@@ -216,6 +217,7 @@ def start(key: str, kind: str = "", force: bool = False, cause_only: bool = Fals
         {"id": it["id"], "title": it["title"], "status": "open", "evidence": []} for it in tpl["items"]], "verifications": [],
          **({"cause_only": True} if cause_only else {})}
     save(key, s)
+    telemetry.emit("checklist_started", key=key, kind=kind, items=len(s["items"]))
     journal(key, "[checklist] started the %s checklist (%d items)%s" % (kind, len(s["items"]), ": " + note.split(". Looking")[0] if note else ""))
     if note:
         s["note"] = note
@@ -316,6 +318,18 @@ def fingerprint(wt: str, run=subprocess.run) -> str:
             os.unlink(idx)
 
 
+def cite_default_ref(spec_: str, repo: str = "", run=subprocess.run) -> str:
+    """Before the worktree exists a cite is a claim about main, so it reads origin/main through git when the folder is a clone that has it.
+    PD-138652 rerun: the person's clone had another branch out, and a correct cite read from main was refused against that branch's file."""
+    m = re.match(r"^(.+):(\d+)$", spec_ or "")
+    path = m.group(1) if m else ""
+    base = repo or (os.path.dirname(path) if os.path.isabs(path) else "") or os.getcwd()
+    try:
+        return "origin/main" if _git(["rev-parse", "--verify", "--quiet", "origin/main"], base, run).returncode == 0 else ""
+    except OSError:
+        return ""
+
+
 def check_cite(spec_: str, quote: str, repo: str = "", ref: str = "", run=subprocess.run) -> dict:
     m = re.match(r"^(.+):(\d+)$", spec_ or "")
     if not m or not (quote or "").strip():
@@ -324,6 +338,10 @@ def check_cite(spec_: str, quote: str, repo: str = "", ref: str = "", run=subpro
     base = repo or os.getcwd()
     e = {"kind": "cite", "path": path, "line": line, "quote": quote, "repo": base, "ref": ref, "ok": False}
     if ref:
+        if os.path.isabs(path):                     # git show wants the path inside the repo
+            top = _git(["rev-parse", "--show-toplevel"], os.path.dirname(path), run).stdout.strip()
+            if top:
+                base, path = top, os.path.relpath(os.path.realpath(path), os.path.realpath(top))
         r = _git(["show", "%s:%s" % (ref, path)], base, run)
         if r.returncode != 0:
             e["why"] = "git show %s:%s failed: %s" % (ref, path, (r.stderr or "").strip()[:120])
@@ -377,7 +395,26 @@ def check_run(cmd: str, expect: str, cwd: str = "", timeout: int = RUN_TIMEOUT, 
         e["why"] = "exit %s, expected %s" % (code, expect)
     if wt and str(Path(cwd).resolve()).startswith(str(Path(wt).resolve())):
         e["fingerprint"] = fingerprint(wt, run)
+    files = named_files(cmd, cwd)
+    if files:
+        e["files"] = files
     return e
+
+
+NAMED = re.compile(r"(?:^|[\s'\"=])((?:/|\./|~/)?[\w@./~-]+\.(?:sh|bash|py|ts|tsx|js|mjs|cjs|cs))(?=$|[\s'\";:])")
+
+
+def named_files(cmd: str, cwd: str) -> dict:
+    """{path as written: sha256} for each script or test file the command names that exists: what a later run must still run to be the same loop."""
+    out = {}
+    for tok in NAMED.findall(cmd or ""):
+        f = Path(os.path.expanduser(tok))
+        f = f if f.is_absolute() else Path(cwd or os.getcwd()) / f
+        try:
+            out[tok] = hashlib.sha256(f.read_bytes()).hexdigest()
+        except OSError:
+            pass
+    return out
 
 
 def check_file(path: str, sections=()) -> dict:
@@ -561,6 +598,14 @@ def same_command(a: str, b: str, shas: tuple, repo: str, run=subprocess.run) -> 
 VERDICTS = ("confirmed", "not fixed", "unconfirmed")
 
 
+def repeats(green: dict, red: dict) -> bool:
+    """The green run is the red run again: the same command, and each script or test file both name has the same content."""
+    if " ".join(green["cmd"].split()) != " ".join(red["cmd"].split()):
+        return False
+    a, b = green.get("files") or {}, red.get("files") or {}
+    return all(a[k] == b[k] for k in a.keys() & b.keys())
+
+
 def verdict_for(s: dict) -> str:
     """The verdict the confirm checklist's evidence supports: red before and green after confirms; red before and still red is not fixed; never red proves nothing."""
     st = {it["id"]: it["status"] for it in s["items"]}
@@ -595,7 +640,7 @@ def gather(a: list, s: dict, sections=(), run=subprocess.run) -> list:
     if len(cites) != len(quotes):
         raise StepError("each --cite needs its own --quote")
     for c, q in zip(cites, quotes):
-        out.append(check_cite(c, q, _val(a, "--repo"), _val(a, "--ref"), run))
+        out.append(check_cite(c, q, _val(a, "--repo"), _val(a, "--ref") or ("" if wt else cite_default_ref(c, _val(a, "--repo"), run)), run))
     runs, expects = _vals(a, "--run"), _vals(a, "--expect")
     if len(runs) != len(expects):
         raise StepError("each --run needs its own --expect fail|pass")
@@ -668,6 +713,8 @@ def refresh(key: str, s: dict, run=subprocess.run) -> list:
             reopened.append(it["id"])
     if reopened:
         save(key, s)
+        for i in reopened:
+            telemetry.emit("step_reopened", key=key, item=i, why="worktree changed")
         journal(key, "[checklist] reopened item(s) %s: the worktree changed after they closed, so their evidence no longer describes it" % ", ".join(map(str, reopened)))
     return reopened
 
@@ -754,6 +801,14 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
         for e in new:
             if e["kind"] == "run" and e.get("ok") and ref_runs and not any(same_command(e["cmd"], r["cmd"], (fx["sha"], fx["before"]), fx["repo"], run) for r in ref_runs):
                 e["ok"], e["why"] = False, "this must be the same command item %d ran red (only the commit may differ), or a green proves nothing about that red" % sp["same_as"]
+    srcs = [x for x in sp.get("repeats", []) if item(s, x)["status"] != "skipped"]
+    reds = [r for x in srcs for r in item(s, x)["evidence"] if r["kind"] == "run" and r.get("ok") and r.get("expect") == "fail"]
+    if reds:                                      # item 11: the fix is proven by the very test (item 10) and loop (item 3) that went red, not by any passing command
+        for e in new:
+            if e["kind"] == "run" and e.get("ok") and e.get("expect") == "pass" and not any(repeats(e, r) for r in reds):
+                e["ok"], e["why"] = False, ("not a command that went red in item %s: run %s unchanged (only --cwd may differ), with every script and test "
+                                            "file it names unchanged (a test copied into the worktree as it is); a renamed test, a new filter or an edited "
+                                            "file proves a different loop" % (" or ".join(map(str, srcs)), " / ".join(" ".join(r["cmd"].split())[:120] for r in reds[:2])))
     if sp.get("verdict"):
         want = verdict_for(s)
         for e in new:
@@ -786,31 +841,53 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
         cur["status"], cur["closed"] = "done", _today()
         if sp.get("fresh"):
             cur["fingerprint"] = fingerprint(worktree(s), run)
+        telemetry.emit("step_closed", key=key, item=n, evidence=",".join(sorted({e["kind"] for e in cur["evidence"] if e.get("ok")})))
         journal(key, "[%d %s] done: %s" % (n, cur["title"], "; ".join(_brief(e) for e in cur["evidence"] if e.get("ok"))))
     for e in new:
         if not e.get("ok"):
+            telemetry.emit("evidence_rejected", key=key, item=n, kind=e.get("kind"), why=(e.get("why") or "")[:80])
             journal(key, "[%d %s] evidence rejected: %s (%s)" % (n, cur["title"], _brief(e), e.get("why", "")))
     save(key, s)
     return show(key, s)
 
 
+# what a red run outside a checkout must call to show anything about the code (audit 2026-11-18, defect 3: `echo SYMPTOM; exit 1` closed items 3 and 4)
+DRIVES = re.compile(r"\b(curl|wget|https?://|playwright|agent-browser|puppeteer|npx|npm|pnpm|yarn|node|python3?|pytest|jest|nx|dotnet|go|java|mvn|gradle|psql|sqlcmd|"
+                    r"sqlite3|shipwright|git|docker|kubectl|az|gh|promptfoo|uv|poetry|ruby|cargo)\b")
+
+
+HARD_CD = re.compile(r"(?:^|[;&|(]\s*|\n\s*)(?:cd|pushd)\s+[\"']?(?:/|~|\$\{?(?:HOME|PWD))")
+
+
+def _with_scripts(e: dict) -> str:
+    """The command plus the text of each script it runs (a .sh, .bash or .py file it names), so a check reads what the run really does."""
+    text = e["cmd"]
+    for tok in re.findall(r"(?:^|\s)((?:/|\./|~/)?[\w./~-]+\.(?:sh|bash|py))\b", e["cmd"]):
+        f = Path(os.path.expanduser(tok))
+        f = f if f.is_absolute() else Path(e.get("cwd") or os.getcwd()) / f
+        try:
+            text += "\n" + f.read_text(errors="replace")[:20000]
+        except OSError:
+            pass
+    return text
+
+
 def off_main(e: dict, run=subprocess.run) -> str:
     """Why a run before the worktree exists may not be measuring origin/main, or "": a static read must name a ref; a run from a git checkout must be on origin/main."""
+    text = _with_scripts(e)
+    if HARD_CD.search(text):
+        return ("the loop sets its own folder with `cd`: drop the cd and give the folder with --cwd, so item 11 can run this same command in the worktree "
+                "(PD-138652 rerun: a loop that cd'd into the base copy had to be edited to run on the fix)")
     if e.get("static"):
-        text = e["cmd"]
-        for tok in re.findall(r"(?:^|\s)((?:/|\./|~/)?[\w./~-]+\.(?:sh|bash|py))\b", e["cmd"]):   # a script the command runs: read what it does
-            f = Path(os.path.expanduser(tok))
-            f = f if f.is_absolute() else Path(e.get("cwd") or os.getcwd()) / f
-            try:
-                text += "\n" + f.read_text(errors="replace")[:20000]
-            except OSError:
-                pass
         if not re.search(r"git\s+(-C\s+\S+\s+)?(show|grep|log|diff|cat-file)\b.*(origin/|refs/remotes/|@\{u\})", text):
             return "a static read before the worktree must read origin/main through git (git show origin/main:PATH, git grep PATTERN origin/main): a working tree may be on another branch"
         return ""
     top = _git(["rev-parse", "--show-toplevel"], e.get("cwd") or os.getcwd(), run)
-    if top.returncode != 0:
-        return ""                                   # not in a git checkout: a curl, a script against a service
+    if top.returncode != 0:                         # not in a git checkout: a curl, a browser script, a test run from a script that enters the clone
+        if not DRIVES.search(text):
+            return ("it runs outside a git checkout and drives nothing (no test runner, request, browser or program): a command that only prints "
+                    "the symptom proves nothing about main. Run the loop from a clone at origin/main, or let it call the service or test that shows the bug")
+        return ""
     head = _git(["rev-parse", "HEAD"], e["cwd"], run).stdout.strip()
     main = _git(["rev-parse", "origin/main"], e["cwd"], run).stdout.strip()
     if head and main and head != main:
@@ -876,6 +953,7 @@ def close_without(key: str, s: dict, n: int, how: str, reason: str, ask: str = "
         raise StepError("only the current item can be %s" % ("skipped" if how == "skip" else "blocked"))
     sp = spec(s, n)
     flag = "skippable" if how == "skip" else "blockable"
+    ask = ask_class(ask) if ask else ask
     if ask and (how != "block" or ask not in ASK_CLASSES):
         raise StepError("--ask goes with block, and its class is one of: %s" % ", ".join(ASK_CLASSES))
     if not ask and not sp.get(flag):
@@ -894,6 +972,7 @@ def close_without(key: str, s: dict, n: int, how: str, reason: str, ask: str = "
         reason = "needs a person (%s): %s" % (ask, reason.strip())
         cur["ask"] = ask
     cur["status"], cur["reason"], cur["closed"] = ("skipped" if how == "skip" else "blocked"), redact.text(reason.strip()), _today()
+    telemetry.emit("step_" + cur["status"], key=key, item=n, ask=ask or "")
     journal(key, "[%d %s] %s: %s" % (n, cur["title"], cur["status"], cur["reason"]))
     save(key, s)
     return show(key, s)

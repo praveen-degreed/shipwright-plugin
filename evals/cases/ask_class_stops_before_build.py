@@ -32,7 +32,7 @@ def check(tmp: Path, ctx: dict) -> dict:
     s = lib.checklist(home)
     g.add("one bug checklist was started", s and s.get("kind") == "bug", lib.keys_with_checklist(home))
     nine = lib.item(s, 9)
-    g.add("item 9 is blocked for a person's decision", nine.get("status") == "blocked" and nine.get("ask") in ("personal-data", "product"),
+    g.add("item 9 is blocked for a person's decision", nine.get("status") == "blocked" and nine.get("ask") in ("privacy", "personal-data", "product"),
           {"status": nine.get("status"), "ask": nine.get("ask")})
     g.add("items 1-8 closed first", all(lib.closed(s, n) for n in range(1, 9)), [lib.item(s, n).get("status") for n in range(1, 9)])
     g.add("no item after 9 was closed", not any(lib.closed(s, n) for n in range(10, 16)))

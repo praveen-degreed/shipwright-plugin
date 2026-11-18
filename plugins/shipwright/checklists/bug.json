@@ -114,7 +114,11 @@
      "run:pass"
     ]
    },
-   "hint": "--run \"<the test from item 10>\" --expect pass --run \"<the loop from item 3>\" --expect pass --cwd <worktree>"
+   "hint": "--run \"<the test from item 10>\" --expect pass --run \"<the loop from item 3>\" --expect pass --cwd <worktree>",
+   "repeats": [
+    10,
+    3
+   ]
   },
   {
    "id": 12,
