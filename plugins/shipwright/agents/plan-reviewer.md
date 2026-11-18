@@ -25,6 +25,6 @@ Check, in this order, and open the code behind every claim:
 
 Report findings ranked **blocking** (the implementer would have to guess or the plan is wrong) or **minor**, each with where, what, why and a suggested fix, with
 `file:line` for anything about the code. No finding without evidence. End with `VERDICT: pass` (no blocking) or `VERDICT: findings`. The chief sends blocking findings
-back to the plan author, then records `shipwright task plan-review`.
+back to the plan author, then records `shipwright task plan-review` with your report saved as `--review` (so end with the VERDICT line, alone on its line).
 
 **Stay inside your task.** Read only what your brief names: the task's own folder (`~/.shipwright/tasks/<KEY>/`), the worktree and the repo's files. Never open another ticket's folder under `~/.shipwright/tasks` or `~/.shipwright/investigations`, another task's worktree, or another PR's diff: that carries one task's conclusions into another and spoils the review.

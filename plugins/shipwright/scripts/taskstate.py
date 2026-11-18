@@ -362,7 +362,7 @@ def phase(t: dict) -> tuple:
     if verify_mode(t) and not t.get("surfaces"):
         return "surface-map", "Use the shipwright:surface-map skill: which FE, API, DB and test surfaces the ticket changes, existing versus new, work items with dependencies, and open questions answered from code or handed to the human in one batch; `shipwright surface check FILE`, then `shipwright task surfaces --file FILE`."
     if verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed") and not (c.get("text") and c.get("approved_by")):
-        return "plan", "Use the shipwright:plan skill and write the plan to a file; spawn the shipwright:plan-reviewer agent (fresh context, sees only the plan and the code it cites); fix its blocking findings; `shipwright task plan-review --file PLAN.md --verdict pass|findings_addressed`. Only then present the plan to the human."
+        return "plan", "Use the shipwright:plan skill and write the plan to a file; spawn the shipwright:plan-reviewer agent (fresh context, sees only the plan and the code it cites); fix its blocking findings; `shipwright task plan-review --file PLAN.md --verdict pass|findings_addressed --review REVIEW.md` (REVIEW.md is the reviewer's report saved word for word, ending in its VERDICT line). Only then present the plan to the human."
     if not (c.get("text") and c.get("approved_by")):
         return "plan", "Use the shipwright:plan skill; write the plan and the numbered criteria and record them, then go on (no stop, no approval): `shipwright task approve --criteria TEXT --scope GLOB`."
     if t.get("kind") == "bug" and not t.get("repro_test"):

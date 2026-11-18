@@ -845,6 +845,34 @@ Evidence: {evidence}
 KNOWN_REPOS = ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant")
 
 
+def plan_review_record(plan: Path, verdict: str, review, not_reviewed: str = "") -> dict:
+    """What `task plan-review` stores, checked against the reviewer's own report. PD-138652 recorded a review the run declared itself: --file
+    took any file and --verdict any word, so the gate proved nothing. Now the plan-reviewer's report, saved word for word, must end in its
+    VERDICT line and agree with the verdict recorded; a reviewer that failed twice is recorded as --not-reviewed REASON, never as pass."""
+    import hashlib
+    rec = {"file": str(plan), "verdict": verdict, "plan_sha256": hashlib.sha256(plan.read_bytes()).hexdigest()}
+    if not_reviewed:
+        if verdict != "findings_addressed" or review:
+            raise ValueError("--not-reviewed REASON goes with --verdict findings_addressed and no --review (the reviewer failed or returned nothing twice); list the unreviewed risk in the PR body")
+        if len(not_reviewed.split()) < 6:
+            raise ValueError("--not-reviewed needs a sentence: which reviewer runs failed and how")
+        return dict(rec, not_reviewed=not_reviewed)
+    if not review or not Path(review).is_file():
+        raise ValueError("--review FILE: the plan-reviewer's report, saved word for word, ending in its `VERDICT: pass|findings` line "
+                         "(or --not-reviewed REASON when the reviewer failed twice)")
+    review = Path(review)
+    if review.resolve() == plan.resolve():
+        raise ValueError("--review is the reviewer's report, not the plan itself")
+    said = re.findall(r"(?m)^\W*VERDICT:\s*(pass|findings)\b", review.read_text())
+    if not said:
+        raise ValueError("%s has no `VERDICT: pass` or `VERDICT: findings` line: save the plan-reviewer's report as it returned it" % review)
+    if verdict == "pass" and said[-1] != "pass":
+        raise ValueError("the reviewer said VERDICT: %s: fix the blocking findings, then --verdict findings_addressed (or a fresh review that passes)" % said[-1])
+    if verdict == "findings_addressed" and said[-1] == "findings" and plan.stat().st_mtime <= review.stat().st_mtime:
+        raise ValueError("the reviewer found blocking findings and the plan has not changed since its report: address them in the plan first")
+    return dict(rec, review=str(review), reviewer_said=said[-1])
+
+
 def find_repos(root: Path = None) -> dict:
     base = root or Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
     return {n: str(base / n) for n in KNOWN_REPOS if (base / n / ".git").exists()}
@@ -935,8 +963,8 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
         if not re.search(r"(?m)^\s*(?:[-*]\s*)?AC\s*\d+\s*[:.)]|\bAC\s*\d+\s*[:.)]", text):
             raise ValueError("--criteria must be the numbered acceptance criteria the work is checked against (lines starting AC1:, AC2:, ...). "
                              "If the person narrowed the plan, write the narrowed criteria.")
-        if ts.verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
-            raise ValueError("the plan has not been through the plan-reviewer: run it before approving")
+        if ts.bug_checklist(t) is None and ts.verify_mode(t) and t.get("tier") != "small" and (t.get("plan_review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+            raise ValueError("the plan has not been through the plan-reviewer: run it before approving")   # a bug on its checklist has no plan document: items 5 to 8 are its plan
         scope = split_globs([x for i, x in enumerate(a) if i and a[i - 1] == "--scope"])
         if ts.routed_small(t) and not ts.safe_scope(scope or t.get("scope") or []):
             raise ValueError("the router chose the light route because only test or docs files are involved: --scope must list only those paths. "
@@ -1090,15 +1118,19 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             raise ValueError("a lighter tier is the human's call: --by NAME --reason TEXT (what makes this change small and low-risk)")
         t["tier"], t["tier_set_by"], t["tier_reason"] = tier, by or "", why or ""
     elif sub == "plan-review":
+        if ts.bug_checklist(t) is not None:
+            raise ValueError("a bug on its checklist has no plan document and no plan review (items 5 to 8 are its plan): record the criteria with `shipwright task approve`")
         f, v = _arg(a, "--file"), _arg(a, "--verdict")
+        rv, unrev = _arg(a, "--review"), _arg(a, "--not-reviewed", "")
         if not f or not (Path(root) / f).exists() and not Path(f).exists():
             raise ValueError("--file must be the plan that was reviewed")
         if v not in ("pass", "findings_addressed"):
             raise ValueError("--verdict pass|findings_addressed (a plan with open blocking findings is not reviewed)")
-        why_not = repo_experts_problem(Path(f).read_text() if Path(f).exists() else (Path(root) / f).read_text(), playbook_for(root) or {})
+        plan = Path(f) if Path(f).exists() else Path(root) / f
+        why_not = repo_experts_problem(plan.read_text(), playbook_for(root) or {})
         if why_not:
             raise ValueError(why_not)
-        t["plan_review"] = {"file": f, "verdict": v}
+        t["plan_review"] = plan_review_record(plan, v, rv and (Path(rv) if Path(rv).exists() else Path(root) / rv), unrev)
     elif sub == "surfaces":
         f = _arg(a, "--file")
         if not f or not Path(f).is_file():
@@ -1746,6 +1778,21 @@ def _stack(stack_dir, args: list, run=subprocess.run, timeout=3600):
     return run([sys.executable, "-I", str(Path(stack_dir) / "tools" / "local-stack" / "stack.py")] + args, cwd=str(root), capture_output=True, text=True, timeout=timeout, env=env)
 
 
+def stack_not_set_up(primary: Path, repo: str) -> str:
+    """Why no stack can take the task's commit. PD-138652 read "is not a clone" as a broken stack while the dev server of `browser ready` answered
+    on localhost:44330: no stack had ever been set up, and the message did not say so or how."""
+    mine, root = find_repos(), primary.parent
+    links = ["ln -s %s %s" % (mine[n], root / n) for n in STACK_LAYER if n in mine and not (root / n / ".git").exists()]
+    missing = [n for n in STACK_LAYER if n not in mine and not (root / n / ".git").exists()]
+    how = "`mkdir -p %s && %s`" % (root, " && ".join(links)) if links else ""
+    if missing:
+        how += "%sclone %s under %s" % (" and " if how else "", ", ".join(missing), root)
+    return ("no local stack is set up: %s has no %s clone, so `stack use` has no stack to switch and `stack up` has nothing to build from "
+            "(a stack needs Degreed, fe-workspace and degreed-coach-builder under its root). To set one up: %s, then `shipwright stack up` "
+            "(it uses the person's credentials: docs/local-stack-setup.md). A dev server from `shipwright browser ready` is not a stack. "
+            "If this run cannot set one up, record `shipwright task local-attempt --reason \"ENV: no local stack set up\"`." % (root, repo, how))
+
+
 def _stack_prepare(t: dict, root, sd, ref_layer: str, run) -> tuple:
     """(repo, layer, ref) once the task's commit is in the stack's own clone under a local ref; refuses uncommitted work and a repo with no layer."""
     repo = (playbook_for(root) or {}).get("repo")
@@ -1757,7 +1804,7 @@ def _stack_prepare(t: dict, root, sd, ref_layer: str, run) -> tuple:
         raise ValueError("the task has uncommitted changes, and a stack checks out refs: commit them on the task branch first (nothing is pushed). Not committed: %s" % ", ".join(l[3:] for l in dirty[:4]))
     primary = stack_root() / repo
     if not (primary / ".git").exists():
-        raise ValueError("%s is not a clone: put (or link) your clone of %s there, the stack builds from it" % (primary, repo))
+        raise ValueError(stack_not_set_up(primary, repo))
     ref = "shipwright/%s" % t["ticket"].lower()
     f = run(["git", "-C", str(primary.resolve()), "fetch", "-q", str(Path(root).resolve()), "+HEAD:refs/heads/%s" % ref], capture_output=True, text=True)
     if f.returncode != 0:
