@@ -103,7 +103,7 @@
   {
    "id": 11,
    "title": "Fix: the test and the original loop pass",
-   "do": "The smallest complete change at the origin of the wrong value, written by the repo's expert agent. Then the test from item 10 passes and the loop from item 3 passes (when item 3 was skipped, the test alone), both run on the worktree as it is now.",
+   "do": "The smallest complete change at the origin of the wrong value, written by the repo's expert agent. Then the test from item 10 passes and the loop from item 3 passes (when item 3 was skipped, the test alone), both run on the worktree as it is now. The loop is item 3's command unchanged: when its test file lived in the base copy, copy that file into the worktree as it is and run it with the same filter; never rename a test or change a filter, an assertion or the symptom to make it pass (that proves a different loop).",
    "need": [
     "run:pass",
     "run:pass"

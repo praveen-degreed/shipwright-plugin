@@ -345,7 +345,8 @@ def test_criteria_items_parsing():
 def test_criteria_check_cli_rules(tmp_path):
     _cli(tmp_path, "task", "init", "PD-9", "--kind", "feature", "--ui")
     (tmp_path / "plan.md").write_text("plan")
-    _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass")
+    (tmp_path / "review.md").write_text("no blocking findings\nVERDICT: pass\n")
+    _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass", "--review", "review.md")
     _cli(tmp_path, "task", "approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: a\nAC2: b")
     _cli(tmp_path, "task", "access", "--by", "Pat", "--env", "http://localhost:4200", "--profile", "staging-test")
     shot = tmp_path / "s.png"
@@ -662,7 +663,8 @@ def test_access_is_arranged_by_a_named_human_without_credentials_or_production(t
 def test_edits_are_not_held_up_by_an_access_question(tmp_path):
     _cli(tmp_path, "task", "init", "PD-4", "--kind", "feature", "--verify", "api")
     (tmp_path / "plan.md").write_text("plan")
-    _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass")
+    (tmp_path / "review.md").write_text("no blocking findings\nVERDICT: pass\n")
+    _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass", "--review", "review.md")
     _cli(tmp_path, "task", "approve", "--criteria", "AC1: x")
     root, tt = taskstate.find_task(tmp_path)
     tt["surfaces"] = "s.json"
@@ -904,8 +906,10 @@ def test_plan_review_gates_approval_for_playbook_repos(tmp_path):
     r = _cli(tmp_path, "task", "approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: x")
     assert r.returncode == 1 and "plan-reviewer" in r.stderr
     (tmp_path / "plan.md").write_text("plan")
-    assert _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "findings").returncode == 1
-    assert _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass").returncode == 0
+    (tmp_path / "review.md").write_text("no blocking findings\nVERDICT: pass\n")
+    assert _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "findings", "--review", "review.md").returncode == 1
+    assert _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass").returncode == 1      # no reviewer report: a declared verdict proves nothing
+    assert _cli(tmp_path, "task", "plan-review", "--file", "plan.md", "--verdict", "pass", "--review", "review.md").returncode == 0
     assert _cli(tmp_path, "task", "approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: x").returncode == 0
     assert "VERDICT: findings" in (ROOT / "plugins" / "shipwright" / "agents" / "plan-reviewer.md").read_text()
 
@@ -1071,7 +1075,8 @@ def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
     (repo / "sf.json").write_text(json.dumps({"ticket": "AIDATASCI-9", "summary": "s", "surfaces": [{"layer": "api", "repo": "degreed-assistant", "path": "backend/x.py", "change": "modify", "why": "w", "cite": {"path": "backend/x.py", "line": 1}}]}))
     assert run("surfaces", "--file", "sf.json").returncode == 0 and phase() == "plan"
     assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: the limit is enforced").returncode == 1  # refused: no plan review yet
-    assert run("plan-review", "--file", "plan.md", "--verdict", "pass").returncode == 0
+    (repo / "review.md").write_text("VERDICT: pass\n")
+    assert run("plan-review", "--file", "plan.md", "--verdict", "pass", "--review", "review.md").returncode == 0
     assert run("approve", "--by", "Pat", "--words", "ok", "--criteria", "AC1: the limit is enforced", "--scope", "backend/*", "--scope", "t.py").returncode == 0
     assert phase() == "test-first"                                                              # no access phase in between
     assert run("repro-test", "t.py", "--run", "true").returncode == 1 and phase() == "test-first"  # a passing test proves nothing
@@ -1637,7 +1642,8 @@ def test_a_ui_check_that_could_not_be_done_is_listed_as_not_verified_and_does_no
     run = lambda *a: _cli(tmp_path, "task", *a)  # noqa: E731
     run("init", "PD-8", "--kind", "feature", "--verify", "ui")
     (tmp_path / "plan.md").write_text("p")
-    run("plan-review", "--file", "plan.md", "--verdict", "pass")
+    (tmp_path / "review.md").write_text("VERDICT: pass\n")
+    run("plan-review", "--file", "plan.md", "--verdict", "pass", "--review", "review.md")
     run("approve", "--criteria", "AC1: x")
     assert run("criteria-check", "--ac", "1", "--result", "unverified").returncode == 1   # a reason is required
     assert run("criteria-check", "--ac", "1", "--result", "unverified", "--reason", "no signed-in browser session").returncode == 0
@@ -2625,7 +2631,8 @@ def test_a_ui_criterion_is_unverified_only_after_the_local_stack(tmp_path):
     t["local_env"] = {"provider": "local-stack"}
     f.write_text(_json.dumps(t))
     (tmp_path / "plan.md").write_text("p")
-    run("plan-review", "--file", "plan.md", "--verdict", "pass")
+    (tmp_path / "review.md").write_text("VERDICT: pass\n")
+    run("plan-review", "--file", "plan.md", "--verdict", "pass", "--review", "review.md")
     run("approve", "--criteria", "AC1: x")
     r = run("criteria-check", "--ac", "1", "--result", "unverified", "--reason", "the test user cannot open authoring on staging")
     assert r.returncode == 1 and "local stack" in (r.stderr + r.stdout)

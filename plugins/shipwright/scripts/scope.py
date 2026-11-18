@@ -18,9 +18,34 @@ TEE = re.compile(r"\btee\s+(?:-[a-z]+\s+)*([^\s;&|<>]+)")
 SED_I = re.compile(r"\bsed\s+(?:-[A-Za-z]*i[A-Za-z]*\S*\s+)(?:-e\s+)?(?:'[^']*'|\"[^\"]*\"|\S+)\s+([^\s;&|<>]+)")
 
 
+MASK = {">": "\x01", "<": "\x02", "|": "\x03", ";": "\x04", "&": "\x05"}
+UNMASK = str.maketrans({v: k for k, v in MASK.items()})
+
+
+def mask_quoted(command: str) -> str:
+    """The command with > < | ; & inside quotes replaced, so quoted text is not read as a redirect. PD-138652: `--reason "Add Content > Assessment"`
+    was refused as a write to a file named Assessment. A double-quoted part with $( or a backtick keeps its characters: a real redirect can hide there."""
+    out, i, n = [], 0, len(command)
+    while i < n:
+        c = command[i]
+        if c == "\\" and i + 1 < n:
+            out.append(command[i:i + 2]); i += 2; continue
+        if c in "'\"":
+            j = i + 1
+            while j < n and command[j] != c:
+                j += 2 if c == '"' and command[j] == "\\" else 1
+            part = command[i:j + 1]
+            if not (c == '"' and ("$(" in part or "`" in part)):
+                part = "".join(MASK.get(x, x) for x in part)
+            out.append(part); i = j + 1; continue
+        out.append(c); i += 1
+    return "".join(out)
+
+
 def bash_write_paths(command: str) -> list:
     """Files a shell command writes with a redirect, tee or sed -i: the same edit as the Write tool, only harder to see."""
-    found = REDIRECT.findall(command) + TEE.findall(command) + SED_I.findall(command)
+    command = mask_quoted(command)
+    found = [p.translate(UNMASK) for p in REDIRECT.findall(command) + TEE.findall(command) + SED_I.findall(command)]
     out = []
     for p in found:
         try:
