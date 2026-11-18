@@ -37,9 +37,6 @@ def repo(tmp_path):
     return wt
 
 
-NOSCREEN = "a library function: no screen shows it"
-
-
 def step(*a):
     return cl.main(list(a))
 
@@ -81,7 +78,7 @@ def close_until(n, wt, tmp_path):
     plan = {
         1: ["--file", str(f)],
         2: ["--note", "Expected f() to return 2; it returns 1 for every caller."],
-        3: ["--run", red, "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(wt), "--no-screen", "a library function: no screen shows it"],
+        3: ["--run", red, "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(wt)],
         4: ["--run", red, "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(wt)],
         5: ["--cite", "a.py:2", "--quote", "return 1", "--repo", str(wt)],
         6: ["--note", "No commit in the last six months touches a.py; Datadog not connected."],
@@ -132,20 +129,20 @@ def test_a_note_must_say_something_and_a_file_must_exist(repo, tmp_path):
 
 def test_a_missing_command_is_not_a_red(repo, tmp_path):
     close = close_until(3, repo, tmp_path)
-    step("done", "3", "PD-1", "--run", "no-such-command-xyz", "--expect", "fail", "--symptom", "x", "--cwd", str(repo), "--no-screen", NOSCREEN)
+    step("done", "3", "PD-1", "--run", "no-such-command-xyz", "--expect", "fail", "--symptom", "x", "--cwd", str(repo))
     it = state()["items"][2]
     assert it["status"] == "open" and it["evidence"][0]["exit"] == 127 and "did not run" in it["evidence"][0]["why"]
-    step("done", "3", "PD-1", "--run", close, "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(repo), "--no-screen", NOSCREEN)
+    step("done", "3", "PD-1", "--run", close, "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(repo))
     assert state()["items"][2]["status"] == "done"
 
 
 def test_a_red_must_show_the_symptom_and_a_missing_test_runner_is_not_a_red(repo, tmp_path, capsys):
     close = close_until(3, repo, tmp_path)
-    assert step("done", "3", "PD-1", "--run", close, "--expect", "fail", "--cwd", str(repo), "--no-screen", NOSCREEN) == 1
+    assert step("done", "3", "PD-1", "--run", close, "--expect", "fail", "--cwd", str(repo)) == 1
     assert "needs --symptom" in capsys.readouterr().err
-    step("done", "3", "PD-1", "--run", close, "--expect", "fail", "--symptom", "KeyError", "--cwd", str(repo), "--no-screen", NOSCREEN)
+    step("done", "3", "PD-1", "--run", close, "--expect", "fail", "--symptom", "KeyError", "--cwd", str(repo))
     assert "does not contain the symptom" in state()["items"][2]["evidence"][0]["why"]
-    step("done", "3", "PD-1", "--run", "echo \"No module named pytest\" >&2; exit 1", "--expect", "fail", "--symptom", "pytest", "--cwd", str(repo), "--no-screen", NOSCREEN)
+    step("done", "3", "PD-1", "--run", "echo \"No module named pytest\" >&2; exit 1", "--expect", "fail", "--symptom", "pytest", "--cwd", str(repo))
     last = state()["items"][2]["evidence"][-1]
     assert not last["ok"] and "did not run" in last["why"]
     assert state()["items"][2]["status"] == "open"
@@ -311,7 +308,7 @@ def test_an_undecided_ask_class_fix_blocks_any_item_and_stops_the_run(repo, tmp_
 def test_a_static_loop_is_recorded_as_static_and_the_bugs_test_must_execute(repo, tmp_path):
     close_until(3, repo, tmp_path)
     static = "! git show origin/main:a.py | grep -q 'return 2' && echo 'f RETURNS 1' && exit 1"
-    step("done", "3", "PD-1", "--run", static, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static", "--no-screen", NOSCREEN)
+    step("done", "3", "PD-1", "--run", static, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static")
     it = state()["items"][2]
     assert it["status"] == "done" and it["evidence"][0]["static"]
     pad = (cl.task_dir("PD-1") / "scratchpad.md").read_text()
@@ -364,17 +361,17 @@ def test_the_loop_before_the_worktree_measures_origin_main(repo, tmp_path):
     """Run 3 on PD-132025 grepped the person's checkout, which was on another branch."""
     close_until(3, repo, tmp_path)
     tree_read = "grep -q 'return 1' a.py && echo 'f RETURNS 1' && exit 1"
-    step("done", "3", "PD-1", "--run", tree_read, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static", "--no-screen", NOSCREEN)
+    step("done", "3", "PD-1", "--run", tree_read, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static")
     assert "must read origin/main through git" in state()["items"][2]["evidence"][-1]["why"]
     (repo / "b.py").write_text("x = 1\n")
     git(repo, "add", "b.py")
     git(repo, "commit", "-qm", "someone's branch work")             # the checkout is now ahead of origin/main
     red = "python3 -B -c 'import sys; sys.path.insert(0, \".\"); from a import f; assert f() == 2'"
-    step("done", "3", "PD-1", "--run", red, "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(repo), "--no-screen", NOSCREEN)
+    step("done", "3", "PD-1", "--run", red, "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(repo))
     last = state()["items"][2]["evidence"][-1]
     assert not last["ok"] and "not origin/main" in last["why"] and "shipwright/PD-1" in last["why"]
     git(repo, "reset", "-q", "--hard", "origin/main")
-    step("done", "3", "PD-1", "--run", red, "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(repo), "--no-screen", NOSCREEN)
+    step("done", "3", "PD-1", "--run", red, "--expect", "fail", "--symptom", "AssertionError", "--cwd", str(repo))
     assert state()["items"][2]["status"] == "done"
 
 
@@ -393,11 +390,11 @@ def test_a_static_script_that_reads_origin_main_itself_is_accepted(repo, tmp_pat
     close_until(3, repo, tmp_path)
     tree = tmp_path / "tree.sh"                                       # a script that greps the working tree is still refused
     tree.write_text("#!/bin/sh\ngrep -q 'return 1' a.py && echo 'f RETURNS 1' && exit 1\n")
-    step("done", "3", "PD-1", "--run", "sh %s" % tree, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static", "--no-screen", NOSCREEN)
+    step("done", "3", "PD-1", "--run", "sh %s" % tree, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static")
     assert "must read origin/main through git" in state()["items"][2]["evidence"][-1]["why"]
     script = tmp_path / "red.sh"
     script.write_text("#!/bin/sh\n! git show \"origin/main:a.py\" | grep -q 'return 2' && echo 'f RETURNS 1' && exit 1\n")
-    step("done", "3", "PD-1", "--run", "sh %s" % script, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static", "--no-screen", NOSCREEN)
+    step("done", "3", "PD-1", "--run", "sh %s" % script, "--expect", "fail", "--symptom", "f RETURNS 1", "--cwd", str(repo), "--static")
     assert state()["items"][2]["status"] == "done"
 
 

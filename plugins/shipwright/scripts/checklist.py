@@ -31,7 +31,6 @@ EVIDENCE (repeatable, combined freely):
     --file PATH                                              exists, has content, has the item's sections
     --repro FILE                                             a browser reproduction on staging: reproduction.json with status reproduced,
                                                              surface browser, a staging URL, steps and screenshots that exist (hashed)
-    --no-screen TEXT                                         item 3: why no screen shows this bug, so a run alone confirms it
     --worktree PATH                                          a branch (not main) that contains origin/main
     --commit                                                 the worktree has no uncommitted changes and HEAD is on a remote branch
     --pr URL                                                 an open draft PR whose head is the worktree's HEAD
@@ -124,6 +123,16 @@ def repos_root() -> Path:
     return Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
 
 
+SKIPPED: list = []          # repos main_commits did not search (the plugin's own), for the start line
+
+
+def plugin_version() -> str:
+    try:
+        return json.loads((TEMPLATES.parent / ".claude-plugin" / "plugin.json").read_text()).get("version", "?")
+    except (OSError, ValueError):
+        return "?"
+
+
 def _own_repo() -> str:
     """The git common dir of the repo this plugin runs from (a checkout of shipwright-plugin), or ""."""
     try:
@@ -136,6 +145,7 @@ def _own_repo() -> str:
 def main_commits(key: str, run=subprocess.run, days: int = 365) -> list:
     """Commits on origin/main in the person's clones whose message names KEY: someone may already have fixed it. ["repo sha subject", ...]"""
     out, seen = [], set()
+    SKIPPED.clear()
     root = repos_root()
     try:
         dirs = sorted(d for d in root.iterdir() if (d / ".git").exists())
@@ -150,7 +160,9 @@ def main_commits(key: str, run=subprocess.run, days: int = 365) -> list:
                 continue                    # a second worktree of a clone already searched
             seen.add(common)
             url = _git(["remote", "get-url", "origin"], str(d), run).stdout.strip().lower()
-            if common == _own_repo() or re.search(r"shipwright|claude-plugins|degreed-harness", url):
+            plugin = _git(["cat-file", "-e", "origin/main:plugins/shipwright/.claude-plugin/plugin.json"], str(d), run).returncode == 0
+            if common == _own_repo() or plugin or re.search(r"shipwright|claude-plugins|degreed-harness", url):
+                SKIPPED.append(d.name)
                 continue                    # the plugin's own repo: a TODO naming a ticket is not a fix (AIDATASCI-5083 run, 2026-11-18)
             r = run(["git", "log", "origin/main", "-i", "--grep", key, "--since=%d.days" % days, "--format=%h %s", "-n", "5"],
                     cwd=str(d), capture_output=True, text=True, timeout=20)
@@ -239,8 +251,10 @@ def start(key: str, kind: str = "", force: bool = False, cause_only: bool = Fals
         {"id": it["id"], "title": it["title"], "status": "open", "evidence": []} for it in tpl["items"]], "verifications": [],
          **({"cause_only": True} if cause_only else {})}
     save(key, s)
-    telemetry.emit("checklist_started", key=key, kind=kind, items=len(s["items"]))
+    telemetry.emit("checklist_started", key=key, kind=kind, items=len(s["items"]), version=plugin_version())
     journal(key, "[checklist] started the %s checklist (%d items)%s" % (kind, len(s["items"]), ": " + note.split(". Looking")[0] if note else ""))
+    journal(key, "[checklist] plugin %s; looked for earlier fixes in %s%s" % (plugin_version(), repos_root(),
+                                                                           "; not searched (the plugin's own repo): " + ", ".join(SKIPPED) if SKIPPED else ""))
     if note:
         s["note"] = note
     return s
@@ -859,14 +873,10 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
                 why = off_main(e, run)
                 if why:
                     e["ok"], e["why"] = False, why
-    if sp.get("browser_first"):
-        why = browser_first_problem(s, new, _val(a, "--no-screen"))
-        if why:
-            for e in new:
-                if e["kind"] == "run" and e.get("ok"):
-                    e["ok"], e["why"] = False, why
-        elif _val(a, "--no-screen"):
-            cur["no_screen"] = " ".join(_val(a, "--no-screen").split())
+    if cur.get("needs_browser"):                 # the cause is in front-end code and staging is ready: only the browser confirms it
+        for e in new:
+            if e["kind"] == "run" and e.get("ok"):
+                e["ok"], e["why"] = False, cur["needs_browser"]
     fx = s.get("fix") or {}
     if sp.get("at"):
         for e in new:
@@ -922,6 +932,8 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
         cur["status"], cur["closed"] = "done", _today()
         if sp.get("fresh"):
             cur["fingerprint"] = fingerprint(worktree(s), run)
+        if sp.get("ui_cause_check"):
+            print("plan: " + decide_browser(key, s), file=sys.stderr)
         telemetry.emit("step_closed", key=key, item=n, evidence=",".join(sorted({e["kind"] for e in cur["evidence"] if e.get("ok")})))
         journal(key, "[%d %s] done: %s" % (n, cur["title"], "; ".join(_brief(e) for e in cur["evidence"] if e.get("ok"))))
     for e in new:
@@ -1082,7 +1094,7 @@ def facts(key: str, s: dict, a: list, run=subprocess.run) -> str:
     p1["P1_ticket"] = {"ok": done1, "expected_actual": next((e.get("text") for e in item(s, 2)["evidence"] if e.get("ok") and e["kind"] == "note"), "")}
     p1["P2_existing_work"] = s.get("note", "")[:300] or "no finished task, commit on main or open PR names this ticket"
     reds = _reds(s, 3)
-    p1["P3_main"] = {"red": [_brief(e) for e in reds], "no_screen": item(s, 3).get("no_screen", ""),
+    p1["P3_main"] = {"red": [_brief(e) for e in reds], "cause_layer": s.get("cause_layer", ""),
                      "cites": [_brief(e) for e in item(s, 5)["evidence"] if e.get("ok") and e["kind"] == "cite"]}
     if item(s, 3)["status"] == "skipped":
         p1["P3_main"]["not_reproduced"] = item(s, 3).get("reason", "")      # every surface tried; the PR's first lines say so
@@ -1182,20 +1194,48 @@ def need(key: str, s: dict, n: int, reason: str) -> str:
     return show(key, s)
 
 
-def browser_first_problem(s: dict, new: list, no_screen: str) -> str:
-    """Why a run alone may not confirm the bug, or "". The person's rule (2026-11-18): a bug is first confirmed signed in on staging, end to end.
-    A run alone is accepted with --no-screen REASON (no screen shows the bug) or when `shipwright step probe` recorded staging as blocked."""
-    if any(e["kind"] == "repro" and e.get("ok") for e in new + item(s, 3)["evidence"]):
-        return ""
-    if not any(e["kind"] == "run" for e in new):
-        return ""
-    if len(" ".join((no_screen or "").split())) >= 20:
-        return ""
+FRONT_END = re.compile(r"\.(html|scss|css|less|tsx|jsx|vue)$|^(apps|libs)/.+\.ts$")
+
+
+def cause_layer(s: dict) -> str:
+    """Where item 5 says the wrong value comes from: "ui" when any cited line is front-end code (a template, style or component in apps/ or
+    libs/ of a front-end repo), else "code". Read from the cites, not from the agent's words."""
+    for e in item(s, 5)["evidence"]:
+        if e.get("ok") and e["kind"] == "cite":
+            path = e.get("path", "")
+            rel = path.split("/fe-workspace/", 1)[-1] if "/fe-workspace/" in path else path
+            if FRONT_END.search(rel) and not rel.endswith(".spec.ts") or "fe-workspace" in str(e.get("repo", "")):
+                return "ui"
+    return "code"
+
+
+def decide_browser(key: str, s: dict) -> str:
+    """After item 5: a bug whose cause is front-end code is confirmed the way a person sees it, in a browser on staging, when staging is ready.
+    Item 3 reopens until a browser reproduction closes it (or it is skipped listing every attempt). A cause in .NET, Python or SQL is proven by a
+    run, and item 10's test must execute the real code. Returns what was decided, for the output."""
+    layer = s["cause_layer"] = cause_layer(s)
+    three = item(s, 3)
+    has_repro = any(e.get("ok") and e["kind"] == "repro" for e in three["evidence"])
     probe = s.get("probe") or {}
-    if probe and probe.get("staging") not in ("ready", None):
-        return ""
-    return ("confirm the bug in a browser on staging first (`shipwright browser ready --no-serve`, the reproducer agent, then --repro reproduction.json). "
-            "A run alone is accepted with --no-screen \"why no screen shows this bug\" (20+ characters), or after `shipwright step probe` found staging blocked")
+    if layer != "ui" or has_repro or three["status"] == "skipped":
+        msg = ("the cause is in %s code: a run proves it, no browser needed%s" % ("front-end" if layer == "ui" else "back-end",
+               " (item 10's test runs the real code)" if layer == "code" else "")) if not has_repro else "confirmed in a browser"
+        journal(key, "[plan] %s" % msg)
+        return msg
+    if probe and probe.get("staging") != "ready":
+        msg = "the cause is in front-end code, but the probe found staging %s: a run confirms it and the PR says it was not seen in a browser" % probe.get("staging")
+        journal(key, "[plan] " + msg)
+        return msg
+    why = ("the cause is in front-end code (item 5 cites %s), so the bug is confirmed the way a person sees it: signed in on https://staging.degreed.com, "
+           "the ticket's steps end to end, then `--repro reproduction.json` (`shipwright browser ready --no-serve` and the reproducer agent). "
+           "If staging cannot show it, skip item 3 listing every attempt%s"
+           % (next((e["path"] for e in item(s, 5)["evidence"] if e.get("ok") and e["kind"] == "cite"), "?"),
+              "" if probe else "; run `shipwright step probe` first if staging may be blocked"))
+    three.setdefault("previous", []).append({"closed": three.get("closed"), "evidence": three["evidence"]})
+    three.update(status="open", evidence=[], needs_browser=why)
+    telemetry.emit("step_reopened", key=key, item=3, why="front-end cause needs a browser reproduction")
+    journal(key, "[3 %s] reopened: %s" % (three["title"], why))
+    return why
 
 
 def off_main(e: dict, run=subprocess.run) -> str:
