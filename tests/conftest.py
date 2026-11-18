@@ -7,3 +7,4 @@ def _isolated_shipwright_home(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path_factory.mktemp("sw_home")))
     monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(tmp_path_factory.mktemp("no_repos")))   # never search the person's real clones
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)   # a test run inside a Claude session is not a Shipwright run
+    monkeypatch.setenv("SHIPWRIGHT_GH_ORG", "")                     # never search GitHub for open PRs

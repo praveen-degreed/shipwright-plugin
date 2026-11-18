@@ -168,7 +168,7 @@ REQUEST_KINDS = ("feature", "task", "analysis")
 CHANGE_SOURCES = ("code", "git history", "route trace")
 
 
-def lint_change(r: dict, roots: dict, check_ref, lint_surfaces) -> list:
+def lint_change(r: dict, roots: dict, check_ref, lint_surfaces, prs=()) -> list:
     """A developer's first proposal for a feature, task or 'what is available' check: what already exists, what depends on what, what to change, what to verify.
     Empty means it may go to the human. Surfaces and work items reuse the surface-map checker (paths and citations verified on disk)."""
     p = []
@@ -182,16 +182,27 @@ def lint_change(r: dict, roots: dict, check_ref, lint_surfaces) -> list:
     v = r.get("verdict")
     if v not in VERDICTS:
         p.append("verdict must be %s: is what the request asks already there?" % " | ".join(VERDICTS))
+    for i, x in enumerate(r.get("existing_prs") or []):
+        if not isinstance(x, dict) or not str(x.get("url", "")).startswith("https://") or x.get("covers") not in ("all", "part", "none") or not (x.get("note") or "").strip():
+            p.append('existing_prs %d needs {"url": "https://...", "covers": "all|part|none", "note": "which of the proposed changes it already makes, read from its diff"}' % i)
+    listed = {str(x.get("url")) for x in r.get("existing_prs") or [] if isinstance(x, dict)}
+    for x in prs:
+        if x.get("url") not in listed:
+            p.append("open PR %s#%s (%s, by %s) names this ticket and is not in existing_prs: read its diff (`gh pr diff %s --repo degreed/%s`) and say what of "
+                     "the proposal it already covers; the proposal is then about what is left, or a review of those PRs" % (x.get("repo"), x.get("number"), x.get("title", "")[:60], x.get("author"), x.get("number"), x.get("repo")))
+    for c in r.get("repos_considered") or []:
+        if isinstance(c, dict) and not c.get("name") and c.get("repo"):
+            c["name"] = c["repo"]          # "repo" is what every other entry calls it
     seen = {c.get("name"): c for c in r.get("repos_considered") or [] if isinstance(c, dict)}
     for name in CODE_REPOS:
         c = seen.get(name)
         if not c or c.get("status") not in ("read", "not_read") or not (c.get("note") or "").strip():
-            p.append("repos_considered must say for %s: read, or not_read with why it is not on this request's path" % name)
+            p.append('repos_considered must say for %s: {"name": "%s", "status": "read|not_read", "note": "what you read, or why it is not on this request\'s path"}' % (name, name))
     src = {s.get("name"): s for s in r.get("evidence_sources") or [] if isinstance(s, dict)}
     for need in CHANGE_SOURCES:
         s = src.get(need)
         if not s or s.get("status") not in ("checked", "not_checked") or not (s.get("note") or "").strip():
-            p.append("evidence_sources must say whether %r was checked, with a note (for not_checked: why)" % need)
+            p.append('evidence_sources must say whether %r was checked: {"name": "%s", "status": "checked|not_checked", "note": "what it showed, or why not"}' % (need, need))
     avail = r.get("available") or []
     for i, a in enumerate(avail):
         if a.get("status") not in ("delivered", "partial") or not (a.get("what") or "").strip():
@@ -285,6 +296,8 @@ def render_change(r: dict) -> str:
         return "%s:%s%s" % (x.get("repo"), x.get("path"), ":%s" % x["line"] if x.get("line") else "")
 
     L = ["# %s: change proposal (%s)" % (r.get("ticket"), r.get("verdict")), "", r.get("summary", ""), ""]
+    if r.get("existing_prs"):
+        L += ["## Open PRs that already name this ticket"] + ["- %s: covers **%s** of this proposal. %s" % (x.get("url"), x.get("covers"), x.get("note")) for x in r["existing_prs"]] + [""]
     L += ["## What is already there"] + (["- [%s] %s  (%s)%s" % (a.get("status"), a.get("what"), ref(a), " - " + a["note"] if a.get("note") else "") for a in r.get("available") or []] or ["- nothing found; searched: " + ", ".join(r.get("searched") or [])])
     if r.get("gaps"):
         L += ["", "## What the request needs that is not there"] + ["- %s" % g for g in r["gaps"]]
@@ -370,13 +383,26 @@ def main(a: list, check_ref, find_repos, lint_surfaces=None) -> int:
             roots.setdefault(n, gitref.Tree(pth, fetch="--no-fetch" not in a))   # cited files are checked at the fetched origin/main, not in the clone's working folder
         if not (isinstance(r, dict) and r.get("kind") == "change"):
             raise ValueError("only a change proposal (kind: change) is checked here: a bug is triaged with the triage skill, which writes plain markdown")
-        p = lint_change(r, roots, check_ref, lint_surfaces or (lambda *_: []))
+        key = str(r.get("ticket") or "")
+        folder = home() / "triage" / key.lower()
+        try:
+            prs = json.loads((folder / "open_prs.json").read_text())       # what `shipwright triage start` found
+        except (OSError, ValueError):
+            import checklist
+            prs = checklist.open_prs(key) if key else []
+        p = lint_change(r, roots, check_ref, lint_surfaces or (lambda *_: []), prs)
         if p:
-            print("proposal not accepted:\n- " + "\n- ".join(p), file=sys.stderr)
+            print("proposal not accepted:\n- " + "\n- ".join(p) + "\n(every field and its shape: %s)" % (Path(__file__).resolve().parents[1] / "skills" / "investigate" / "change-proposal.md"), file=sys.stderr)
             return 1
         out = f.with_suffix(".md")
         out.write_text(render_change(r))
-        print("proposal accepted; written %s" % out)
+        kept = ""
+        if key and folder.parent.exists():
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "proposal.json").write_text(json.dumps(r, indent=1))
+            (folder / "proposal.md").write_text(render_change(r))
+            kept = "; kept with the ticket in %s" % folder
+        print("proposal accepted; written %s%s" % (out, kept))
         return 0
     print("usage: shipwright checkout|lookup|proposal ...", file=sys.stderr)
     return 1

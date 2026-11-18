@@ -1519,7 +1519,24 @@ def running_stacks(ticket: str, run=subprocess.run, find=None) -> list:
     return [r for r in rows if isinstance(r, dict) and r.get("running") and r.get("http") == 200 and claims.get(r.get("name"), {}).get("ticket", ticket) == ticket]
 
 
-def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main", run=subprocess.run, body_file: str = "") -> str:
+def _others_prs(t: dict, branch: str, run=subprocess.run, prs=None) -> list:
+    """Open PRs of other people for this ticket, on other branches; [] when the person allowed a PR alongside them (an unblock decision that names one)."""
+    import checklist
+    if prs is None:
+        prs = checklist.open_prs(t["ticket"], run, own=(t.get("pr"),))
+    if not prs:
+        return []
+    try:
+        s = checklist.load(t["ticket"]) if checklist.exists(t["ticket"]) else {}
+    except Exception:  # noqa: BLE001
+        s = {}
+    said = " ".join(it.get("decision", "") for it in s.get("items", []))
+    if any(x.get("url") and x["url"] in said or re.search(r"#%s\b" % x.get("number"), said) for x in prs):
+        return []
+    return prs
+
+
+def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main", run=subprocess.run, body_file: str = "", prs=None) -> str:
     """Draft PR only. It opens once everything but the review is met (the repo's review runs on the PR, and its findings are fixed and pushed); done tasks may open one too."""
     if not approved_by:
         raise ValueError("opening a PR needs a person: --by NAME, or the current user")
@@ -1546,6 +1563,13 @@ def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main
     existing = run(["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url"], cwd=root, capture_output=True, text=True)
     if existing.returncode == 0 and existing.stdout.strip().startswith("https://"):
         return "a PR is already open for %s: recorded on the task, no second PR\n%s" % (branch, existing.stdout.strip())
+    others = _others_prs(t, branch, run, prs)
+    if others:
+        import checklist
+        raise ValueError("%s already has open PRs by others:\n%s\nA second PR for the same ticket is the person's call, never the run's. Block the checklist for "
+                         "them (`shipwright step block N %s --ask duplicate --reason ...` with what this branch adds over those PRs), and open this PR only "
+                         "after `shipwright step unblock` records a decision that names the PR it goes alongside (its #number or URL)"
+                         % (t["ticket"], checklist.pr_lines(others), t["ticket"]))
     body = apply_pr_template(repo_pr_template(root), t["ticket"], t.get("kind", ""), write_up or pr_body(t), t)
     for cmd in (["git", "push", "-u", "origin", branch], ["gh", "pr", "create", "--draft", "--base", base, "--title", title, "--body", body]):
         r = run(cmd, cwd=root, capture_output=True, text=True)
@@ -2062,6 +2086,14 @@ def main(argv: list) -> int:
             print("  steps to reproduce: %s" % ("found" if ticket["steps_to_reproduce"] else "none found in a field or the description"))
             print("  attachments: %d saved of %d · comments: %d · links: %d" % (sum(1 for x in ticket["attachments"] if x.get("saved")), len(ticket["attachments"]), len(ticket["comments"]), len(ticket["links"])))
             print("  written: %s" % (out / "ticket.md"))
+            import checklist
+            prs = checklist.open_prs(ticket["key"])
+            (out / "open_prs.json").write_text(json.dumps(prs, indent=1))
+            if prs:
+                print("  OPEN PRs already name %s (someone may be fixing it; read them before proposing or building the same change):\n%s"
+                      % (ticket["key"], checklist.pr_lines(prs)))
+            else:
+                print("  open PRs naming %s: none" % ticket["key"])
             return 0
         if a[:1] == ["outcome"]:
             print(pr_outcome(a[1] if len(a) > 1 else ""))

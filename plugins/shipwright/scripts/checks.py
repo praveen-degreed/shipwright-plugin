@@ -51,6 +51,8 @@ def _check_ref(ref: dict, roots: dict, where: str) -> list:
     if not isinstance(path, str) or not _safe_rel(path):
         return ["%s is not a safe relative path" % label]
     root = roots.get(repo)
+    if root is None and not repo:
+        return ['%s: say which repo it is in: add "repo": "NAME" (one of %s)' % (label, ", ".join(sorted(roots)) or "the checked-out repos")]
     if root is None:
         return ["%s: no checkout for repo %r to verify against" % (label, repo)]
     text = _file_text(root, path)
@@ -455,5 +457,5 @@ def lint_surfaces(r: dict, roots: dict) -> list:
         elif not (q.get("answer") and (q.get("cite") or {}).get("path")):
             p.append("%s is neither answered from code (answer plus cite) nor handed to the human (ask_human: true)" % w)
         else:
-            p += _check_ref({"repo": q.get("repo"), "path": q["cite"]["path"], "line": q["cite"].get("line")}, roots, w + " cite")
+            p += _check_ref({"repo": q.get("repo") or q["cite"].get("repo"), "path": q["cite"]["path"], "line": q["cite"].get("line")}, roots, w + " cite")
     return p
