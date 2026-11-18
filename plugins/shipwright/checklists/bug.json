@@ -97,13 +97,13 @@
   },
   {
    "id": 10,
-   "title": "The bug's test goes red at a correct seam",
-   "do": "Turn the minimised repro into a test at a seam that exercises the real bug pattern as it happens at the call site. If the only seam is too shallow to catch it, block this item: no correct seam is itself the finding, and the PR says so. Record it with `shipwright task repro-test PATH --run CMD` too.",
+   "title": "The bug's test, red on main's code",
+   "do": "A test at a seam that exercises the real bug pattern as it happens at the call site. It may be written before or after the fix: `--red-on-main CMD --test PATH` runs it against main's code (the CLI copies the test file into a copy of the worktree's base and runs it there), so a test that passes without the fix is refused either way. If the only seam is too shallow to catch it, block this item: no correct seam is itself the finding, and the PR says so. Record it with `shipwright task repro-test PATH --run CMD` too.",
    "need": [
     "run:fail"
    ],
    "blockable": true,
-   "hint": "--run \"<the test command>\" --expect fail --symptom \"<the assertion or error that is the bug>\" --cwd <worktree>",
+   "hint": "--red-on-main \"<the test command>\" --test <path of the test file in the worktree> --symptom \"<the assertion or error that is the bug>\"   (or --run CMD --expect fail ... --cwd <worktree> before the fix)",
    "executes": true
   },
   {

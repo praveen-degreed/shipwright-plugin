@@ -11,7 +11,7 @@ def text():
 
 def test_setup_names_the_real_commands():
     t = text()
-    for need in ("shipwright doctor", "shipwright profile add", "shipwright browser check", "agent-browser auth save", "--password-stdin", "claude plugin update shipwright@degreed-harness"):
+    for need in ("shipwright doctor", "shipwright profile add", "shipwright browser check", "shipwright browser login --host", "--done", "playwright-cli", "claude plugin update shipwright@degreed-harness"):
         assert need in t, need
 
 
@@ -24,5 +24,5 @@ def test_setup_never_handles_a_secret():
 
 def test_browser_verify_lists_the_extra_evidence_commands():
     t = re.sub(r"\s+", " ", (SKILL.parent.parent / "browser-verify" / "SKILL.md").read_text())
-    for need in ("## 4b.", "agent-browser a11y".replace("agent-browser ", ""), "diff screenshot --baseline", "network requests", "never a raw query string"):
+    for need in ("## 4b.", "axe-core", "console", "requests", "never a raw query string", "video-start"):
         assert need in t, need

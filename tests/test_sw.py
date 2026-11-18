@@ -342,6 +342,14 @@ def test_criteria_items_parsing():
     assert taskstate.criteria_items("") == []
 
 
+def _browser_blocked(tmp_path, status="signed_out"):
+    """What `shipwright browser ready` records on the task when its own attempt finds the served branch blocked."""
+    f = tmp_path / ".shipwright" / "task.json"
+    t = json.loads(f.read_text())
+    t["browser_ready"] = {"at": 1, "ready": False, "origins": [{"origin": "https://localhost:44330", "status": status, "text": "ENV: SIGNED OUT"}]}
+    f.write_text(json.dumps(t))
+
+
 def test_criteria_check_cli_rules(tmp_path):
     _cli(tmp_path, "task", "init", "PD-9", "--kind", "feature", "--ui")
     (tmp_path / "plan.md").write_text("plan")
@@ -359,6 +367,9 @@ def test_criteria_check_cli_rules(tmp_path):
     assert run("--ac", "1", "--result", "pass", "--evidence", "s.png", "--env", "http://localhost:4200").returncode == 0
     assert run("--ac", "2", "--result", "fail", "--evidence", "s.png", "--env", "http://localhost:4200").returncode == 0
     assert "criterion 2 is fail" in _cli(tmp_path, "task", "show").stdout            # a failed check still blocks
+    assert run("--ac", "2", "--result", "unverified", "--reason", "no signed-in browser session").returncode == 1   # only the CLI's own failed attempt allows it
+    assert run("--ac", "1", "--result", "pass", "--evidence", "s.png", "--env", "https://staging.degreed.com").returncode == 1   # staging runs main: not the fix
+    _browser_blocked(tmp_path)
     assert run("--ac", "2", "--result", "unverified", "--reason", "no signed-in browser session").returncode == 0
     assert "criterion 2 is unverified" not in _cli(tmp_path, "task", "show").stdout  # a check that could not be done, with its reason, is listed in the PR as not verified instead
     assert _cli(tmp_path, "task", "ux-review", "--verdict", "findings").returncode == 1
@@ -1646,6 +1657,7 @@ def test_a_ui_check_that_could_not_be_done_is_listed_as_not_verified_and_does_no
     run("plan-review", "--file", "plan.md", "--verdict", "pass", "--review", "review.md")
     run("approve", "--criteria", "AC1: x")
     assert run("criteria-check", "--ac", "1", "--result", "unverified").returncode == 1   # a reason is required
+    _browser_blocked(tmp_path)
     assert run("criteria-check", "--ac", "1", "--result", "unverified", "--reason", "no signed-in browser session").returncode == 0
 
 
@@ -1790,36 +1802,6 @@ def test_defaults_taken_are_recorded_listed_in_the_pr_body_with_scope_changing_o
     body = sw.pr_body(t)
     assert "Decisions made for you" in body and body.index("changes the scope") < body.index("cap the front end too?")
     assert taskstate.snapshot(tmp_path, t)["defaults"] == 2
-
-
-def test_browser_check_says_signed_out_and_never_signs_in(tmp_path, monkeypatch):
-    monkeypatch.setattr(sw, "list_profiles", lambda: [{"name": "p", "url": "https://staging.example", "session": "s1", "default": True}])
-    calls = []
-
-    def fake(cmd, **k):
-        calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="https://staging.example/account/login?ReturnUrl=/me\n" if cmd[-2:] == ["get", "url"] else "", stderr="")
-
-    out = sw.browser_check(run=fake)
-    assert out["signed_in"] is False and "SIGNED OUT" in out["text"] and "Never type a password" in out["text"] and "shipwright browser login" in out["text"]
-    ok = sw.browser_check(run=lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, stdout="https://staging.example/me/home\n" if cmd[-2:] == ["get", "url"] else "", stderr=""))
-    assert ok["signed_in"] is True
-    assert all(c[0] == "agent-browser" and "fill" not in c and "type" not in c for c in calls)         # it only opens a page and reads the URL
-
-
-def test_browser_check_over_several_hosts_reports_each_one(monkeypatch):
-    monkeypatch.setattr(sw, "list_profiles", lambda: [{"name": "p", "url": "https://staging.example", "session": "s1", "default": True}])
-
-    def fake(cmd, **k):
-        if cmd[-2:] == ["get", "url"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="https://localhost:44350/account/login\n" if "localhost" in fake.last else "https://staging.example/me\n", stderr="")
-        fake.last = cmd[-1]
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-
-    out = sw.browser_check(run=fake, hosts=["https://staging.example", "https://localhost:44350"])
-    assert out["signed_in"] is False and out["results"] == {"https://staging.example": True, "https://localhost:44350": False}
-    assert "SIGNED OUT on https://localhost:44350" in out["text"] and "Not a stop" in out["text"] and "Never type a password" in out["text"] and "shipwright browser login" in out["text"]
-    assert sw._args(["--host", "a", "x", "--host", "b", "--host"], "--host") == ["a", "b"]
 
 
 def test_a_profile_serve_port_round_trips_and_browser_plan_lists_the_origins(tmp_path, monkeypatch, capsys):
@@ -2270,63 +2252,11 @@ class _Runner:
         return r
 
 
-def test_the_signed_in_check_uses_the_saved_login_with_restore():
-    run = _Runner()
-    ok, _ = sw._check_one("https://staging.degreed.com", "stg", run)
-    assert ok and all(c[:5] == ["agent-browser", "--session", "stg", "--restore", "stg"] for c in run.calls)
-
-
-def test_browser_login_opens_the_login_page_headed_with_restore_and_types_nothing(tmp_path, monkeypatch):
-    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
-    run = _Runner()
-    res = sw.browser_login(host="https://staging.degreed.com", run=run, manual=True)
-    assert res["ok"] and "TEST user" in res["text"] and "--done" in res["text"] and "stores no password" in res["text"]
-    opened = run.calls[0]
-    assert "--headed" in opened and "--restore" in opened and opened[-1] == "https://staging.degreed.com/account/login"
-    assert not any(w in " ".join(" ".join(c) for c in run.calls) for w in ("fill", "type", "auth save", "password"))
-
-
-def test_browser_login_refuses_production_and_needs_a_host(tmp_path, monkeypatch):
-    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
-    run = _Runner()
-    for bad in ("https://degreed.com", "https://www.degreed.com", "https://production.example.com"):
-        res = sw.browser_login(host=bad, run=run)
-        assert not res["ok"] and "production" in res["text"]
-    assert run.calls == [] and not sw.browser_login(run=run)["ok"]
-
-
-def test_browser_login_done_checks_the_session_saves_and_locks_the_files(tmp_path, monkeypatch):
-    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
-    home = tmp_path / "ab"
-    (home / "sessions").mkdir(parents=True)
-    (home / "sessions" / "s.json").write_text("{}")
-    (home / "sessions").chmod(0o755)
-    (home / "sessions" / "s.json").chmod(0o644)
-    run = _Runner()
-    res = sw.browser_login(host="https://staging.degreed.com", done=True, run=run, home=home)
-    assert res["ok"] and "1 file(s) locked" in res["text"] and run.calls[-1][-1] == "close"
-    assert (home / "sessions").stat().st_mode & 0o777 == 0o700 and (home / "sessions" / "s.json").stat().st_mode & 0o777 == 0o600
-
-
-def test_browser_login_done_while_signed_out_saves_nothing(tmp_path, monkeypatch):
-    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
-    run = _Runner(landed="https://staging.degreed.com/account/login")
-    res = sw.browser_login(host="https://staging.degreed.com", done=True, run=run, home=tmp_path / "ab")
-    assert not res["ok"] and "SIGNED OUT" in res["text"] and not any(c[-1] == "close" for c in run.calls)
-
-
-def test_the_browser_agents_start_agent_browser_with_the_restore_key():
-    base = ROOT / "plugins" / "shipwright" / "agents"
-    for name in ("reproducer.md", "acceptance-verifier.md"):
-        t = (base / name).read_text()
-        assert "AGENT_BROWSER_RESTORE=" in t, name
-
-
 class _VaultRunner:
-    """A fake agent-browser: signed out until `auth login` runs (if the vault has the profile and the login works)."""
+    """A fake playwright-cli: `eval location.href` answers where the page landed (signed in, signed out, or the browser's error page)."""
 
-    def __init__(self, vault=("shipwright-staging",), login_works=True, snap=""):
-        self.calls, self.vault, self.login_works, self.in_, self.snap = [], vault, login_works, False, snap
+    def __init__(self, login_works=True, landed=""):
+        self.calls, self.signed_in, self.landed = [], login_works, landed
 
     def __call__(self, cmd, **kw):
         self.calls.append(cmd)
@@ -2336,89 +2266,9 @@ class _VaultRunner:
             stderr = ""
         r = R()
         r.stdout = ""
-        if cmd[:3] == ["agent-browser", "auth", "list"]:
-            r.stdout = "Auth profiles:\n" + "".join("  %s test-user https://staging.degreed.com/account/login\n" % n for n in self.vault) if self.vault else "No auth profiles saved\n"
-        elif "auth" in cmd and "login" in cmd:
-            self.in_ = self.login_works
-        elif "snapshot" in cmd:
-            r.stdout = self.snap
-        elif "get" in cmd:
-            r.stdout = "https://staging.degreed.com/me" if self.in_ else "https://staging.degreed.com/account/login?ReturnUrl=/me"
+        if "eval" in cmd:
+            r.stdout = '"%s"' % (self.landed or ("https://staging.degreed.com/me" if self.signed_in else "https://staging.degreed.com/account/login?ReturnUrl=/me"))
         return r
-
-
-def test_vault_profiles_reads_only_the_names():
-    assert sw.vault_profiles(_VaultRunner(("a", "b"))) == ["a", "b"] and sw.vault_profiles(_VaultRunner(())) == []
-
-
-def test_a_signed_out_session_with_a_saved_vault_login_signs_in_by_itself(tmp_path):
-    run = _VaultRunner()
-    ok, text = sw._check_one("https://staging.degreed.com", "shipwright-staging", run)
-    assert ok and "by itself" in text and "vault profile shipwright-staging" in text
-    login = next(c for c in run.calls if "auth" in c and "login" in c)
-    assert login[-2:] == ["--url", "https://staging.degreed.com/account/login"]
-    assert not any(w in " ".join(" ".join(c) for c in run.calls) for w in ("password", "fill", "--password"))   # the plugin never touches the secret
-
-
-def test_a_failed_vault_login_is_a_clear_not_a_stop_message_and_names_the_fix():
-    ok, text = sw._check_one("https://staging.degreed.com", "shipwright-staging", _VaultRunner(login_works=False))
-    assert not ok and "did not sign in" in text and "Not a stop" in text and "auth delete" in text
-
-
-def test_no_saved_login_says_the_one_time_setup_once_with_password_stdin():
-    ok, text = sw._check_one("https://staging.degreed.com", "shipwright-staging", _VaultRunner(vault=()))
-    assert not ok and "auth save shipwright-staging" in text and "--password-stdin" in text and "model never sees it" in text and "Never type a password yourself" in text
-
-
-def test_the_vault_login_is_never_tried_on_a_production_host():
-    run = _VaultRunner()
-    sw._check_one("https://www.degreed.com", "shipwright-staging", run)
-    assert not any("auth" in c and "login" in c for c in run.calls)
-
-
-def test_browser_login_is_automatic_by_default_and_manual_only_on_request(tmp_path, monkeypatch):
-    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
-    run = _VaultRunner(vault=("shipwright",))                              # no profile: the default session name is `shipwright`
-    res = sw.browser_login(host="https://staging.degreed.com", run=run, profile="")
-    assert res["ok"] and not any("--headed" in c for c in run.calls)       # no window, no person
-    run2 = _VaultRunner(vault=())
-    assert not sw.browser_login(host="https://staging.degreed.com", run=run2)["ok"] and not any("--headed" in c for c in run2.calls)
-
-
-_TWO_STEP = ('- textbox "What is your email or username?" [required, ref=e6]\n- button "Continue" [ref=e8]\n- textbox [ref=e5]\n')
-_ONE_STEP = ('- textbox "Email" [required, ref=e1]\n- textbox "Password" [required, ref=e2]\n- button "Continue" [ref=e3]\n')
-
-
-def test_a_two_step_login_page_gets_the_username_and_continue_before_the_vault_login():
-    run = _VaultRunner(snap=_TWO_STEP)
-    ok, _ = sw._check_one("https://staging.degreed.com", "shipwright-staging", run)
-    assert ok
-    cmds = [" ".join(c) for c in run.calls]
-    fill = next(i for i, c in enumerate(cmds) if " fill " in c)
-    click = next(i for i, c in enumerate(cmds) if " click " in c)
-    login = next(i for i, c in enumerate(cmds) if " auth login " in c)
-    assert fill < click < login and cmds[fill].endswith("@e6 test-user") and cmds[click].endswith("@e8")
-    assert "--no-navigate" in run.calls[login] and run.calls[login][-2:] == ["--submit-selector", sw.TWO_STEP_SUBMIT] and "LogIn-1c2" in sw.TWO_STEP_SUBMIT and "password" not in " ".join(cmds[fill:click + 1]).lower()
-
-
-def test_a_one_step_login_page_goes_straight_to_the_vault_login():
-    run = _VaultRunner(snap=_ONE_STEP)
-    ok, _ = sw._check_one("https://staging.degreed.com", "shipwright-staging", run)
-    assert ok and not any(" fill " in " ".join(c) or " click " in " ".join(c) for c in run.calls)
-    assert "--no-navigate" not in next(c for c in run.calls if "auth" in c and "login" in c)
-
-
-def test_an_origin_that_does_not_load_is_unreachable_not_signed_in():
-    class Down(_VaultRunner):
-        def __call__(self, cmd, **kw):
-            r = super().__call__(cmd, **kw)
-            if "get" in cmd:
-                r.stdout = "chrome-error://chromewebdata/"
-            return r
-    run = Down()
-    ok, text = sw._check_one("https://localhost:44330", "shipwright-staging", run)
-    assert not ok and "UNREACHABLE" in text and "Not a stop" in text
-    assert not any("auth" in c and "login" in c for c in run.calls)       # no login is tried on a page that did not load
 
 
 def _serve_setup(tmp_path, monkeypatch, url="https://staging.example", port_arg=()):
@@ -2541,7 +2391,7 @@ def test_browser_ready_reports_an_environment_block_per_origin_and_never_a_stop(
     root = _ready_setup(tmp_path, monkeypatch)
     res = sw.browser_ready(root, run=_VaultRunner(login_works=False), serve_fn=lambda r, p: {"ok": False, "text": "port busy"}, sleep=lambda s: None)
     by = {o["origin"]: o for o in res["origins"]}
-    assert not res["ready"] and by["https://staging.degreed.com"]["status"] == "login_failed" and by["(served branch)"]["status"] == "serve_failed"
+    assert not res["ready"] and by["https://staging.degreed.com"]["status"] == "signed_out" and by["(served branch)"]["status"] == "serve_failed"
     assert all(o["text"].startswith("ENV:") for o in res["origins"]) and "not a stop" in res["text"] and "unverified" in res["text"]
 
 
@@ -2560,10 +2410,10 @@ def test_browser_ready_retries_an_origin_that_was_still_starting_once(tmp_path, 
 
         def __call__(self, cmd, **kw):
             r = super().__call__(cmd, **kw)
-            if "get" in cmd:
+            if "eval" in cmd:
                 Starting.n += 1
                 if Starting.n == 1:
-                    r.stdout = "chrome-error://chromewebdata/"
+                    r.stdout = '"chrome-error://chromewebdata/"'
             return r
     res = sw.browser_ready(root, run=Starting(), serve=False, sleep=lambda s: None)
     assert res["ready"] and res["origins"][0]["status"] == "ready"
@@ -2634,6 +2484,7 @@ def test_a_ui_criterion_is_unverified_only_after_the_local_stack(tmp_path):
     (tmp_path / "review.md").write_text("VERDICT: pass\n")
     run("plan-review", "--file", "plan.md", "--verdict", "pass", "--review", "review.md")
     run("approve", "--criteria", "AC1: x")
+    _browser_blocked(tmp_path, "unreachable")
     r = run("criteria-check", "--ac", "1", "--result", "unverified", "--reason", "the test user cannot open authoring on staging")
     assert r.returncode == 1 and "local stack" in (r.stderr + r.stdout)
     assert run("local-attempt", "--reason", "stack up failed: Docker is not running").returncode == 0

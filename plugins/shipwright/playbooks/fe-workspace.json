@@ -350,7 +350,7 @@
   }
  ],
  "browser_verify": {
-  "how": "To check a change in a browser, serve the branch from the worktree (staging runs main): `PROXY_HOST=https://staging.degreed.com PROXY_LOCAL_PORT=<port> npx nx serve app-lxp --port <port> --no-tui` (the repo's `npm run start:lxp` uses 44300, which a local stack may hold), then drive it with `agent-browser` (see the acceptance-verifier agent); or use the browser-verify agent (user-invoked): it drives the real LXP app headless with `npx playwright cli` (accessibility-tree snapshots first, screenshots only when visuals matter), reuses an authenticated session via the browser-session skill, and can compare against Figma. Playwright MCP is a last resort.",
+  "how": "To check a change in a browser, serve the branch from the worktree (staging runs main): `PROXY_HOST=https://staging.degreed.com PROXY_LOCAL_PORT=<port> npx nx serve app-lxp --port <port> --no-tui` (the repo's `npm run start:lxp` uses 44300, which a local stack may hold), then drive it with `playwright-cli` (see the acceptance-verifier agent); or use the browser-verify agent (user-invoked): it drives the real LXP app headless with `npx playwright cli` (accessibility-tree snapshots first, screenshots only when visuals matter), reuses an authenticated session via the browser-session skill, and can compare against Figma. Playwright MCP is a last resort.",
   "source": {
    "path": ".claude/agents/browser-verify.md",
    "line": 20

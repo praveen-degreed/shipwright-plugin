@@ -28,6 +28,8 @@ EVIDENCE (repeatable, combined freely):
                                                              (recorded, and refused where an item says it must execute)
                                                              runs it; a fail must show the symptom in its output, and a missing
                                                              command, a missing test runner or a timeout is never a valid fail
+    --red-on-main CMD --test PATH... --symptom TEXT          item 10: the test files are copied into a copy of main's code and CMD must fail
+                                                             there with the symptom (the test may be written after the fix)
     --file PATH                                              exists, has content, has the item's sections
     --repro FILE                                             a browser reproduction on staging: reproduction.json with status reproduced,
                                                              surface browser, a staging URL, steps and screenshots that exist (hashed)
@@ -496,6 +498,58 @@ def check_repro(path: str, started_ts: float = 0) -> dict:
     return e
 
 
+def base_copy(wt: str, run=subprocess.run) -> Path:
+    """A detached copy of the worktree's base (its merge base with origin/main), made once and reused: the code as it was before the fix."""
+    mb = _git(["merge-base", "origin/main", "HEAD"], wt, run).stdout.strip()
+    if not mb:
+        raise StepError("origin/main does not resolve in %s: fetch it" % wt)
+    d = home() / "base-copies" / ("%s-%s" % (Path(wt).name, mb[:10]))
+    if not (d / ".git").exists():
+        d.parent.mkdir(parents=True, exist_ok=True)
+        r = _git(["worktree", "add", "-q", "--detach", str(d), mb], wt, run)
+        if r.returncode:
+            raise StepError("could not make a copy of the base: %s" % (r.stderr or r.stdout).strip()[:160])
+        try:
+            import worktree
+            common = Path(wt) / _git(["rev-parse", "--git-common-dir"], wt, run).stdout.strip()
+            worktree.prepare(common.resolve().parent, d, run=run)     # node_modules from the person's clone, as for the worktree
+        except Exception:  # noqa: BLE001
+            pass
+    return d
+
+
+def check_red_on_main(cmd: str, tests: list, symptom: str, wt: str, timeout: int = RUN_TIMEOUT, run=subprocess.run) -> dict:
+    """The bug's test is red on main's code, whenever it was written: the test files are copied from the worktree into a copy of the base and the command
+    runs there. The copy is put back afterwards, so the base stays main's code."""
+    if not wt:
+        raise StepError("--red-on-main needs the worktree from item 9")
+    if not tests:
+        raise StepError("--red-on-main needs --test PATH for each test file the command runs (relative to the worktree)")
+    base = base_copy(wt, run)
+    copied = []
+    for t in tests:
+        src = Path(wt) / t
+        if not src.is_file():
+            raise StepError("--test %s: no such file in the worktree" % t)
+        dst = base / t
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(src.read_bytes())
+        copied.append(t)
+    try:
+        e = check_run(cmd, "fail", str(base), timeout, run, "", symptom)
+    finally:
+        for t in copied:                         # back to main's code: a tracked file is restored, a new one removed
+            if _git(["checkout", "--", t], str(base), run).returncode != 0:
+                try:
+                    (base / t).unlink()
+                except OSError:
+                    pass
+    e["red_on_main"] = True
+    e["cwd"] = str(base)
+    e["files"] = {t: hashlib.sha256((Path(wt) / t).read_bytes()).hexdigest() for t in copied}
+    return e
+
+
 def check_file(path: str, sections=()) -> dict:
     f = Path(path).expanduser()
     e = {"kind": "file", "path": str(f), "ok": False}
@@ -731,6 +785,8 @@ def gather(a: list, s: dict, sections=(), run=subprocess.run) -> list:
         if "--static" in a:
             e["static"] = True
         out.append(e)
+    for c in _vals(a, "--red-on-main"):
+        out.append(check_red_on_main(c, _vals(a, "--test"), _val(a, "--symptom"), wt, int(_val(a, "--timeout", RUN_TIMEOUT)), run))
     out += [check_file(p, sections) for p in _vals(a, "--file")]
     out += [check_repro(p, s.get("started_ts", 0)) for p in _vals(a, "--repro")]
     out += [check_worktree(p, run) for p in _vals(a, "--worktree")]
@@ -945,7 +1001,7 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
 
 
 # what a red run outside a checkout must call to show anything about the code (audit 2026-11-18, defect 3: `echo SYMPTOM; exit 1` closed items 3 and 4)
-DRIVES = re.compile(r"\b(curl|wget|https?://|playwright|agent-browser|puppeteer|npx|npm|pnpm|yarn|node|python3?|pytest|jest|nx|dotnet|go|java|mvn|gradle|psql|sqlcmd|"
+DRIVES = re.compile(r"\b(curl|wget|https?://|playwright|playwright-cli|puppeteer|npx|npm|pnpm|yarn|node|python3?|pytest|jest|nx|dotnet|go|java|mvn|gradle|psql|sqlcmd|"
                     r"sqlite3|shipwright|git|docker|kubectl|az|gh|promptfoo|uv|poetry|ruby|cargo)\b")
 
 

@@ -282,3 +282,24 @@ def test_start_records_the_plugin_version_and_the_repos_it_did_not_search(tmp_pa
     assert s["kind"] == "bug"
     pad = (cl.task_dir("PD-1") / "scratchpad.md").read_text()
     assert "plugin %s" % cl.plugin_version() in pad and "not searched (the plugin's own repo): shipwright-plugin" in pad
+
+
+def test_a_test_written_after_the_fix_is_proven_red_on_mains_code(repo, tmp_path, capsys):
+    close_until(10, repo, tmp_path)
+    (repo / "a.py").write_text("def f():\n    return 2\n")              # the fix came first
+    (repo / "test_f.py").write_text("import sys\nsys.path.insert(0, '.')\nfrom a import f\nassert f() == 2, 'f returned %s' % f()\n")
+    cmd = "python3 -B test_f.py"
+    assert step("done", "10", "PD-1", "--red-on-main", cmd, "--test", "test_f.py", "--symptom", "f returned 1") == 0
+    it = state()["items"][9]
+    assert it["status"] == "done" and it["evidence"][0]["red_on_main"] and it["evidence"][0]["files"]["test_f.py"]
+    base = Path(it["evidence"][0]["cwd"])
+    assert not (base / "test_f.py").exists() and "return 1" in (base / "a.py").read_text()    # the copy is main's code again
+    assert step("done", "11", "PD-1", "--run", cmd, "--expect", "pass", "--cwd", str(repo)) == 0
+
+
+def test_a_test_that_passes_on_mains_code_is_refused(repo, tmp_path):
+    close_until(10, repo, tmp_path)
+    (repo / "test_g.py").write_text("assert True\n")
+    step("done", "10", "PD-1", "--red-on-main", "python3 -B test_g.py", "--test", "test_g.py", "--symptom", "AssertionError")
+    it = state()["items"][9]
+    assert it["status"] == "open" and "exit 0" in it["evidence"][-1]["why"]

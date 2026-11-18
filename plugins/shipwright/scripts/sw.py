@@ -17,7 +17,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright design-compare --expected F --actual B   Figma values against browser-computed values within a stated tolerance
     shipwright serve up|status|stop   serve this worktree's branch with the repo's dev server (playbook `dev_server`) on a free port; a UI fix is checked on the branch, not on staging
     shipwright browser ready [--no-serve] [--json]   one call: serve the branch and sign in every origin by itself; a blocked origin is reported as ENV, never a stop
-    shipwright browser plan|check|login [--manual [--done]]   sign-in preflight; logs in by itself from a saved test login (agent-browser vault); `--manual` signs in by hand once
+    shipwright browser plan|check|login [--done]          sign-in preflight (Playwright); `login` opens a visible window where a person signs in once, `--done` saves it
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
     shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
@@ -238,82 +238,11 @@ def design_compare(expected: dict, actual: dict, tol_px: float = 1.0, tol_color:
 SHIPWRIGHT_EXPERTS = ("angular-nx-expert", "dotnet-expert", "fastapi-expert")
 
 
-def vault_profiles(run=subprocess.run) -> list:
-    """Names of the logins saved in agent-browser's auth vault (`agent-browser auth list`: one line per profile, `NAME USER URL`). Names only: the password is never read."""
-    try:
-        out = run(["agent-browser", "auth", "list"], capture_output=True, text=True, timeout=30).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
-    return [ln.split()[0] for ln in out.splitlines() if ln.startswith("  ") and ln.split()]
-
-
-TWO_STEP_SUBMIT = 'button[data-dgat="LogIn-1c2"], #continueBtn'   # the Degreed login button is `type="button"`, which agent-browser's default submit selectors (type=submit) miss; the data-dgat id is the stable one
-
-
-def vault_username(name: str, run=subprocess.run) -> str:
-    """The username saved with a vault profile (second word of its `auth list` line). A username is not a secret; the password is never read."""
-    try:
-        out = run(["agent-browser", "auth", "list"], capture_output=True, text=True, timeout=30).stdout
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    for ln in out.splitlines():
-        w = ln.split()
-        if ln.startswith("  ") and len(w) > 1 and w[0] == name:
-            return w[1]
-    return ""
-
-
-def _two_step_prelude(base: list, url: str, user: str, run) -> bool:
-    """Some login pages ask for the username, then Continue, and only then show the password box (staging does). `auth login` waits for both boxes at once and times out there.
-    If the page shows a username box and a Continue button but no password box, fill the username (not a secret) and press Continue, so the password box is on the page when
-    `auth login --no-navigate` runs. Returns True when it did this."""
-    if not user:
-        return False
-    run(base + ["open", url + "/account/login"], capture_output=True, text=True, timeout=90)
-    run(base + ["wait", "4000"], capture_output=True, text=True, timeout=30)
-    snap = run(base + ["snapshot", "-i"], capture_output=True, text=True, timeout=30).stdout
-    boxes = re.findall(r'textbox "([^"]+)".*?ref=(e\d+)', snap)
-    cont = re.search(r'button "(?:Continue|Next)".*?ref=(e\d+)', snap)
-    if not boxes or not cont or any("password" in label.lower() for label, _ in boxes):
-        return False
-    run(base + ["fill", "@" + boxes[0][1], user], capture_output=True, text=True, timeout=30)
-    run(base + ["click", "@" + cont.group(1)], capture_output=True, text=True, timeout=30)
-    run(base + ["wait", "4000"], capture_output=True, text=True, timeout=30)
-    return True
-
-
-VAULT_SETUP = ("one-time setup by a person, once, with the staging TEST user (the password goes straight into agent-browser's vault; the model never sees it):\n"
-               "  agent-browser auth save %(name)s --url %(url)s/account/login --username TEST_USER --password-stdin\n"
-               "after that every run logs in by itself, and again whenever the session expires")
-
-
 def _check_one(url: str, session: str, run, auto: bool = True) -> tuple:
-    """(signed_in, text) for one origin: opens /me and looks at where it lands; only a /account/login URL means signed out."""
-    base = ["agent-browser", "--session", session, "--restore", session, "--ignore-https-errors"]   # --restore: a login saved by `browser login` is used
-    try:
-        run(base + ["open", url + "/me"], capture_output=True, text=True, timeout=90)
-        landed = run(base + ["get", "url"], capture_output=True, text=True, timeout=30).stdout.strip().splitlines()[-1:] or [""]
-    except (OSError, subprocess.SubprocessError) as e:
-        return False, "could not run agent-browser (%s): install it, or record every browser criterion unverified" % type(e).__name__
-    if landed[0].startswith(("chrome-error:", "about:")):    # the browser's own error page: nothing is serving this origin, so it is neither signed in nor signed out
-        return False, ("ENV: UNREACHABLE: %s did not load (the browser showed its own error page). Start the app on that origin first (a dev server or the local stack), then check again. "
-                       "Not a stop: record the browser criteria unverified and go on." % url)
-    if ("/account/login" in landed[0] or not landed[0]) and auto and not _production_host(url) and session in vault_profiles(run):
-        try:        # a login saved in the vault: sign in by itself, no person involved
-            two = _two_step_prelude(base, url, vault_username(session, run), run)   # username, Continue, then the password box
-            run(base + ["auth", "login", session, "--url", url + "/account/login"] + (["--no-navigate", "--submit-selector", TWO_STEP_SUBMIT] if two else []), capture_output=True, text=True, timeout=120)
-            run(base + ["open", url + "/me"], capture_output=True, text=True, timeout=90)
-            landed = run(base + ["get", "url"], capture_output=True, text=True, timeout=30).stdout.strip().splitlines()[-1:] or [""]
-        except (OSError, subprocess.SubprocessError):
-            pass
-        if "/account/login" not in landed[0] and landed[0]:
-            return True, "signed in on %s (session %s) by itself, with the saved test login (vault profile %s)" % (url, session, session)
-        return False, ("ENV: SIGNED OUT on %s: the saved login (vault profile %s) did not sign in (a changed password, a challenge or a locked account?). Not a stop: record the browser criteria unverified and go on. "
-                       "A person can fix the saved login: agent-browser auth delete %s, then the one-time setup again." % (url, session, session))
-    if "/account/login" in landed[0] or not landed[0]:
-        return False, ("ENV: SIGNED OUT on %s (session %s). Not a stop: try a saved login (`agent-browser auth list`), otherwise record the browser criteria unverified and go on. "
-                       "Never type a password yourself. No saved login for this session: %s. (Or sign in by hand once in a window: `shipwright browser login --manual --host %s`.)" % (url, session, VAULT_SETUP % {"name": session, "url": url}, url))
-    return True, "signed in on %s (session %s), landed on %s" % (url, session, landed[0])
+    """(signed_in, text) for one origin, through Playwright (browser.py). `auto` is kept for callers; nothing signs in by itself any more: a person signs
+    in once (`shipwright browser login`) and the profile keeps the session."""
+    import browser
+    return browser.check_one(url, session, run)
 
 
 def _profile_row(profile: str):
@@ -322,7 +251,7 @@ def _profile_row(profile: str):
 
 
 def browser_check(profile: str = "", host: str = "", run=subprocess.run, hosts=None) -> dict:
-    """Is the browser session signed in? Opens the saved profile's URL (or --host) with agent-browser and looks at where it lands. With `hosts` (a list) every origin is checked in the same session
+    """Is the browser session signed in? Opens the saved profile's URL (or --host) with Playwright and looks at where it lands. With `hosts` (a list) every origin is checked in the same session
     and the result has `results` per host: cookies are per host, so staging signed in says nothing about localhost.
     Never signs in and never reads a credential; says what the person must do."""
     p = _profile_row(profile)
@@ -345,23 +274,10 @@ def _production_host(url: str) -> bool:
     return bool(re.search(r"(^|//)(www\.)?degreed\.com(/|$)", url)) or "production" in url.lower()
 
 
-def lock_browser_sessions(home=None) -> int:
-    """agent-browser writes saved sessions world-readable. A saved login is as sensitive as a password, so make the folder and its files private to the user. Returns the number of files locked."""
-    d = Path(home or Path.home() / ".agent-browser") / "sessions"
-    n = 0
-    if d.is_dir():
-        os.chmod(d, 0o700)
-        for f in d.glob("*"):
-            if f.is_file():
-                os.chmod(f, 0o600)
-                n += 1
-    return n
-
-
 def browser_login(profile: str = "", host: str = "", done: bool = False, run=subprocess.run, home=None, manual: bool = False) -> dict:
-    """Sign in once, keep the session. The person signs in themselves in a visible window as the staging TEST user; the plugin types nothing and stores no password.
-    Without `done`: open the login page headed with `--restore`, so closing the browser saves the cookies. With `done`: check that the session is signed in, close it (saving the state)
-    and lock the saved files to the user. Never production."""
+    """Sign in once, keep the session. The person signs in themselves in a visible window as the staging TEST user (Playwright, a persistent profile);
+    the plugin types nothing and stores no password. Without `done` (and without --manual) it only checks; `--manual` opens the window. Never production."""
+    import browser
     p = _profile_row(profile)
     session = (p or {}).get("session") or "shipwright"
     url = (host or (p or {}).get("url") or "").rstrip("/")
@@ -369,22 +285,12 @@ def browser_login(profile: str = "", host: str = "", done: bool = False, run=sub
         return {"ok": False, "text": "no profile and no --host: shipwright browser login --host https://staging.degreed.com"}
     if _production_host(url):
         return {"ok": False, "text": "refusing %s: verification never signs in to production; use a staging host and a TEST user" % url}
-    base = ["agent-browser", "--session", session, "--restore", session]
     if not manual and not done:
-        ok, text = _check_one(url, session, run)     # a saved login is used by itself; otherwise the check says what the one-time setup is
-        return {"ok": ok, "text": text}
-    try:
-        if not done:
-            run(base + ["--headed", "--ignore-https-errors", "open", url + "/account/login"], capture_output=True, text=True, timeout=90)
-            return {"ok": True, "text": "opened %s/account/login in a visible window (session %s).\nSign in there as the staging TEST user, never a real person's account. The plugin types nothing and stores no password.\nWhen the page shows you signed in, run: shipwright browser login --done --host %s" % (url, session, url)}
         ok, text = _check_one(url, session, run)
-        if not ok:
-            return {"ok": False, "text": text}
-        run(base + ["close"], capture_output=True, text=True, timeout=60)   # closing saves the restore state
-        n = lock_browser_sessions(home)
-        return {"ok": True, "text": "%s\nsaved for later runs (%d file(s) locked to your user). It lasts until the site expires the session; run `shipwright browser login` again then." % (text, n)}
-    except (OSError, subprocess.SubprocessError) as e:
-        return {"ok": False, "text": "could not run agent-browser (%s): install it (see `shipwright doctor`)" % type(e).__name__}
+        if ok:
+            return {"ok": True, "text": text}
+        return browser.login(url, session, False, run)
+    return browser.login(url, session, done, run)
 
 
 def browser_plan(profile: str = "") -> list:
@@ -526,14 +432,14 @@ def _ready_status(ok: bool, text: str) -> str:
         return "ready"
     if "UNREACHABLE" in text:
         return "unreachable"
-    if "did not sign in" in text:
-        return "login_failed"
-    return "no_login"
+    if "SIGNED OUT" in text:
+        return "signed_out"
+    return "no_browser"
 
 
 def browser_ready(root, profile: str = "", serve: bool = True, run=subprocess.run, serve_fn=None, sleep=time.sleep) -> dict:
     """One call that makes the browser ready for verification, with nobody to wait for: serve the branch (when the repo's playbook has a `dev_server` and `serve` is true), then check every
-    origin (staging and the served branch) and sign in by itself from the saved vault login. An unreachable origin is retried once. Result: {ready: bool, origins: [{origin, status, text}], text}.
+    origin (staging and the served branch) and use the person's saved sign-in (a Playwright profile). An unreachable origin is retried once. Result: {ready: bool, origins: [{origin, status, text}], text}.
     A blocked origin is an environment problem (`ENV:`), never a product failure and never a stop: record its browser criteria `unverified` with that reason and go on."""
     p = _profile_row(profile)
     session = (p or {}).get("session") or "shipwright"
@@ -561,6 +467,31 @@ def browser_ready(root, profile: str = "", serve: bool = True, run=subprocess.ru
     lines = ["%s: %s" % (r["status"], r["text"]) for r in rows]
     head = "READY: %s" % ", ".join(r["origin"] for r in rows) if ready else "NOT READY (environment, not a stop): record the browser criteria on the blocked origins `unverified` with the ENV reason and go on"
     return {"ready": ready, "origins": rows, "text": head + "\n" + "\n".join(lines)}
+
+
+def record_browser_ready(res: dict, find=None) -> bool:
+    """Keep the CLI's own browser result on the task (when one exists here): a criterion is recorded unverified only when this attempt failed, never on
+    a sentence the agent writes. Returns True when it was recorded."""
+    import taskstate as ts
+    try:
+        root, t = (find or ts.find_task)(Path.cwd())
+    except Exception:  # noqa: BLE001
+        return False
+    if not t:
+        return False
+    t["browser_ready"] = {"at": int(time.time()), "ready": bool(res.get("ready")),
+                          "origins": [{"origin": o.get("origin"), "status": o.get("status"), "text": redact.text(str(o.get("text") or ""))[:240]} for o in res.get("origins") or []]}
+    ts.save(root, t)
+    return True
+
+
+LOCAL_ORIGIN = re.compile(r"^(https?://)?(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(/|$)", re.IGNORECASE)
+
+
+def _local_env(t: dict, url: str) -> bool:
+    """The fix is checked on the local setup: the served branch on localhost, or the task's local stack. Staging runs main and cannot show the fix."""
+    stack = ((t.get("stack") or {}).get("url") or "").rstrip("/")
+    return bool(LOCAL_ORIGIN.match(url or "")) or bool(stack and (url or "").startswith(stack))
 
 
 def _args(args: list, flag: str) -> list:
@@ -1173,11 +1104,21 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             ev = _arg(a, "--reason", "") or ev
             if not ev.strip():
                 raise ValueError("unverified needs --reason TEXT: why it could not be checked (for example: no signed-in browser session in a headless run)")
+            br = t.get("browser_ready") or {}
+            local_blocked = [o for o in br.get("origins") or [] if o.get("status") != "ready" and (o.get("origin") == "(served branch)" or _local_env(t, o.get("origin", "")))]
+            if ts.verify_mode(t) in ("ui", "full-stack") and not ev.startswith("ENV: hardware") and not local_blocked:
+                raise ValueError("a UI criterion is checked in a browser on the local setup after the fix: run `shipwright browser ready` in the worktree (it serves the branch "
+                                 "and opens it). Unverified is recorded only when that attempt reports the local origin blocked (or for hardware: --reason \"ENV: hardware ...\")")
+            if local_blocked:
+                ev = "%s [the CLI's browser ready: %s]" % (ev, "; ".join("%s %s" % (o["origin"], o["status"]) for o in local_blocked))
             if ts.verify_mode(t) in ("ui", "full-stack") and t.get("local_env") and not (t.get("stack") or {}).get("url") and not (t.get("local_attempt") or {}).get("reason"):
                 raise ValueError("before a criterion is recorded unverified, try the next surface: the local stack (`shipwright stack use`, or `shipwright stack up`). "
                                  "If it cannot start or be reached, `shipwright task local-attempt --reason TEXT` first; then unverified, with what both surfaces showed")
         if result == "pass" and not (ev and ((Path(root) / ev).exists() or Path(ev).exists()) and env_url):
             raise ValueError("a pass needs --evidence FILE that exists (a screenshot or recording) and --env URL it was checked on")
+        if result == "pass" and ts.verify_mode(t) in ("ui", "full-stack") and not _local_env(t, env_url) and not re.match(r"unit", env_url.lower()):
+            raise ValueError("a UI fix passes on the local setup (the served branch on localhost, or the task's local stack), not on %s: staging runs main, so it "
+                             "can show the bug but not the fix" % env_url)
         if "production" in env_url.lower() or re.search(r"(^|//)(www\.)?degreed\.com", env_url):
             raise ValueError("verification never runs against production")
         t.setdefault("criteria_checks", {})[ac] = {"criterion": items[int(ac) - 1], "result": result, "evidence": ev, "env": env_url, "at": int(__import__("time").time())}
@@ -2205,6 +2146,7 @@ def main(argv: list) -> int:
             return 0 if res["ok"] else 1
         if a[:2] == ["browser", "ready"]:
             res = browser_ready(_git_toplevel(Path.cwd()), _arg(a, "--profile", ""), serve="--no-serve" not in a)
+            record_browser_ready(res)
             print(json.dumps(res, indent=1) if "--json" in a else res["text"])
             return 0 if res["ready"] else 1
         if a[:2] == ["browser", "login"]:

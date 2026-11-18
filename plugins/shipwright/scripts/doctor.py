@@ -43,7 +43,7 @@ def checks(env=None, which=shutil.which, run=subprocess.run, py=None) -> list:
     jira = bool(which("jira"))
     add("jira CLI", "optional", jira, which("jira") or "not found (tickets can be pasted instead)", "install the Jira CLI and log in")
     add("JIRA_API_TOKEN", "optional", bool(env.get("JIRA_API_TOKEN")), "set" if env.get("JIRA_API_TOKEN") else "not set", "export JIRA_API_TOKEN in your shell profile")
-    add("agent-browser", "optional", bool(which("agent-browser")), which("agent-browser") or "not found (browser checks are recorded unverified)", "install agent-browser")
+    add("playwright-cli", "optional", bool(which("playwright-cli")), which("playwright-cli") or "not found (browser checks are recorded unverified)", "npm i -g @playwright/cli")
     add("node and npm", "optional", bool(which("node")) and bool(which("npm")), "found" if which("node") and which("npm") else "not found (needed for fe-workspace)", "install Node (fnm or nvm)")
     add("dotnet 8", "optional", bool(which("dotnet")), which("dotnet") or "not found (needed to build Degreed; try ~/.dotnet)", "install the .NET 8 SDK")
     add("uv or python venv", "optional", bool(which("uv")), which("uv") or "not found (Python repos use their own venv; uv runs this plugin's tests)", "brew install uv")

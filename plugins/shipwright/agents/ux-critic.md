@@ -13,8 +13,8 @@ Inputs: the approved criteria, the worktree, where the change runs (local dev se
 if the ticket has one, and the repo's playbook (`shipwright playbook show`: design-system and accessibility rules, experts such as
 the Apollo and accessibility skills). The human signs in to the browser session; you never sign in or handle credentials.
 
-Look at the real UI with `agent-browser` or Playwright, and take screenshots as evidence (`.shipwright/evidence/ux-*.png`).
-Also run `agent-browser a11y --json` and `errors` on the changed screen (`shipwright:browser-verify` section 4b) and report only what touches the change.
+Look at the real UI with Playwright (`playwright-cli`), and take screenshots as evidence (`.shipwright/evidence/ux-*.png`).
+Also run the axe-core audit and `console` on the changed screen (`shipwright:browser-verify` section 4b) and report only what touches the change.
 
 Check:
 1. **Flow:** can a first-time user complete the task without guessing? Dead ends, surprising jumps, lost state on refresh or back.
