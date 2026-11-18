@@ -15,7 +15,8 @@ import taskstate  # noqa: E402
 
 REDIRECT = re.compile(r"(?:^|[\s;&|])\d*>>?\s*([^\s;&|<>]+)")
 TEE = re.compile(r"\btee\s+(?:-[a-z]+\s+)*([^\s;&|<>]+)")
-SED_I = re.compile(r"\bsed\s+(?:-[A-Za-z]*i[A-Za-z]*\S*\s+)(?:-e\s+)?(?:'[^']*'|\"[^\"]*\"|\S+)\s+([^\s;&|<>]+)")
+# macOS (BSD) sed takes the backup suffix as its own word, often empty: `sed -i '' 's/a/b/' FILE` (PD-138652 rerun: '' was read as the script and the script as the file)
+SED_I = re.compile(r"\bsed\s+(?:-[A-Za-z]*i[A-Za-z]*\S*\s+)(?:(?:''|\"\")\s+)?(?:-e\s+)?(?:'[^']*'|\"[^\"]*\"|\S+)\s+([^\s;&|<>]+)")
 
 
 MASK = {">": "\x01", "<": "\x02", "|": "\x03", ";": "\x04", "&": "\x05"}

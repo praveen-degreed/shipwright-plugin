@@ -80,6 +80,22 @@ def main() -> int:
     except ValueError:
         return 0
     out = decide(event if isinstance(event, dict) else {})
+    try:
+        import telemetry
+        key = ""
+        try:
+            import taskstate
+            _, t = taskstate.find_task(event.get("cwd") or os.getcwd())
+            key = (t or {}).get("ticket", "")
+        except Exception:  # noqa: BLE001
+            pass
+        if out:
+            telemetry.emit("stop_blocked", key=key, reason=str(out.get("reason") or out.get("decision") or "")[:80])
+        u = telemetry.usage(event.get("transcript_path") or "")
+        if u:
+            telemetry.emit("session_usage", key=key, **u)        # cumulative for the session; the summary keeps the latest line per session
+    except Exception:  # noqa: BLE001
+        pass
     if out:
         print(json.dumps(out))
     else:
