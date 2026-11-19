@@ -98,6 +98,8 @@ def main(a: list) -> int:
 
 
 def hook() -> int:
+    if os.environ.get("SHIPWRIGHT_REVIEWER"):
+        return 0      # the reviewer the CLI starts is not a Shipwright run
     try:
         ev = json.load(sys.stdin)
     except ValueError:

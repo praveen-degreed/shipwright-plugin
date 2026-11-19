@@ -14,6 +14,7 @@
     shipwright step facts [KEY] --repo NAME... --proof ACn=unit|browser-local|api-local|eval|none... --datadog "query=..; env=..; window=..; count=N" | --datadog-none TEXT
                          --docs REPO:PATH... | --docs-none TEXT [--reuse TEXT] [--decided TEXT]
                                                          phase 1: every data point the build needs, checked; item 9 refuses without it
+    shipwright step questions                            the question digest every bug answers before the build (checklists/fix-questions.json)
     shipwright step need N --reason TEXT [KEY]           add an optional item to this ticket's plan (items 4, 6, 7, 8 run only when a recorded
                                                          fact calls for them: a slow red run, a regression, a cause not shown by a run)
     shipwright step block N --reason TEXT [KEY]          only items marked blockable: the flow stops here, the reason goes to the person
@@ -31,6 +32,7 @@ EVIDENCE (repeatable, combined freely):
     --red-on-main CMD --test PATH... --symptom TEXT          item 10: the test files are copied into a copy of main's code and CMD must fail
                                                              there with the symptom (the test may be written after the fix)
     --file PATH                                              exists, has content, has the item's sections
+    --gates                                                  item 12: the gates the CLI ran (or its background job) all pass, on the code as it is now
     --repro FILE                                             a browser reproduction on staging: reproduction.json with status reproduced,
                                                              surface browser, a staging URL, steps and screenshots that exist (hashed)
     --worktree PATH                                          a branch (not main) that contains origin/main
@@ -318,6 +320,8 @@ def _brief(e: dict) -> str:
                                                    " [static: reads the code, does not run it]" if e.get("static") else "")
     if k == "file":
         return e["path"]
+    if k == "gates":
+        return "gates run by the CLI: %s" % ", ".join("%s %s" % (g, "pass" if x == 0 else "exit %s" % x) for g, x in (e.get("gates") or {}).items())
     if k == "repro":
         return "browser reproduction %s on %s, %d screenshot(s)" % (e.get("status") or "?", e.get("env") or "?", len(e.get("screenshots") or {}))
     if k == "worktree":
@@ -520,6 +524,17 @@ def base_copy(wt: str, run=subprocess.run) -> Path:
     return d
 
 
+def inside(root: str, path: str) -> str:
+    """PATH (absolute, or relative to ROOT) as a path relative to ROOT, refused when it resolves outside ROOT (`..`, another folder, a symlink out).
+    A run gave an absolute --test path; joined onto the copy it named the worktree's own file, and the clean-up deleted it (AIDATASCI bench run)."""
+    r = Path(root).resolve()
+    p = Path(path) if os.path.isabs(path) else r / path
+    try:
+        return str(p.resolve().relative_to(r))
+    except ValueError:
+        raise StepError("%s is outside %s: give a path inside the worktree" % (path, root))
+
+
 def check_red_on_main(cmd: str, tests: list, symptom: str, wt: str, timeout: int = RUN_TIMEOUT, run=subprocess.run) -> dict:
     """The bug's test is red on main's code, whenever it was written: the test files are copied from the worktree into a copy of the base and the command
     runs there. The copy is put back afterwards, so the base stays main's code."""
@@ -528,12 +543,13 @@ def check_red_on_main(cmd: str, tests: list, symptom: str, wt: str, timeout: int
     if not tests:
         raise StepError("--red-on-main needs --test PATH for each test file the command runs (relative to the worktree)")
     base = base_copy(wt, run)
+    rels = [inside(wt, t) for t in tests]                 # every path, absolute or relative, is resolved to one inside the worktree first
     copied = []
-    for t in tests:
-        src = Path(wt) / t
+    for t in rels:
+        src, dst = Path(wt) / t, base / t
         if not src.is_file():
             raise StepError("--test %s: no such file in the worktree" % t)
-        dst = base / t
+        inside(str(base), str(dst))                       # and its target inside the copy, never anywhere else
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(src.read_bytes())
         copied.append(t)
@@ -543,12 +559,49 @@ def check_red_on_main(cmd: str, tests: list, symptom: str, wt: str, timeout: int
         for t in copied:                         # back to main's code: a tracked file is restored, a new one removed
             if _git(["checkout", "--", t], str(base), run).returncode != 0:
                 try:
-                    (base / t).unlink()
-                except OSError:
+                    (Path(base) / inside(str(base), str(base / t))).unlink()   # only a file inside the copy is ever removed
+                except (OSError, StepError):
                     pass
     e["red_on_main"] = True
     e["cwd"] = str(base)
     e["files"] = {t: hashlib.sha256((Path(wt) / t).read_bytes()).hexdigest() for t in copied}
+    return e
+
+
+def check_gates(wt: str, run=subprocess.run) -> dict:
+    """The gates the CLI ran (`shipwright task gates`, or its background job): every required gate passes, no job is still running, and the results
+    describe the worktree as it is now (the content they ran on is recorded with them)."""
+    e = {"kind": "gates", "ok": False}
+    if not wt:
+        e["why"] = "no worktree yet (item 9)"
+        return e
+    try:
+        t = json.loads((Path(wt) / ".shipwright" / "task.json").read_text())
+    except (OSError, ValueError):
+        e["why"] = "no task in the worktree: `shipwright task init` first"
+        return e
+    job = Path(wt) / ".shipwright" / "gates-job.json"
+    if job.is_file():
+        try:
+            os.kill(int(json.loads(job.read_text()).get("pid")), 0)
+            e["why"] = "the gates are still running: `shipwright task gates --status`"
+            return e
+        except (OSError, ValueError, TypeError):
+            pass
+    import taskstate
+    gates = t.get("gates") or {}
+    req = t.get("required_gates") or []
+    failed = [g for g in req if not taskstate.gate_ok(gates.get(g))]
+    now = fingerprint(wt, run)
+    e.update(gates={g: (gates.get(g) or {}).get("exit") for g in req}, tree=t.get("gates_tree", ""))
+    if not req or not gates:
+        e["why"] = "no gate results: run `shipwright task gates` (or `--start` for a long run)"
+    elif failed:
+        e["why"] = "gate(s) failed: %s" % ", ".join(failed)
+    elif not t.get("gates_tree") or t["gates_tree"] != now:
+        e["why"] = "the gate results describe older code (the worktree changed since): run the gates again"
+    else:
+        e["ok"] = True
     return e
 
 
@@ -807,6 +860,8 @@ def gather(a: list, s: dict, sections=(), run=subprocess.run) -> list:
         out.append(check_red_on_main(c, _vals(a, "--test"), _val(a, "--symptom"), wt, int(_val(a, "--timeout", RUN_TIMEOUT)), run))
     out += [check_file(p, sections) for p in _vals(a, "--file")]
     out += [check_repro(p, s.get("started_ts", 0)) for p in _vals(a, "--repro")]
+    if "--gates" in a:
+        out.append(check_gates(wt, run))
     out += [check_worktree(p, run) for p in _vals(a, "--worktree")]
     if "--commit" in a:
         out.append(check_commit(wt, run))
@@ -983,6 +1038,14 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
         for e in new:
             if e["kind"] == "run" and e.get("ok") and ref_runs and not any(same_command(e["cmd"], r["cmd"], (fx["sha"], fx["before"]), fx["repo"], run) for r in ref_runs):
                 e["ok"], e["why"] = False, "this must be the same command item %d ran red (only the commit may differ), or a green proves nothing about that red" % sp["same_as"]
+    if sp.get("at_fix_place") and fix_places(s) and worktree(s):
+        changed = changed_paths(worktree(s), run)
+        if not set(fix_places(s)) & set(changed):
+            for e in new:
+                if e.get("ok"):
+                    e["ok"], e["why"] = False, ("the fix changes none of the places phase 1 chose (fix_place: %s); it changes %s. Fix where the answer "
+                                                "says, or record the reason with new answers (`shipwright step facts --answers FILE`)"
+                                                % (", ".join(fix_places(s)), ", ".join(changed[:6]) or "nothing"))
     srcs = [x for x in sp.get("repeats", []) if item(s, x)["status"] != "skipped"]
     reds = [r for x in srcs for r in item(s, x)["evidence"] if r["kind"] == "run" and r.get("ok") and r.get("expect") == "fail"]
     if reds:                                      # item 11: the fix is proven by the very test (item 10) and loop (item 3) that went red, not by any passing command
@@ -1176,10 +1239,73 @@ def _repo_owners(clone: Path, run=subprocess.run) -> dict:
             "skills": sorted({n.split("/")[2] for n in names if n.startswith(".claude/skills/") and n.count("/") >= 3})}
 
 
+def fix_questions() -> list:
+    return json.loads((TEMPLATES / "fix-questions.json").read_text())["questions"]
+
+
+def check_answers(path: str, run=subprocess.run) -> tuple:
+    """The question digest (checklists/fix-questions.json), answered in a JSON file: {"<id>": {"answer": TEXT, "cites": [{"path", "line", "quote",
+    "repo"}]}}. Every question needs an answer of a sentence or more and the cites it asks for; each cite's quote must be on its line on origin/main.
+    Returns (answers as recorded, errors)."""
+    qs = fix_questions()
+    how = ("--answers FILE: a JSON file answering the questions in checklists/fix-questions.json (`shipwright step questions` prints them), "
+           "{\"<id>\": {\"answer\": TEXT, \"cites\": [{\"path\": P, \"line\": N, \"quote\": Q, \"repo\": CLONE}]}}")
+    if not path:
+        return {}, [how]
+    try:
+        data = json.loads(Path(path).expanduser().read_text())
+    except (OSError, ValueError) as x:
+        return {}, ["%s cannot be read as JSON (%s). %s" % (path, str(x)[:80], how)]
+    out, errs = {}, []
+    for q in qs:
+        a = data.get(q["id"]) or {}
+        text = " ".join(str(a.get("answer") or "").split())
+        if len(text) < 20:
+            errs.append("question %r is not answered: %s" % (q["id"], q["ask"]))
+            continue
+        cites, bad = [], []
+        for c in a.get("cites") or []:
+            spec_ = "%s:%s" % (c.get("path"), c.get("line"))
+            repo = str(Path(os.path.expanduser(str(c.get("repo") or ""))))
+            e = check_cite(spec_, str(c.get("quote") or ""), repo if c.get("repo") else "", "origin/main", run) if c.get("quote") else {"ok": False, "why": "no quote"}
+            (cites if e.get("ok") else bad).append({"path": c.get("path"), "line": c.get("line"), "quote": c.get("quote"), "repo": c.get("repo"),
+                                                   **({} if e.get("ok") else {"why": e.get("why", "")})})
+        if bad:
+            errs.append("question %r: cite(s) not on origin/main: %s" % (q["id"], "; ".join("%s:%s (%s)" % (b["path"], b["line"], b["why"][:80]) for b in bad)))
+        if len(cites) < q.get("cites", 0):
+            errs.append("question %r needs %d cite(s) of code on origin/main (PATH:LINE and a quote on that line)" % (q["id"], q["cites"]))
+        out[q["id"]] = {"answer": text, "cites": cites}
+    return out, errs
+
+
+def changed_paths(wt: str, run=subprocess.run) -> list:
+    """Files the worktree changes against its base: committed since the merge base with origin/main, plus uncommitted and new files."""
+    mb = _git(["merge-base", "origin/main", "HEAD"], wt, run).stdout.strip()
+    out = set(_git(["diff", "--name-only", mb], wt, run).stdout.split()) if mb else set()
+    out |= {l[3:].strip() for l in _git(["status", "--porcelain"], wt, run).stdout.splitlines() if l[3:].strip() and not l[3:].startswith(".shipwright")}
+    return sorted(out)
+
+
+def fix_places(s: dict) -> list:
+    """The files the answer to `fix_place` cites: where the plan says the fix goes."""
+    return sorted({c["path"] for c in ((s.get("phase1") or {}).get("answers") or {}).get("fix_place", {}).get("cites", [])})
+
+
 def facts(key: str, s: dict, a: list, run=subprocess.run) -> str:
     """Phase 1: every data point the build needs, recorded before the worktree (item 9 refuses without it). The CLI reads what it can itself (the
     ticket, open work, the red proof, the cite, the probe, the repos' own agents and standards, ask-class words) and checks what the agent names
     (repos exist, docs exist on origin/main, a proof for each criterion, a Datadog lookup or why not)."""
+    if s.get("phase1") and _val(a, "--pr-key") and not _vals(a, "--repo"):       # the key a person gave after phase 1: only that is updated
+        p1 = s["phase1"]
+        k, rules = pr_key_needs(key, [r["repo"] for r in p1.get("P4_repos", [])], _val(a, "--pr-key"))
+        if not k or k == key and rules:
+            raise StepError("--pr-key %s does not match the PR title rule of %s" % (_val(a, "--pr-key"), ", ".join(rules) or "the repos"))
+        p1["pr_key"] = k
+        p1.pop("pr_key_missing", None)
+        save(key, s)
+        (task_dir(key) / "phase1.json").write_text(json.dumps(p1, indent=1))
+        journal(key, "[phase 1] PR key %s recorded" % k)
+        return "PR key %s recorded: the draft PR's title starts with it" % k
     errs, p1 = [], {}
     done1 = item(s, 1)["status"] == "done" and item(s, 2)["status"] == "done"
     p1["P1_ticket"] = {"ok": done1, "expected_actual": next((e.get("text") for e in item(s, 2)["evidence"] if e.get("ok") and e["kind"] == "note"), "")}
@@ -1202,6 +1328,18 @@ def facts(key: str, s: dict, a: list, run=subprocess.run) -> str:
             continue
         p1["P4_repos"].append({"repo": r, "owners": _repo_owners(clone, run)})
     p1["P5_reuse"] = _val(a, "--reuse")
+    pr_key, rules = pr_key_needs(key, [r["repo"] for r in p1["P4_repos"]], _val(a, "--pr-key"))
+    if rules and not pr_key:
+        if len(" ".join(_val(a, "--pr-key-none").split())) >= 20:
+            p1["pr_key_missing"] = {"why": _val(a, "--pr-key-none"), "rules": rules}
+        else:
+            errs.append("--pr-key KEY or --pr-key-none \"why\": the PR title must match %s, and %s does not. Give the ticket key this work ships "
+                        "under, or say why there is none: the build goes on, and the draft PR waits for a person's key (ask now, not at the PR)"
+                        % ("; ".join("%s %s" % kv for kv in rules.items()), key))
+    elif pr_key:
+        p1["pr_key"] = pr_key
+    if _val(a, "--pr-key") and not pr_key:
+        errs.append("--pr-key %s does not match the PR title rule of %s" % (_val(a, "--pr-key"), ", ".join(rules) or "the repos"))
     proofs = {}
     for x in _vals(a, "--proof"):
         ac, _, how = x.partition("=")
@@ -1250,6 +1388,9 @@ def facts(key: str, s: dict, a: list, run=subprocess.run) -> str:
             errs.append("--docs %s: give REPO:PATH of a doc on origin/main that this change makes stale (it is updated in the same PR)" % d)
     if not docs and len(_val(a, "--docs-none")) < 10:
         errs.append("--docs REPO:PATH for each doc this change makes stale (for example fe-workspace kb/ feature pages), or --docs-none \"why none\"")
+    answers, aerrs = check_answers(_val(a, "--answers"), run)
+    errs += aerrs
+    p1["answers"] = answers
     if errs:
         raise StepError("the data points are not complete:\n- " + "\n- ".join(errs))
     p1["at"] = int(time.time())
@@ -1266,7 +1407,28 @@ def facts(key: str, s: dict, a: list, run=subprocess.run) -> str:
                                                                     "; read its CLAUDE.md first" if o["claude_md"] else ""))
     if p1.get("P7_gap"):
         out.append("  gap: " + p1["P7_gap"])
+    if p1.get("pr_key_missing"):
+        out.append("  PR: the draft PR needs a ticket key a person gives (%s). Ask for it now in your report and build on: item 14 waits for "
+                   "`shipwright step facts ... --pr-key KEY`" % "; ".join(p1["pr_key_missing"]["rules"]))
     return "\n".join(out)
+
+
+def pr_key_needs(key: str, repos: list, given: str = "") -> tuple:
+    """What the repos' PRs need for a title (their playbooks' pr_title_pattern), found in phase 1, not at the PR. Returns (the key the PR title
+    starts with, or "" when there is none that every repo accepts; {repo: rule} for the repos whose rule the ticket key does not meet)."""
+    rules = {}
+    for r in repos:
+        try:
+            pat = json.loads((TEMPLATES.parent / "playbooks" / ("%s.json" % r)).read_text()).get("pr_title_pattern", "")
+        except (OSError, ValueError):
+            continue
+        if pat and not re.search(pat, "%s: x" % key):
+            rules[r] = pat
+    if not rules:
+        return key, {}
+    if given and all(re.search(p, "%s: x" % given) for p in rules.values()):
+        return given, rules
+    return "", rules
 
 
 def proof_lines(key: str) -> list:
@@ -1450,6 +1612,11 @@ def close_without(key: str, s: dict, n: int, how: str, reason: str, ask: str = "
     ask = ask_class(ask) if ask else ask
     if ask and (how != "block" or ask not in ASK_CLASSES):
         raise StepError("--ask goes with block, and its class is one of: %s" % ", ".join(ASK_CLASSES))
+    if ask and ask not in ("stuck", "duplicate") and sp.get("needs_phase1") and not ((s.get("phase1") or {}).get("answers")):
+        # a decision about the fix is asked only after the thinking: the digest's `purpose` and `decided` answers often settle it, and when they do not,
+        # the person gets the question with the evidence (Protiviti rerun, 2026-11-19: the run asked "message or hide?" before asking what the setting is for)
+        raise StepError("answer the question digest first (`shipwright step questions`, then `shipwright step facts ... --answers FILE`): what the broken "
+                        "thing is for, where the fix belongs and what is already decided often settle this; if a decision is still needed, block after that")
     if not ask and not sp.get(flag):
         raise StepError("item %d is not %s: it closes only on evidence (%s)" % (n, flag, ", ".join(sp["need"])))
     if how == "skip" and sp.get("browser") and (s.get("fix") or {}).get("ui"):
@@ -1605,6 +1772,9 @@ def main(a: list, run=subprocess.run) -> int:
             s = load(key)
             print(verify(key, s, rest[0], rest[1:], run))
             return 0
+        if sub == "questions":
+            print("\n".join("%s (%s cite%s): %s" % (q["id"], q.get("cites", 0) or "no", "" if q.get("cites", 0) == 1 else "s", q["ask"]) for q in fix_questions()))
+            return 0
         key = _key(rest)
         s = load(key)
         early = reopen_early_asks(key, s)
@@ -1614,7 +1784,7 @@ def main(a: list, run=subprocess.run) -> int:
         if again:
             print("reopened item(s) %s: the worktree changed after they closed, so they are proven again on the code as it is now"
                   % ", ".join(map(str, again)), file=sys.stderr)
-        if sub not in ("need", "probe", "facts"):
+        if sub not in ("need", "probe", "facts", "questions"):
             planned = apply_plan(key, s)
             if planned:
                 print("not needed for this ticket: item(s) %s (`shipwright step list` says why; `shipwright step need N --reason TEXT` adds one back)"

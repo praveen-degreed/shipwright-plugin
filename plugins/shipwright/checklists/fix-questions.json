@@ -1,0 +1,45 @@
+{
+ "about": "The questions every bug answers before the build (phase 1, `shipwright step facts --answers FILE`). They are general, not about any one bug: the reasoning a careful developer does before choosing where a fix goes. Each answer rests on code it cites (PATH:LINE and a quote that is on that line on origin/main). The answer to `fix_place` is binding: item 11 refuses a fix that changes none of the places it cites.",
+ "questions": [
+  {
+   "id": "symptom",
+   "ask": "What exactly goes wrong, for whom, and where does the person see it?",
+   "cites": 0
+  },
+  {
+   "id": "origin",
+   "ask": "Which line produces the wrong behaviour? Follow it to where the wrong value or wrong decision is first made, not where it is noticed.",
+   "cites": 1
+  },
+  {
+   "id": "purpose",
+   "ask": "Answer from both directions. From the value: who reads the value the broken thing sets or shows (cite where it is consumed, not where it is displayed, saved or switched on), and the product, plan or org switch (a feature flag or an entitlement) that turns those readers on; a user permission inside a feature, or a check that mirrors the failing one, is not that switch. From the switch that shows the broken thing today: list everything that switch turns on (cite where), and say whether any of it reads the value. When none does, the thing is shown under the wrong switch and belongs under the switch whose features read it. Quote each switch's whole condition, every operand of its && and ||. When the broken thing is a group (several settings, fields, rows or options), answer for each member: members of one screen often belong to different features.",
+   "cites": 3
+  },
+  {
+   "id": "kind",
+   "ask": "Is the cause a wrong rule (a condition, a gate, a mapping, a default) or a valid case the code does not handle? Say which, and why.",
+   "cites": 1
+  },
+  {
+   "id": "fix_place",
+   "ask": "Where should the fix go (one place, or one per group member), and why there and not where the symptom shows? A thing shown only when its feature is on is gated on the feature's own switch from the purpose answer, not on a copy of the failing check, and on all of that switch's condition (or say which part is left out and why). When two places could each make the code consistent, the one the purpose answer supports wins; a choice left open between places is not an answer. A fix that handles the symptom (an error, a fallback) needs a stated reason the cause cannot be changed.",
+   "cites": 1
+  },
+  {
+   "id": "reach",
+   "ask": "What else uses the code the fix changes, and does the fix change their behaviour?",
+   "cites": 1
+  },
+  {
+   "id": "decided",
+   "ask": "Has the person, the ticket or an earlier decision already chosen the behaviour? If the request offers options, does the purpose answer already settle which one is right? A person decides only what the code, its history and the ticket cannot.",
+   "cites": 0
+  },
+  {
+   "id": "proof",
+   "ask": "How will each acceptance criterion be shown after the fix, and is that environment ready?",
+   "cites": 0
+  }
+ ]
+}

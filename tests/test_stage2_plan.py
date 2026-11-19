@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "plugins" / "shipwright" / "scripts"))
 
 import checklist as cl  # noqa: E402
-from test_checklist import close_until, git, repo, state, step  # noqa: E402,F401
+from test_checklist import close_until, git, repo, state, step, write_answers  # noqa: E402,F401
 
 
 def _repro(tmp_path, **over):
@@ -222,7 +222,7 @@ def test_phase_1_checks_what_the_agent_names(repo, tmp_path, monkeypatch, capsys
     git(repo, "push", "-q", "origin", "main")
     git(repo, "checkout", "-q", "shipwright/PD-1")
     assert _facts("--repo", "wt", "--proof", "AC1=browser-local", "--proof", "AC2=unit",
-                  "--datadog", "query=service:lxp @msg:switch; env=staging; window=7d; count=0; first=none", "--docs", "wt:CLAUDE.md") == 0
+                  "--datadog", "query=service:lxp @msg:switch; env=staging; window=7d; count=0; first=none", "--docs", "wt:CLAUDE.md", "--answers", str(write_answers(repo))) == 0
     out = capsys.readouterr().out
     assert "build with its own agents angular-expert" in out and "read its CLAUDE.md first" in out and "local stack is not set up" in out
     p1 = json.loads((cl.task_dir("PD-1") / "phase1.json").read_text())
@@ -236,7 +236,7 @@ def test_phase_1_stops_on_an_undecided_person_decision(repo, tmp_path, monkeypat
     step("done", "5", "PD-1", "--cite", "a.py:2", "--quote", "return 1", "--repo", str(repo))
     cl.probe("PD-1", state(), browser=lambda: {"ready": True, "origins": [{"origin": "https://staging.degreed.com", "status": "ready"}]}, stack_root=tmp_path / "none")
     monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(repo.parent))
-    base = ["--repo", "wt", "--proof", "AC1=unit", "--datadog-none", "a library function with no service logs", "--docs-none", "no doc describes f"]
+    base = ["--repo", "wt", "--proof", "AC1=unit", "--datadog-none", "a library function with no service logs", "--docs-none", "no doc describes f", "--answers", str(write_answers(repo))]
     assert _facts(*base) == 1 and "privacy decision" in capsys.readouterr().err
     assert _facts(*base, "--decided", "Product (A. Owner) decided on 2026-11-18: delete on removal") == 0
 

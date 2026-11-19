@@ -45,6 +45,18 @@ def state():
     return cl.load("PD-1")
 
 
+def write_answers(wt, fix_path="a.py"):
+    """The question digest answered for the fixture: f returns 1 at a.py:2, so the fix goes there."""
+    cite = [{"path": "a.py", "line": 2, "quote": "return 1", "repo": str(wt)}]
+    fix = [{"path": fix_path, "line": 2, "quote": "return 1", "repo": str(wt)}] if fix_path == "a.py" else [{"path": fix_path, "line": 1, "quote": "", "repo": str(wt)}]
+    ans = {q["id"]: {"answer": "The answer to %s for the fixture: f returns 1 where 2 is expected." % q["id"], "cites": cite * q.get("cites", 0)}
+           for q in cl.fix_questions()}
+    ans["fix_place"]["cites"] = fix
+    f = Path(wt).parent / "answers.json"
+    f.write_text(json.dumps(ans))
+    return f
+
+
 def record_phase1(wt, key="PD-1"):
     """Phase 1 the cheapest correct way: a probe (staging ready, no local stack) and the data points, with the fixture clone as the repo."""
     s = cl.load(key)
@@ -53,7 +65,7 @@ def record_phase1(wt, key="PD-1"):
     os.environ["SHIPWRIGHT_REPOS_ROOT"] = str(Path(wt).parent)
     try:
         assert step("facts", key, "--repo", Path(wt).name, "--proof", "AC1=unit", "--datadog-none", "a library function with no service logs",
-                    "--docs-none", "no doc describes f") == 0
+                    "--docs-none", "no doc describes f", "--answers", str(write_answers(wt))) == 0
     finally:
         if old is None:
             os.environ.pop("SHIPWRIGHT_REPOS_ROOT", None)

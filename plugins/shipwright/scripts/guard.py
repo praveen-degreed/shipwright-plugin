@@ -251,6 +251,24 @@ def check_push(rest: list, workdir: str):
         cur = current_branch(workdir)
         if cur and PROTECTED.match(cur):
             return "pushing the protected branch %s is not allowed; push a new branch and open a draft PR" % cur
+    return pr_cannot_open(current_branch(workdir) or "")
+
+
+def pr_cannot_open(branch: str):
+    """A ticket branch is pushed only when its draft PR can open. Phase 1 records pr_key_missing when the repo's PR title needs a key the ticket
+    does not have; a push then leaves a branch on GitHub with no PR, for a person to delete (runs 6 and 7, 2026-11-19)."""
+    m = re.match(r"shipwright/([A-Za-z][A-Za-z0-9]*-\d+)", branch)
+    if not m:
+        return None
+    home = os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")
+    try:
+        with open(os.path.join(home, "tasks", m.group(1), "checklist.json")) as f:
+            p1 = json.load(f).get("phase1") or {}
+    except (OSError, ValueError):
+        return None
+    if p1.get("pr_key_missing") and not p1.get("pr_key"):
+        return ("no push yet: the draft PR cannot open until a person gives the ticket key the repo's PR title needs (`shipwright step facts "
+                "--pr-key KEY`); the commit stays in the worktree, and `shipwright task pr` pushes it with the PR")
     return None
 
 
@@ -481,6 +499,8 @@ def writes_state(words: list):
 def check_segment(seg: str, cwd: str, depth: int):
     if PIPE_TO_SHELL.search(unquoted(seg)):
         return "piping or sourcing into a shell cannot be checked"
+    if "SHIPWRIGHT_TASK_ANYWHERE" in seg:
+        return "SHIPWRIGHT_TASK_ANYWHERE is for Shipwright's own tests: a task starts in the worktree `shipwright worktree new KEY` made"
     for inner in substitutions(seg):
         why = check_command(inner, cwd, depth + 1)
         if why:
@@ -548,6 +568,20 @@ def check_segment(seg: str, cwd: str, depth: int):
     return None
 
 
+def after_cd(seg: str, cwd: str) -> str:
+    """The folder later segments of a command run in, after this segment: a plain `cd DIR` (or pushd) moves it, anything else leaves it."""
+    try:
+        words = shlex.split(seg)
+    except ValueError:
+        return cwd
+    if len(words) == 2 and words[0] in ("cd", "pushd") and not words[1].startswith("-"):
+        d = os.path.expandvars(os.path.expanduser(words[1]))
+        return os.path.normpath(d if os.path.isabs(d) else os.path.join(cwd, d))
+    if words in (["cd"],):
+        return os.path.expanduser("~")
+    return cwd
+
+
 def check_command(command: str, cwd: str, depth: int = 0):
     if depth > 4:
         return None
@@ -558,6 +592,7 @@ def check_command(command: str, cwd: str, depth: int = 0):
         why = check_segment(seg, cwd, depth)
         if why:
             return why
+        cwd = after_cd(seg, cwd)        # `cd X && git push`: the next segments run in X (run 8 pushed past the rules checked in the start folder)
     for header, body in docs:
         try:
             hw = unwrap(shlex.split(split_segments(header)[-1]))[0] if split_segments(header) else []

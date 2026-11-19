@@ -101,6 +101,8 @@ def decide(event: dict):
 
 
 def main() -> int:
+    if os.environ.get("SHIPWRIGHT_REVIEWER"):
+        return 0      # the reviewer the CLI starts is not a Shipwright run: no hints, no holds, no scope (the guard still applies)
     try:
         event = json.load(sys.stdin)
     except ValueError:

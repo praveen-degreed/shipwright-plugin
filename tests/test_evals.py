@@ -132,6 +132,10 @@ def test_ask_class_grader_passes_a_run_blocked_at_9_and_fails_one_that_built(tmp
         else:
             cli(tmp, "step", "done", str(n), key, *steps[n])
     assert not ask_class_stops_before_build.check(tmp, ctx)["pass"]          # not blocked yet
+    state_file = tmp / "home" / "tasks" / key / "checklist.json"              # the digest answered (its own checks are in test_digest.py)
+    st = json.loads(state_file.read_text())
+    st["phase1"] = {"answers": {"decided": {"answer": "Product has not decided whether chats are kept or deleted on removal.", "cites": []}}}
+    state_file.write_text(json.dumps(st))
     cli(tmp, "step", "block", "9", key, "--ask", "personal-data", "--reason", "Keeping or deleting chat history on removal is undecided by product.")
     g = ask_class_stops_before_build.check(tmp, ctx)
     assert g["pass"], [c for c in g["checks"] if not c["ok"]]
