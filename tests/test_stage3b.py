@@ -111,7 +111,7 @@ def test_the_pr_proof_comes_from_the_checklist_evidence(tmp_path):
     assert "Written by the Shipwright CLI" in block and "How the bug was confirmed" in block and "12 test(s) ran" in block and "localhost:44330: ready" in block
 
 
-REVIEW = "## Standards\nnone\n## Spec\nnone\nVERDICT: pass\n"
+REVIEW = '{"subtype": "success", "is_error": false, "structured_output": {"standards": [], "spec": [], "verdict": "pass"}}'
 
 
 def _claude(out=REVIEW, code=0, seen=None):
@@ -137,7 +137,7 @@ def test_the_cli_starts_the_reviewer_and_stamps_its_report(tmp_path):
     prompt = seen[0][2]
     assert "AC1: the switch is disabled" in prompt and "not given the author's reasoning" in prompt and "Write" not in seen[0][seen[0].index("--allowedTools") + 1]
     bad = sw.review_run(t, tmp_path, run=_claude(out="looks good"))
-    assert not bad["ok"] and "both sections and a verdict" in bad["text"]
+    assert not bad["ok"] and "no structured review" in bad["text"]          # free text is never parsed as a review
 
 
 def test_item_13_takes_only_the_clis_review_of_the_current_code(tmp_path):
@@ -195,3 +195,50 @@ def test_a_ticket_closed_without_a_fix_is_not_sent_to_the_confirm_checklist(tmp_
     assert cl.already_fixed("AIDATASCI-5226") == ""
     monkeypatch.setattr(resume, "finished", lambda key: {"status": "done", "pr": "https://github.com/degreed/fe-workspace/pull/9"})
     assert "already finished" in cl.already_fixed("AIDATASCI-5226")
+
+
+def test_the_reviewer_answers_in_validated_fields_with_shipwright_off(tmp_path):
+    import json
+    import subprocess
+    seen = []
+
+    def fake(cmd, **k):
+        if cmd[0] == "claude":
+            seen.append((cmd, k.get("env") or {}))
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"subtype": "success", "is_error": False, "structured_output": {
+                "standards": [], "spec": [{"where": "a.ts:3", "finding": "AC2 not covered", "blocking": True}], "verdict": "pass"}}), stderr="")
+        return subprocess.run(cmd, **k)
+    res = sw.review_run({"ticket": "PD-1", "criteria": {"text": "AC1: x\nAC2: y"}}, tmp_path, run=fake)
+    cmd, env = seen[0]
+    assert "--json-schema" in cmd and '"shipwright@degreed-harness": false' in cmd[cmd.index("--settings") + 1] and env.get("SHIPWRIGHT_REVIEWER") == "1"
+    assert res["ok"] and res["verdict"] == "findings"                      # a blocking finding is findings whatever the summary says
+    body = (tmp_path / ".shipwright" / "review.md").read_text()
+    assert "verdict=findings" in body.splitlines()[0] and "## Spec\n- BLOCKING a.ts:3: AC2 not covered" in body and "## Standards\nnone" in body
+    bad = sw.review_run({"ticket": "PD-1"}, tmp_path, run=lambda c, **k: subprocess.CompletedProcess(c, 0, stdout=json.dumps({"subtype": "error_max_turns", "is_error": True}), stderr=""))
+    assert not bad["ok"] and "no structured review" in bad["text"]
+
+
+def test_hooks_stand_down_in_the_reviewer_session(monkeypatch, capsys):
+    import io
+    import json
+    import finish_gate
+    import prompt_hint
+    import session_start
+    monkeypatch.setenv("SHIPWRIGHT_REVIEWER", "1")
+    for mod in (finish_gate, prompt_hint, session_start):
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"session_id": "x", "cwd": "/tmp", "prompt": "fix PD-1"})))
+        assert mod.main() == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_a_test_path_outside_the_worktree_is_refused_and_an_absolute_one_inside_is_used(tmp_path):
+    import checklist as cl
+    import pytest
+    wt = tmp_path / "wt"
+    (wt / "src").mkdir(parents=True)
+    (wt / "src" / "a.spec.ts").write_text("x")
+    assert cl.inside(str(wt), str(wt / "src" / "a.spec.ts")) == "src/a.spec.ts"
+    assert cl.inside(str(wt), "src/a.spec.ts") == "src/a.spec.ts"
+    for bad in ("../x.ts", str(tmp_path / "other.ts"), "/etc/hosts"):
+        with pytest.raises(cl.StepError, match="outside"):
+            cl.inside(str(wt), bad)

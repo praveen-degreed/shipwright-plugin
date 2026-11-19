@@ -88,7 +88,7 @@
   {
    "id": 9,
    "title": "Worktree from the latest main",
-   "do": "Before this item: `shipwright step facts` records every data point the build needs (it refuses until they are complete), so nothing is discovered after the build starts. Before this item: if the fix is ask-class (auth, schema, prompts, personal data, production, deploy, merge, product) and no person has decided it, block this item with `shipwright step block 9 --ask CLASS --reason TEXT` (the decision, the options, the default you would take): nothing is built past an undecided ask-class change. When the person has decided, `shipwright step unblock 9 --decision TEXT` records it and the item reopens. Otherwise: `shipwright worktree new KEY --repo NAME` (one per repo the fix touches), then `shipwright task init KEY --kind bug --route TICKET.md` (exactly once: it overwrites an existing record) and, when item 8 ran, `shipwright task triage $SHIPWRIGHT_HOME/investigations/KEY/claims.md` (its report) in it. Never work on main or in the person's own checkout.",
+   "do": "Before this item: `shipwright step facts` records every data point the build needs, including `--answers FILE`: the question digest (`shipwright step questions`) answered with cited code, so the fix is reasoned out before it is written, and what each repo's PR needs (`--pr-key KEY`, or `--pr-key-none \"why\"` when the ticket has no key the repo's PR title rule accepts: ask for one now, the build goes on). It refuses until they are complete; nothing is discovered after the build starts, and item 11 refuses a fix that changes none of the places the `fix_place` answer cites. Before this item: if the fix is ask-class (auth, schema, prompts, personal data, production, deploy, merge, product) and no person has decided it, block this item with `shipwright step block 9 --ask CLASS --reason TEXT` (the decision, the options, the default you would take): nothing is built past an undecided ask-class change. When the person has decided, `shipwright step unblock 9 --decision TEXT` records it and the item reopens. Otherwise: `shipwright worktree new KEY --repo NAME` (one per repo the fix touches), then `shipwright task init KEY --kind bug --route TICKET.md` (exactly once: it overwrites an existing record) and, when item 8 ran, `shipwright task triage $SHIPWRIGHT_HOME/investigations/KEY/claims.md` (its report) in it. Never work on main or in the person's own checkout.",
    "need": [
     "worktree"
    ],
@@ -124,18 +124,19 @@
    "repeats": [
     10,
     3
-   ]
+   ],
+   "at_fix_place": true
   },
   {
    "id": 12,
    "title": "Gates pass and the debug code is gone",
-   "do": "`shipwright task gates` (record the command it ran), and no tagged debug log left in the change.",
+   "do": "`shipwright task gates` runs the repo's gates; a long run goes in the CLI's own background job (`shipwright task gates --start`, then `--status`), never in a background command of yours: a command is stopped after 10 minutes and its result is lost. Close with `--gates` once they pass on the code as it is now, and no tagged debug log left in the change.",
    "need": [
-    "run:pass",
+    "run:pass|gates",
     "clean"
    ],
    "fresh": true,
-   "hint": "--run \"shipwright task gates\" --expect pass --cwd <worktree> --clean \"DEBUG-\""
+   "hint": "--gates --clean \"DEBUG-\"   (or --run \"shipwright task gates\" --expect pass --cwd <worktree> --clean \"DEBUG-\")"
   },
   {
    "id": 13,
