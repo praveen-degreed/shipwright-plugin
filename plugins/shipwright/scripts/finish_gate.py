@@ -57,6 +57,12 @@ def decide(event: dict):
             why = checklist.session_hold(str(event.get("session_id") or ""))
         except ImportError:
             why = ""
+        if not why:
+            try:   # a breakdown this session split and reviewed (an epic, or a story or task split into items), with an item ready: keep going
+                import sw
+                why = sw.surfaces_hold(str(event.get("session_id") or ""))
+            except Exception:  # noqa: BLE001
+                why = ""
         return {"decision": "block", "reason": why} if why else None
     if any(n.get("class") in REAL_STOPS for n in taskstate.open_needs(t)):
         return None

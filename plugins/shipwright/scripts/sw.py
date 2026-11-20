@@ -998,6 +998,9 @@ def _task_cmd(a: list) -> int:
             if route["class"] == "trivial-safe" and not _arg(a, "--verify") and "--ui" not in a:
                 mode = "none"
         t = ts.new_task(a[2], kind, scope, gates, "--ui" in a, mode)
+        epic_qs = [q for q in _surface_progress(_surface_paths(a[2])[1]).get("questions") or [] if q.get("status") == "open"]
+        for q in epic_qs:                                     # a breakdown's open questions travel with each of its items, into each PR
+            t.setdefault("need_human", []).append(dict(q, n=len(t.get("need_human") or []) + 1, epic=True))
         if route:
             t["route"] = route
             if route["tier"] == "small":
@@ -1860,13 +1863,27 @@ def surface_cmd(a: list) -> str:
         raise ValueError("no surfaces file for %s at %s (write it with shipwright:surface-map and check it with `shipwright surface check`)" % (key, sf))
     prog = _surface_progress(pf)
     items = {it["id"]: it for it in doc.get("work_items") or []}
+    if sub_ == "question":
+        # a breakdown's open questions (an epic, or a story or task split into items), recorded before any item's task exists (two PD-135675
+        # runs, 2026-11-20, ended after the split because `task need-human` needs a task); every item's task gets them at `task init`
+        cls, q, dflt, ev = ts.ask_class(_arg(a, "--class")), _arg(a, "--question"), _arg(a, "--default"), (_arg(a, "--evidence", "") or "").strip()
+        if cls not in ts.NEED_CLASSES:
+            raise ValueError("--class is one of: %s" % ", ".join(ts.NEED_CLASSES))
+        if not q or not dflt or not ev:
+            raise ValueError("surface question needs --question TEXT, --default TEXT (what the items build on meanwhile) and --evidence TEXT")
+        qs = prog.setdefault("questions", [])
+        qs.append({"n": len(qs) + 1, "class": cls, "question": q, "default": dflt, "evidence": ev, "at": int(time.time()), "status": "open"})
+        ts._atomic_write(pf, json.dumps(prog, indent=1))
+        return ("%s: question %d recorded (%s); the items build on the default \"%s\", and each item's PR lists it. Now deliver the items: "
+                "`shipwright surface next %s`" % (key, len(qs), cls, dflt[:80], key))
     if sub_ == "review":
         v, rf = _arg(a, "--verdict"), _arg(a, "--file")
         if v not in ("pass", "findings_addressed"):
             raise ValueError("--verdict pass|findings_addressed (the plan-reviewer's verdict on the breakdown)")
         if not rf or not Path(rf).is_file() or not Path(rf).read_text().strip():
             raise ValueError("--file FILE: the plan-reviewer's report on the breakdown")
-        prog["review"] = {"verdict": v, "file": str(Path(rf).resolve()), "at": int(time.time())}
+        prog["review"] = {"verdict": v, "file": str(Path(rf).resolve()), "at": int(time.time()),
+                          "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}
         ts._atomic_write(pf, json.dumps(prog, indent=1))
         return "%s: breakdown review recorded (%s)" % (key, v)
     if sub_ == "done":
@@ -1875,7 +1892,9 @@ def surface_cmd(a: list) -> str:
             raise ValueError("no work item %r in %s (items: %s)" % (item, key, ", ".join(items)))
         prog["done"] = sorted(set(prog.get("done") or []) | {item})
         ts._atomic_write(pf, json.dumps(prog, indent=1))
-        return "%s: %s done (%d of %d)" % (key, item, len(prog["done"]), len(items))
+        left = [i for i in items if i not in prog["done"]]
+        return "%s: %s done (%d of %d)%s" % (key, item, len(prog["done"]), len(items),
+                                             "; next: `shipwright surface next %s`" % key if left else "; every item is done")
     if sub_ == "next":
         if not doc.get("ticket_kind"):
             raise ValueError("%s's surfaces file is not a breakdown (no `ticket_kind`); `surface next` is for epics and large stories" % key)
@@ -1891,8 +1910,37 @@ def surface_cmd(a: list) -> str:
             out.append("%s %s: %s\n  repo %s, layer %s%s\n  criteria:\n%s\n  start: shipwright worktree new %s --repo %s; shipwright task init %s --kind feature --route TICKET.md; approve with these criteria and put `%s: %s` in the PR body" % (
                 key, it["id"], it.get("title", ""), it.get("repo"), it.get("layer"), "; after " + ", ".join(it["depends_on"]) if it.get("depends_on") else "",
                 "\n".join("    AC%d: %s" % (n, c) for n, c in enumerate(it.get("criteria") or [], 1)), key, it.get("repo"), key, key, it["id"]))
+        qs = [q for q in prog.get("questions") or [] if q.get("status") == "open"]
+        if qs:
+            out.append("open questions (build on the defaults; each item's PR lists them):\n" + "\n".join(
+                "  %d [%s] %s (default: %s)" % (q["n"], q["class"], q["question"], q["default"]) for q in qs))
         return "\n\n".join(out)
-    raise ValueError("surface review|done|next KEY")
+    raise ValueError("surface review|done|next|question KEY")
+
+
+def surfaces_hold(session_id: str) -> str:
+    """Why this session may not stop yet: a breakdown it reviewed has an item ready (its dependencies done) that is not done. "" when it may stop
+    (no breakdown of its own, every item done, or every item left waits on one that is not done)."""
+    if not session_id:
+        return ""
+    for pf in sorted((home() / "surfaces").glob("*.progress.json")):
+        prog = _surface_progress(pf)
+        if (prog.get("review") or {}).get("session") != session_id:
+            continue
+        key = pf.name[:-len(".progress.json")]
+        try:
+            doc = json.loads((pf.parent / ("%s.json" % key)).read_text())
+        except (OSError, ValueError):
+            continue
+        done = set(prog.get("done") or [])
+        ready = [it["id"] for it in doc.get("work_items") or [] if it["id"] not in done and all(d in done for d in it.get("depends_on") or [])]
+        if ready:
+            return ("%s %s is ready: start it with `shipwright surface next %s` and its start commands. A breakdown (an epic, or a story or task "
+                    "split into items) is delivered item by item; the split is not the end of the run. An item whose own change is a decision only a "
+                    "person can make blocks on its own task (`shipwright task need-human`), and the run goes on to the next ready item; record the "
+                    "breakdown's own questions with "
+                    "`shipwright surface question %s ...`. When an item is finished, `shipwright surface done %s ITEM`." % (key, ready[0], key, key, key))
+    return ""
 
 
 def _lessons_file() -> Path:
@@ -2446,7 +2494,7 @@ def main(argv: list) -> int:
             return _task_cmd(a)
         if a[:1] == ["stack"]:
             return _stack_cmd(a)
-        if a[:2] in (["surface", "review"], ["surface", "done"], ["surface", "next"]) and len(a) >= 3:
+        if a[:2] in (["surface", "review"], ["surface", "done"], ["surface", "next"], ["surface", "question"]) and len(a) >= 3:
             print(surface_cmd(a))
             return 0
         if a[:2] in (["pack", "check"], ["pack", "status"], ["surface", "check"]) and len(a) >= 3:
