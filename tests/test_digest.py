@@ -182,6 +182,42 @@ def test_the_guard_follows_cd_before_a_push(repo, tmp_path, monkeypatch):
         assert "protected" in guard.check_command("cd %s && git push origin HEAD" % repo, str(elsewhere))
 
 
+def test_every_branch_a_push_sends_is_checked_and_an_unknown_one_is_refused(tmp_path, monkeypatch):
+    """AIDATASCI-5086 step 1c run 1 (2026-11-20): `for r in ...; do (cd $r; git push -u origin shipwright/NEW-1); done` pushed three ticket branches
+    with no PR key. The check read only the folder's branch, and the folder came from a variable, so it saw no branch at all."""
+    import guard
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    (tmp_path / "home" / "tasks" / "NEW-1").mkdir(parents=True)
+    (tmp_path / "home" / "tasks" / "NEW-1" / "checklist.json").write_text(json.dumps({"phase1": {"pr_key_missing": {"why": "pasted"}}}))
+    start = tmp_path / "start"
+    start.mkdir()
+    loop = "for r in a b c; do (cd $r; git push -u origin shipwright/NEW-1 2>&1 | tail -3); done"
+    assert "no push yet" in guard.check_command(loop, str(start))                             # the named branch is checked, wherever it runs
+    assert "no push yet" in guard.check_command("git push origin HEAD:shipwright/NEW-1", str(start))
+    assert "cannot be told" in guard.check_command("cd $r && git push -u origin HEAD", str(start))   # the folder is unknown: refused
+    assert guard.check_command("git push origin feature/x", str(start)) is None               # a named branch with no ticket record is fine
+
+
+def test_a_local_only_run_pushes_nothing_and_opens_no_pr(tmp_path, monkeypatch):
+    """The epic from state zero (2026-11-20): built locally and compared with the existing draft PRs, never pushed."""
+    import guard
+    import sw
+    monkeypatch.setenv("SHIPWRIGHT_LOCAL_ONLY", "1")
+    start = tmp_path / "s"
+    start.mkdir()
+    assert "local only" in guard.check_command("git push -u origin feature/x", str(start))
+    assert "local only" in guard.check_command("gh pr create --draft --title x --body y", str(start))
+    assert guard.check_command("gh pr list", str(start)) is None
+    try:
+        sw.open_draft_pr({"ticket": "NEW-1", "status": "active"}, str(start), "Praveen", "x",
+                         run=lambda *a, **k: (_ for _ in ()).throw(AssertionError("nothing may run")))
+        raise AssertionError("a PR opened in a local-only run")
+    except ValueError as e:
+        assert "local only" in str(e)
+    monkeypatch.delenv("SHIPWRIGHT_LOCAL_ONLY")
+    assert guard.check_command("git push -u origin feature/x", str(start)) is None
+
+
 def test_the_reviewer_checks_the_change_against_the_decided_design(monkeypatch):
     """Run 10: the digest chose the right switch; a reviewer who never saw why talked the run out of it."""
     ans = {"purpose": {"answer": "Only GA features read it; the Ask Maestro flag turns on nothing that does.", "cites": [{"path": "g.ts", "line": 20, "quote": "maestroGa &&"}]},

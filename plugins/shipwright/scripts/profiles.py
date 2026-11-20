@@ -77,3 +77,23 @@ def remove_profile(name) -> None:
     if data.get("default") == name:
         data["default"] = next(iter(sorted(data["profiles"])), None)
     _write_profiles(data)
+
+
+def mark_dev_env(repo: str, path: str, by: str, when: str) -> dict:
+    """The person's statement that a repo's local env file holds dev keys only, so a run may replay with the real model using it. Records the repo,
+    the path, who and when; never the file's values. Set by the person in their own terminal: the guard refuses it from a run."""
+    if not re.match(r"^[A-Za-z0-9._-]+$", repo or ""):
+        raise ProfileError("--repo is a clone name, e.g. degreed-coach-builder")
+    if not path or path.startswith("/") or ".." in path.split("/"):
+        raise ProfileError("--file is a path inside the repo, e.g. backend/.env")
+    if not by.strip():
+        raise ProfileError("--by NAME: who says these are dev keys")
+    data = _read_profiles()
+    data.setdefault("dev_envs", {})[repo] = {"file": path, "by": by, "at": when}
+    _write_profiles(data)
+    return data["dev_envs"][repo]
+
+
+def dev_envs() -> dict:
+    """{repo: {file, by, at}}: the env files a person marked as dev keys only."""
+    return _read_profiles().get("dev_envs") or {}
