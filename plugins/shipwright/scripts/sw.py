@@ -663,7 +663,7 @@ def render_review(sr: dict) -> str:
     return "\n".join(out + ["VERDICT: %s" % sr.get("verdict")])
 
 
-DESIGN_ANSWERS = ("purpose", "fix_place", "decided")
+DESIGN_ANSWERS = ("valid", "purpose", "fix_place", "else", "decided")
 
 
 def decided_design(key: str) -> str:
@@ -1670,6 +1670,8 @@ def pr_update(t: dict, root, by: str, push: bool = False, run=subprocess.run) ->
     if view.returncode != 0:
         raise ValueError("no open PR for this branch (open one with `task pr` first): %s" % (view.stderr or view.stdout).strip()[:200])
     pr = json.loads(view.stdout)
+    if push and os.environ.get("SHIPWRIGHT_LOCAL_ONLY"):
+        raise ValueError("this run is local only (SHIPWRIGHT_LOCAL_ONLY): nothing is pushed and no PR opens; the commits stay in the worktree for a person to compare. Finish the remaining steps locally and end with `shipwright task handoff --final`")
     if push:
         r = run(["git", "push", "origin", "HEAD"], cwd=root, capture_output=True, text=True)
         if r.returncode != 0:
@@ -1756,6 +1758,8 @@ def pr_key(t: dict) -> str:
 
 def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main", run=subprocess.run, body_file: str = "", prs=None) -> str:
     """Draft PR only. It opens once everything but the review is met (the repo's review runs on the PR, and its findings are fixed and pushed); done tasks may open one too."""
+    if os.environ.get("SHIPWRIGHT_LOCAL_ONLY"):
+        raise ValueError("this run is local only (SHIPWRIGHT_LOCAL_ONLY): nothing is pushed and no PR opens; the commits stay in the worktree for a person to compare. Finish the remaining steps locally and end with `shipwright task handoff --final`")
     if not approved_by:
         raise ValueError("opening a PR needs a person: --by NAME, or the current user")
     if t.get("status") not in ("active", "done"):
@@ -2411,6 +2415,18 @@ def main(argv: list) -> int:
             res = browser_check(_arg(a, "--profile", ""), _arg(a, "--host", ""), hosts=many if len(many) > 1 else None)
             print(res["text"])
             return 0 if res["signed_in"] else 1
+        if a[:2] == ["profile", "dev-env"]:
+            import profiles
+            import datetime as _dt
+            if not _arg(a, "--repo"):
+                rows = profiles.dev_envs()
+                print("\n".join("%s: %s (dev keys only, said %s on %s)" % (r, v["file"], v["by"], v["at"]) for r, v in rows.items()) or
+                      "no env file is marked dev-only: a person runs `shipwright profile dev-env --repo NAME --file PATH --by NAME` in their own terminal")
+                return 0
+            row = profiles.mark_dev_env(_arg(a, "--repo"), _arg(a, "--file"), _arg(a, "--by"), _dt.date.today().isoformat())
+            print("recorded: %s %s holds dev keys only (%s, %s). Runs may replay with the real model using it; its values are never read" %
+                  (_arg(a, "--repo"), row["file"], row["by"], row["at"]))
+            return 0
         if a[:2] == ["profile", "list"]:
             rows = list_profiles()
             if not rows:

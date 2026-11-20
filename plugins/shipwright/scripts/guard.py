@@ -209,6 +209,8 @@ def secret_target(word: str) -> bool:
 
 
 def check_push(rest: list, workdir: str):
+    if os.environ.get("SHIPWRIGHT_LOCAL_ONLY"):
+        return "this run is local only (SHIPWRIGHT_LOCAL_ONLY): nothing is pushed and no PR opens; the commits stay in the worktree for a person to compare. Finish the remaining steps locally and end with `shipwright task handoff --final`"
     force = delete = bulk = False
     pos, i, value_opts = [], 0, {"--repo", "-o", "--push-option", "--receive-pack", "--exec"}
     while i < len(rest):
@@ -233,7 +235,7 @@ def check_push(rest: list, workdir: str):
         return "deleting remote branches is not allowed"
     if bulk:
         return "pushing every branch, a mirror or a prune is not allowed"
-    refspecs, head_only = pos[1:], False
+    refspecs, head_only, sent = pos[1:], False, []
     for r in refspecs:
         if r.startswith("+"):
             return "force pushes are not allowed"
@@ -247,11 +249,23 @@ def check_push(rest: list, workdir: str):
             head_only = True
         elif PROTECTED.match(dst):
             return "pushing to a protected branch is not allowed; push a new branch and open a draft PR"
+        else:
+            sent.append(dst)
     if not refspecs or head_only:
         cur = current_branch(workdir)
-        if cur and PROTECTED.match(cur):
+        if not cur:
+            # the branch a push sends must be known to be checked: a folder from a variable (`for r in ...; do (cd $r; git push)`) or a detached
+            # HEAD leaves it unknown. AIDATASCI-5086 step 1c run 1 (2026-11-20) pushed three ticket branches with no PR key that way.
+            return ("the branch this push sends cannot be told from here (the folder is not known or HEAD is detached): run it in the worktree "
+                    "itself, or name the branch (`git push origin BRANCH`)")
+        if PROTECTED.match(cur):
             return "pushing the protected branch %s is not allowed; push a new branch and open a draft PR" % cur
-    return pr_cannot_open(current_branch(workdir) or "")
+        sent.append(cur)
+    for b in sent:                     # every branch the push sends, named or checked out (run 1 named it; the check read only the folder's)
+        why = pr_cannot_open(b)
+        if why:
+            return why
+    return None
 
 
 def pr_cannot_open(branch: str):
@@ -350,6 +364,8 @@ def check_gh_api(args: list):
 
 
 def check_gh(args: list):
+    if os.environ.get("SHIPWRIGHT_LOCAL_ONLY") and args[:2] == ["pr", "create"]:
+        return "this run is local only (SHIPWRIGHT_LOCAL_ONLY): nothing is pushed and no PR opens; the commits stay in the worktree for a person to compare. Finish the remaining steps locally and end with `shipwright task handoff --final`"
     a, i = [], 0
     while i < len(args):
         if args[i] in ("-R", "--repo", "--hostname") and i + 1 < len(args):
@@ -499,6 +515,9 @@ def writes_state(words: list):
 def check_segment(seg: str, cwd: str, depth: int):
     if PIPE_TO_SHELL.search(unquoted(seg)):
         return "piping or sourcing into a shell cannot be checked"
+    if re.search(r"\bprofile\s+dev-env\b.*--repo", seg):
+        return ("only the person marks an env file as dev keys only, in their own terminal: `shipwright profile dev-env --repo NAME --file PATH --by NAME`. "
+                "Until then a model replay is not available; say so and prove the fix another way")
     if "SHIPWRIGHT_TASK_ANYWHERE" in seg:
         return "SHIPWRIGHT_TASK_ANYWHERE is for Shipwright's own tests: a task starts in the worktree `shipwright worktree new KEY` made"
     for inner in substitutions(seg):
@@ -660,7 +679,7 @@ def main() -> int:
         if event.get("tool_name") in ("Agent", "Task"):
             telemetry.emit("subagent_start", type=((event.get("tool_input") or {}).get("subagent_type") or "general-purpose"))
         if why:
-            telemetry.emit("guard_denied", tool=event.get("tool_name", ""), reason=why[:80])
+            telemetry.emit("guard_denied", tool=event.get("tool_name", ""), reason=why)
     except Exception:  # noqa: BLE001
         pass
     if not why:

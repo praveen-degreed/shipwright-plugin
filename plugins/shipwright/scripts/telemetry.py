@@ -3,9 +3,15 @@
 
     shipwright telemetry [KEY] [--month YYYY-MM] [--json]   what the runs cost and where they stalled: steps closed and rejected, gate results,
                                                            guard denials, Stop blocks, subagents, fix rounds, tokens
+    shipwright telemetry report [KEY] [--since YYYY-MM-DD] [--json]
+                                                           per run: how it ended, time, tokens and cost per checklist item, every refusal with
+                                                           its reason, subagents, and how it reasoned; with no KEY, every run plus the rates
+                                                           across them (refusals per item, tokens and time per item, how runs ended)
 
-File: $SHIPWRIGHT_HOME/telemetry/events-YYYY-MM.jsonl. Fields are names, counts, ids and short fixed reasons: no ticket text, no log values,
-no personal data. A failure to write is ignored: telemetry never stops a run. Standard library only."""
+File: $SHIPWRIGHT_HOME/telemetry/events-YYYY-MM.jsonl, local only. Fields are names, counts, ids, code paths and reasons (redacted): no ticket text,
+no code, no log values, no personal data. SHIPWRIGHT_TELEMETRY=off writes nothing. A failure to write is ignored: telemetry never stops a run.
+Cost: tokens weighed by Anthropic's price ratios (output 5x input, cache write 1.25x, cache read 0.1x) as input-equivalent tokens; dollars when
+SHIPWRIGHT_PRICE_INPUT_PER_MTOK gives the model's input price per million tokens. Standard library only."""
 
 from __future__ import annotations
 
@@ -20,7 +26,10 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import home  # noqa: E402
 
-MAX_STR = 120
+MAX_STR = 500
+TOKEN_KEYS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+WEIGHTS = {"input_tokens": 1.0, "output_tokens": 5.0, "cache_creation_input_tokens": 1.25, "cache_read_input_tokens": 0.1}
+PHASES = (("triage", range(1, 9)), ("build", range(9, 13)), ("review and PR", range(13, 16)))
 SAFE = re.compile(r"[^\w .:/@#=+,()<>'\"-]")
 
 
@@ -40,7 +49,9 @@ def _clean(v):
 
 
 def emit(event: str, **fields) -> None:
-    """Append one event. Never raises."""
+    """Append one event. Never raises. SHIPWRIGHT_TELEMETRY=off writes nothing."""
+    if os.environ.get("SHIPWRIGHT_TELEMETRY", "").strip().lower() in ("off", "0", "false", "no"):
+        return
     try:
         rec = {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "event": event,
                "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")[:40]}
@@ -113,7 +124,161 @@ def summary(rows: list) -> dict:
     return s
 
 
+def cost_units(u: dict) -> float:
+    """Input-equivalent tokens: the usage weighed by price ratios, so items compare by cost, not by raw token count."""
+    return sum(WEIGHTS[k] * float(u.get(k) or 0) for k in TOKEN_KEYS)
+
+
+def dollars(units: float):
+    try:
+        return round(units * float(os.environ.get("SHIPWRIGHT_PRICE_INPUT_PER_MTOK", "")) / 1e6, 4)
+    except ValueError:
+        return None
+
+
+def _all_rows(since: str = "") -> list:
+    rows = []
+    for f in sorted((home() / "telemetry").glob("events-*.jsonl")):
+        try:
+            rows += [json.loads(l) for l in f.read_text().splitlines() if l.strip()]
+        except (OSError, ValueError):
+            continue
+    return [r for r in rows if not since or r.get("ts", "") >= since]
+
+
+def runs(rows: list) -> list:
+    """One record per run (a session working a ticket): how it ended, per-item time, tokens, cost, refusals and subagents, and how it reasoned."""
+    by = defaultdict(list)
+    keyed = {}
+    for r in rows:
+        if r.get("session") and r.get("key"):
+            keyed.setdefault(r["session"], r["key"])
+    for r in rows:
+        sid = r.get("session") or "?"
+        by[(r.get("key") or keyed.get(sid, ""), sid)].append(r)
+    out = []
+    for (key, sid), rs in by.items():
+        if not key:
+            continue
+        rs.sort(key=lambda r: r.get("ts", ""))
+        items = defaultdict(lambda: {"status": "", "seconds": 0, "units": 0.0, "tokens": 0, "rejected": [], "subagents": []})
+        prev = {}
+        for r in rs:
+            ev, n = r["event"], r.get("item")
+            if ev in ("step_closed", "step_skipped", "step_blocked", "step_planned_out") and n:
+                it = items[n]
+                it["status"] = {"step_closed": "done", "step_planned_out": "planned out"}.get(ev, ev[5:])
+                it["seconds"] += int(r.get("seconds") or 0)
+                if ev == "step_blocked":
+                    it["reason"] = r.get("reason", "")
+            elif ev == "evidence_rejected" and n:
+                items[n]["rejected"].append(r.get("why", ""))
+            elif ev == "usage_mark" and n:
+                cur = {k: int(r.get(k) or 0) for k in TOKEN_KEYS}
+                delta = {k: max(0, cur[k] - prev.get(k, 0)) for k in TOKEN_KEYS}
+                prev = cur
+                items[n]["units"] += cost_units(delta)
+                items[n]["tokens"] += sum(delta.values())
+            elif ev == "subagent_end":
+                items[n or 0]["subagents"].append({"type": r.get("type"), "seconds": r.get("seconds"), "tokens": r.get("total_tokens"),
+                                                   "error": r.get("error")})
+        state = next((r for r in reversed(rs) if r["event"] == "run_state"), {})
+        usage = next((r for r in reversed(rs) if r["event"] == "session_usage"), {})
+        reasoning = next((r for r in reversed(rs) if r["event"] == "phase1"), {})
+        checks = [{"verdict": r.get("verdict"), "places": r.get("places"), "uncovered": r.get("uncovered")} for r in rs if r["event"] == "source_check"]
+        total_units = cost_units(usage)
+        phases = {name: {"seconds": sum(items[i]["seconds"] for i in rng if i in items), "units": round(sum(items[i]["units"] for i in rng if i in items))}
+                  for name, rng in PHASES}
+        out.append({"key": key, "session": sid, "start": rs[0].get("ts"), "end": rs[-1].get("ts"),
+                    "ended": {k: state.get(k) for k in ("furthest", "current", "blocked", "blocked_class", "pr", "closed", "items") if k in state},
+                    "model": usage.get("model") or state.get("model", ""), "turns": usage.get("turns"),
+                    "units": round(total_units), "dollars": dollars(total_units),
+                    "items": {n: dict(v, units=round(v["units"])) for n, v in sorted(items.items())},
+                    "phases": phases,
+                    "reasoning": {k: v for k, v in reasoning.items() if k not in ("ts", "event", "session", "key")},
+                    "source_checks": checks,
+                    "guard_denied": [r.get("reason", "") for r in rs if r["event"] == "guard_denied"],
+                    "stop_blocked": sum(1 for r in rs if r["event"] == "stop_blocked")})
+    return sorted(out, key=lambda x: x["start"] or "")
+
+
+def rates(rs: list) -> dict:
+    """Across runs: how often each item was refused and why, its mean tokens and time, and how the runs ended."""
+    per = defaultdict(lambda: {"runs": 0, "refused_runs": 0, "reasons": Counter(), "units": 0.0, "seconds": 0})
+    ends = Counter()
+    for r in rs:
+        e = r["ended"]
+        ends["pr" if e.get("pr") else ("blocked: %s" % (e.get("blocked_class") or "?") if e.get("blocked") else "stopped at item %s" % e.get("current", "?"))] += 1
+        for n, it in r["items"].items():
+            p = per[int(n)]
+            p["runs"] += 1
+            p["refused_runs"] += 1 if it["rejected"] else 0
+            p["reasons"].update(x[:120] for x in it["rejected"])
+            p["units"] += it["units"]
+            p["seconds"] += it["seconds"]
+    return {"runs": len(rs), "ended": dict(ends),
+            "items": {n: {"refused_rate": round(p["refused_runs"] / p["runs"], 2), "top_reasons": p["reasons"].most_common(3),
+                          "mean_units": round(p["units"] / p["runs"]), "mean_seconds": round(p["seconds"] / p["runs"])}
+                      for n, p in sorted(per.items())}}
+
+
+def _fmt_run(r: dict) -> list:
+    e = r["ended"]
+    how = ("PR " + e["pr"]) if e.get("pr") else ("blocked at item %s (%s)" % (e["blocked"], e.get("blocked_class") or "?") if e.get("blocked")
+                                                  else "stopped at item %s" % (e.get("current") or "?"))
+    lines = ["%s (session %s, %s): %s; furthest item %s; %s input-equivalent tokens%s; model %s" % (
+        r["key"], r["session"][:8], r["start"], how, e.get("furthest", "?"), r["units"],
+        " (~$%s)" % r["dollars"] if r["dollars"] is not None else "", r["model"] or "?")]
+    lines.append("  item  status        min   tokens(eq)  refusals")
+    for n, it in r["items"].items():
+        lines.append("  %4s  %-12s %5.1f  %10s  %d%s" % (n, it["status"] or "open", it["seconds"] / 60, it["units"], len(it["rejected"]),
+                                                       "" if not it["subagents"] else "  subagents: " + ", ".join(
+                                                           "%s %ss %s tok" % (x["type"], x["seconds"], x["tokens"]) for x in it["subagents"])))
+        for why in it["rejected"]:
+            lines.append("          refused: %s" % why)
+        if it.get("reason"):
+            lines.append("          blocked: %s" % it["reason"])
+    rs = r["reasoning"]
+    if rs:
+        lines.append("  reasoning: %s; source %s; fix %s%s; doubts %s (cleared %s, confirmed %s, questions %s, change the fix %s)%s" % (
+            rs.get("valid") or "?", rs.get("source_files") or "-", rs.get("fix_files") or "-",
+            "; left for a %s decision" % rs["source_left"] if rs.get("source_left") else "", rs.get("doubts", 0), rs.get("doubts_cleared", 0),
+            rs.get("doubts_confirmed", 0), rs.get("doubts_questions", 0), rs.get("doubts_change_fix", 0),
+            "; CLI doubts: %s" % rs["doubts_auto"] if rs.get("doubts_auto") else ""))
+    for c in r["source_checks"]:
+        lines.append("  source recheck: %s (%s places, %s not covered)" % (c["verdict"], c["places"], c["uncovered"]))
+    for g in r["guard_denied"]:
+        lines.append("  guard denied: %s" % g)
+    return lines
+
+
+def report(a: list) -> int:
+    def arg(flag, default=""):
+        return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
+    key = next((x for x in a if not x.startswith("--") and x != arg("--since")), "")
+    rs = [r for r in runs(_all_rows(arg("--since"))) if not key or r["key"] == key]
+    if "--json" in a:
+        print(json.dumps({"runs": rs, "rates": rates(rs)}, indent=1, default=str))
+        return 0
+    if not rs:
+        print("no runs%s in %s" % (" for " + key if key else "", home() / "telemetry"))
+        return 0
+    for r in rs:
+        print("\n".join(_fmt_run(r)) + "\n")
+    if len(rs) > 1:
+        rt = rates(rs)
+        print("across %d runs: %s" % (rt["runs"], ", ".join("%s %d" % kv for kv in rt["ended"].items())))
+        for n, it in rt["items"].items():
+            print("  item %s: refused in %d%% of runs, mean %s tokens(eq), %.1f min%s" % (
+                n, it["refused_rate"] * 100, it["mean_units"], it["mean_seconds"] / 60,
+                "; top: " + " | ".join("%s (%d)" % kv for kv in it["top_reasons"]) if it["top_reasons"] else ""))
+    return 0
+
+
 def main(a: list) -> int:
+    if a and a[0] == "report":
+        return report(a[1:])
+
     def arg(flag, default=""):
         return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
     key = next((x for x in a if not x.startswith("--") and x != arg("--month")), "")

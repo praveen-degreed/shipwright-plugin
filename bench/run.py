@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Benchmark harness: run Shipwright on one real case, completely fresh, and record what it did. Stdlib only.
 
-    python3 bench/run.py CASE --plugin-dir PATH [--label NAME] [--dry-run]
+    python3 bench/run.py CASE --plugin-dir PATH [--label NAME] [--model ID] [--stop-after N] [--max-minutes N] [--local-only] [--dry-run]
     python3 bench/run.py --list
 
 Cases live outside the repo in ~/.shipwright-bench/cases.json (inputs, the person's decision, and the right answer, which the run never sees).
@@ -15,16 +15,21 @@ import datetime
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 BENCH = Path.home() / ".shipwright-bench"
-REPOS = Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
+REPOS = Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or next((p for p in (Path.home() / "DegreedHQ", Path.home() / "Degreed") if p.is_dir())))
+# ~/DegreedHQ: one clone per repo on main, nothing else (2026-11-20). ~/Degreed holds 37 clone folders, and every one of them looked like a repo to
+# the runs (the 1c A/B's first four runs cleared 25 to 27 "repo" doubts that were copies of the same four repos)
 REAL_HOME = Path.home() / ".shipwright"
 CLONES = ("fe-workspace", "Degreed", "degreed-coach-builder", "degreed-assistant")
 TOOLS = "Bash Read Edit Write Glob Grep Agent Skill ToolSearch TodoWrite"
+MODEL = "claude-sonnet-5-5"     # every run is pinned and states its model; this default matches every run logged before the pin (2026-11-20)
 
 
 def cases() -> dict:
@@ -76,6 +81,23 @@ def fresh_home() -> Path:
     return h
 
 
+NEEDED = {"datadog@claude-plugins-official", "degreed-fe-workspace@claude-code-workflows"}   # Shipwright's own tools come from these
+
+
+def plugins_off() -> dict:
+    """Every plugin the person has enabled, switched off for the run, except the ones Shipwright needs: a run sees only the plugin under test
+    (learning 23: runs 11 and 12 also loaded maestro-qa-plugin, figma and slack, unused but not clean)."""
+    on = {}
+    for f in ("settings.json", "settings.local.json"):
+        try:
+            on.update(json.loads((Path.home() / ".claude" / f).read_text()).get("enabledPlugins") or {})
+        except (OSError, ValueError):
+            pass
+    off = {k: False for k, v in on.items() if v and k not in NEEDED}
+    off["shipwright@degreed-harness"] = False            # the installed copy: the plugin under test comes from --plugin-dir
+    return off
+
+
 def path_for(plugin: str) -> str:
     """PATH with only the plugin under test's `shipwright`: an installed copy's bin (inherited from the session that starts the bench) is removed,
     so the run never calls an older CLI than the skills it reads (runs 3 and 4 did)."""
@@ -91,6 +113,9 @@ def which_shipwright(plugin: str) -> str:
 def prompt_for(name: str, case: dict) -> str:
     if case["input"] == "jira":
         p = "/shipwright:ship %s" % case["key"]
+    elif case.get("kind") == "feature":
+        p = ("/shipwright:ship the request in %s (pasted: no Jira ticket, start with `shipwright triage start --text`)"
+             % (BENCH / "cases" / case["file"]))
     else:
         p = ("/shipwright:ship the bug in %s (a pasted report: no Jira ticket, start with `shipwright triage start --text`)"
              % (BENCH / "cases" / case["file"]))
@@ -117,7 +142,11 @@ def clean(patterns: list, save_to: Path = None) -> list:
             if clone:
                 subprocess.run(["git", "-C", str(clone), "worktree", "remove", "--force", str(wt)], capture_output=True)
             done.append(str(wt))
+            if save_to and (wt / ".shipwright").is_dir():                # the run's handoff, brief, review and evidence: its findings when no PR came
+                shutil.copytree(wt / ".shipwright", save_to / ("%s.shipwright" % wt.name), dirs_exist_ok=True,
+                                ignore=shutil.ignore_patterns("*.lock", "gates.log"))
         for c in CLONES:
+            subprocess.run(["git", "-C", str(REPOS / c), "worktree", "prune"], capture_output=True)   # base copies and scratch worktrees in the deleted home
             r = subprocess.run(["git", "-C", str(REPOS / c), "branch", "--list", "shipwright/%s" % pat], capture_output=True, text=True)
             for b in [x for x in r.stdout.split() if x not in ("*", "+")]:
                 subprocess.run(["git", "-C", str(REPOS / c), "branch", "-D", b], capture_output=True)
@@ -125,16 +154,56 @@ def clean(patterns: list, save_to: Path = None) -> list:
     return done
 
 
+def stop(proc, sig) -> None:
+    """Stop the run's whole process group. The group may already be gone or not ours to signal (hq-R3, 2026-11-20: EPERM as the run exited, and
+    the harness crashed before writing the summary or cleaning up): then the process alone, and never raise."""
+    for kill in (lambda: os.killpg(proc.pid, sig), lambda: proc.send_signal(sig)):
+        try:
+            kill()
+            return
+        except (ProcessLookupError, PermissionError, OSError):
+            continue
+
+
+def reached(home: Path, n: int) -> bool:
+    """The run's checklist has item n closed (done, skipped) or blocked: the reasoning is decided there, so a reasoning-only run can stop."""
+    for f in (home / "tasks").glob("*/checklist.json"):
+        try:
+            items = json.loads(f.read_text()).get("items") or []
+        except (OSError, ValueError):
+            continue
+        if any(it.get("id") == n and it.get("status") in ("done", "skipped", "blocked") for it in items):
+            return True
+    return False
+
+
 def summarise(run_dir: Path, home: Path) -> dict:
     s = {"result": None}
+    seen, use = set(), {}
     for line in (run_dir / "stream.jsonl").read_text(errors="replace").splitlines():
         try:
             d = json.loads(line)
         except ValueError:
             continue
+        if d.get("type") == "system" and d.get("subtype") == "init":
+            s["model_used"] = d.get("model", "")
+        m = d.get("message") if d.get("type") == "assistant" else None
+        if isinstance(m, dict) and m.get("usage") and m.get("id") not in seen:     # one usage per message (a message streams in several lines)
+            seen.add(m.get("id"))
+            for k, v in m["usage"].items():
+                if isinstance(v, int):
+                    use[k] = use.get(k, 0) + v
         if d.get("type") == "result":
             s["result"] = {"turns": d.get("num_turns"), "cost_usd": d.get("total_cost_usd"), "minutes": round((d.get("duration_ms") or 0) / 60000, 1),
                            "final": (d.get("result") or "")[:3000]}
+    s["stream_usage"] = use          # the main session's tokens, also for a run the harness stopped (no result line, so no exact cost)
+    if s["result"] is None:
+        try:
+            started = datetime.datetime.strptime(json.loads((run_dir / "meta.json").read_text())["started"], "%Y%m%d-%H%M%S")
+            s["result"] = {"turns": len(seen), "cost_usd": None, "final": "",
+                           "minutes": round((datetime.datetime.fromtimestamp((run_dir / "stream.jsonl").stat().st_mtime) - started).total_seconds() / 60, 1)}
+        except (OSError, ValueError, KeyError):
+            pass
     tasks = list((home / "tasks").glob("*/checklist.json"))
     if tasks:
         cl = json.loads(tasks[0].read_text())
@@ -142,6 +211,9 @@ def summarise(run_dir: Path, home: Path) -> dict:
         shutil.copy2(tasks[0], run_dir / "checklist.json")
         pr = [e.get("url") for it in cl["items"] for e in it.get("evidence", []) if e.get("kind") == "pr" and e.get("ok")]
         s["pr"] = pr[-1] if pr else ""
+    for d in ("triage", "investigations"):                          # the cause write-up, the claim recheck, the ticket as read: kept before the home goes
+        if (home / d).is_dir():
+            shutil.copytree(home / d, run_dir / d, dirs_exist_ok=True)
     tel = list((home / "telemetry").glob("*.jsonl"))
     if tel:
         rows = [json.loads(l) for t in tel for l in t.read_text().splitlines() if l.strip()]
@@ -180,35 +252,64 @@ def main(a: list) -> int:
         return 1
     version = json.loads((Path(plugin) / ".claude-plugin" / "plugin.json").read_text()).get("version", "?")
     label = arg("--label", "v" + version)
+    model = arg("--model", MODEL)
     prompt = prompt_for(name, case)
     cli = which_shipwright(plugin)
     if Path(cli).resolve() != (Path(plugin) / "bin" / "shipwright").resolve():
         print("the run would call %s, not the plugin under test's CLI" % cli, file=sys.stderr)
         return 1
     if "--dry-run" in a:
-        print("fresh: ok\nplugin: %s (%s)\ncli: %s\nprompt:\n%s" % (plugin, version, cli, prompt))
+        print("fresh: ok\nplugin: %s (%s)\nmodel: %s\ncli: %s\nprompt:\n%s" % (plugin, version, model, cli, prompt))
         return 0
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir = BENCH / "runs" / ("%s-%s-%s" % (name, label, stamp))
     run_dir.mkdir(parents=True)
     home = fresh_home()
     start = Path(tempfile.mkdtemp(prefix="sw-bench-cwd-"))       # outside ~/Degreed: no saved memory for this folder
-    env = dict(os.environ, SHIPWRIGHT_HOME=str(home), SHIPWRIGHT_REPOS_ROOT=str(REPOS), PATH=path_for(plugin))
+    env = dict(os.environ, SHIPWRIGHT_HOME=str(home), SHIPWRIGHT_REPOS_ROOT=str(REPOS), PATH=path_for(plugin),
+               SHIPWRIGHT_REVIEW_MODEL=model)
+    if "--local-only" in a or case.get("local_only"):
+        env["SHIPWRIGHT_LOCAL_ONLY"] = "1"                       # guard and CLI refuse every push and PR: the work stays in the worktrees                    # reviewers the CLI starts (the source recheck) run on the same pinned model
     env.pop("SHIPWRIGHT_TASK_ANYWHERE", None)                    # the tests' switch never reaches a run
-    cmd = ["caffeinate", "-i", "claude", "-p", prompt, "--plugin-dir", plugin,
-           "--settings", json.dumps({"enabledPlugins": {"shipwright@degreed-harness": False}}),
+    cmd = ["caffeinate", "-i", "claude", "-p", prompt, "--model", model, "--plugin-dir", plugin,
+           "--settings", json.dumps({"enabledPlugins": plugins_off()}),
            "--permission-mode", "dontAsk", "--allowedTools", TOOLS, "--output-format", "stream-json", "--verbose"]
     (run_dir / "meta.json").write_text(json.dumps({"case": name, "plugin": plugin, "version": version, "prompt": prompt, "home": str(home),
-                                                   "start_dir": str(start), "started": stamp}, indent=1))
+                                                   "model": model, "start_dir": str(start), "started": stamp}, indent=1))
+    stop_after = int(arg("--stop-after", "0") or 0)
+    max_minutes = float(arg("--max-minutes", "0") or 0)
+    began = time.time()
+    stopped = ""
     with open(run_dir / "stream.jsonl", "w") as out, open(run_dir / "stderr.log", "w") as err:
-        rc = subprocess.run(cmd, cwd=str(start), env=env, stdout=out, stderr=err).returncode
+        proc = subprocess.Popen(cmd, cwd=str(start), env=env, stdout=out, stderr=err, start_new_session=True)
+        while proc.poll() is None:
+            time.sleep(10)
+            if max_minutes and time.time() - began > max_minutes * 60:
+                stopped = "time limit of %s minutes: stopped by the harness" % max_minutes
+                stop(proc, signal.SIGTERM)
+                try:
+                    proc.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    stop(proc, signal.SIGKILL)
+                break
+            if stop_after and reached(home, stop_after):
+                stopped = "item %d closed or blocked: stopped by the harness (the run was told nothing)" % stop_after
+                stop(proc, signal.SIGTERM)
+                try:
+                    proc.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    stop(proc, signal.SIGKILL)
+                break
+        rc = proc.wait()
     s = summarise(run_dir, home)
-    s.update(case=name, version=version, exit=rc, expect=case["expect"], right_fix=case.get("right_fix", ""))
+    s.update(case=name, version=version, model=model, exit=rc, stopped=stopped, expect=case["expect"], right_fix=case.get("right_fix", ""))
     s["cleaned"] = clean(keys_of(case), save_to=run_dir)        # the run's diff is kept in run_dir; PRs it opened are left for the person
     (run_dir / "summary.json").write_text(json.dumps(s, indent=1))
     shutil.rmtree(home, ignore_errors=True)
     shutil.rmtree(start, ignore_errors=True)
-    print(json.dumps({k: s.get(k) for k in ("case", "version", "exit", "pr", "events")}, indent=1))
+    for c in CLONES:                                             # base copies and scratch worktrees lived in the home just removed
+        subprocess.run(["git", "-C", str(REPOS / c), "worktree", "prune"], capture_output=True)
+    print(json.dumps({k: s.get(k) for k in ("case", "version", "model", "model_used", "exit", "pr", "events")}, indent=1))
     print("kept in %s" % run_dir)
     return 0
 

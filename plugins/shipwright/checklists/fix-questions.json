@@ -7,6 +7,16 @@
    "cites": 0
   },
   {
+   "id": "valid",
+   "ask": "Is the report right? Cite the rule, doc, test or decision that says what correct is, wherever it is enforced (not only the message that states it). Say plainly when the premise is wrong, it works as designed, it is already fixed on main, or other work already covers it (open PRs, linked tickets). Start the answer with \"valid\" or \"not valid\"; not valid ends the run with that finding.",
+   "cites": 1
+  },
+  {
+   "id": "model",
+   "ask": "Is the symptom what a model says or does (a reply, a refusal, a persona's behaviour, a generated value)? Start the answer with yes or no, and cite the code that produces it. When yes, the fix is shown by a replay of the real model: a criterion's proof is eval.",
+   "cites": 1
+  },
+  {
    "id": "origin",
    "ask": "Which line produces the wrong behaviour? Follow it to where the wrong value or wrong decision is first made, not where it is noticed.",
    "cites": 1
@@ -23,7 +33,7 @@
   },
   {
    "id": "fix_place",
-   "ask": "Where should the fix go (one place, or one per group member), and why there and not where the symptom shows? A thing shown only when its feature is on is gated on the feature's own switch from the purpose answer, not on a copy of the failing check, and on all of that switch's condition (or say which part is left out and why). When two places could each make the code consistent, the one the purpose answer supports wins; a choice left open between places is not an answer. A fix that handles the symptom (an error, a fallback) needs a stated reason the cause cannot be changed.",
+   "ask": "Where should the fix go (one place, or one per group member), and why there and not where the symptom shows? A thing shown only when its feature is on is gated on the feature's own switch from the purpose answer, not on a copy of the failing check, and on all of that switch's condition (or say which part is left out and why). When two places could each make the code consistent, the one the purpose answer supports wins; a choice left open between places is not an answer. A fix that handles the symptom (an error, a fallback) needs a stated reason the cause cannot be changed. The fix changes the `source` the else answer names; a check where the value shows may be added as well, never instead. A prompt, message or doc that contradicts the rule the valid answer cites is corrected as part of the fix, not asked. Leave the source unchanged only when changing it is a decision the rule does not settle: then add `source_left`: {\"ask\": CLASS, \"why\": TEXT}, and item 9 blocks with that class instead of shipping the downstream check.",
    "cites": 1
   },
   {
@@ -32,8 +42,13 @@
    "cites": 1
   },
   {
+   "id": "else",
+   "ask": "Is the reported symptom the whole problem? If it fails only sometimes or only for some cases, why those? Where is the wrong value first made, upstream of where it shows (another layer, repo, a generator, a prompt, stored data)? Does the same cause break anything else, and do the sibling paths (others that write the same data or check the same rule) have the same flaw? Cite what you checked, and give `source`: {path, line, quote, repo} of the code that first makes the value wrong (it may be where it shows), or {\"outside\": why} when it comes from outside the repos. Naming it in prose is not a source.",
+   "cites": 1
+  },
+  {
    "id": "decided",
-   "ask": "Has the person, the ticket or an earlier decision already chosen the behaviour? If the request offers options, does the purpose answer already settle which one is right? A person decides only what the code, its history and the ticket cannot.",
+   "ask": "Has the person, the ticket or an earlier decision already chosen the behaviour? If the request offers options, does the purpose answer already settle which one is right? A person decides only what the code, its history and the ticket cannot. A question only a person can answer goes at the top level of the file: \"questions\": [{\"question\", \"changes_fix\": true|false, \"default\"}]; one that changes where the fix goes or whether the bug is real means clarify first (`step block 9 --ask clarify`), the others go ahead on their default.",
    "cites": 0
   },
   {

@@ -92,10 +92,17 @@ def main() -> int:
         except Exception:  # noqa: BLE001
             pass
         if out:
-            telemetry.emit("stop_blocked", key=key, reason=str(out.get("reason") or out.get("decision") or "")[:80])
+            telemetry.emit("stop_blocked", key=key, reason=str(out.get("reason") or out.get("decision") or ""))
         u = telemetry.usage(event.get("transcript_path") or "")
         if u:
             telemetry.emit("session_usage", key=key, **u)        # cumulative for the session; the summary keeps the latest line per session
+        try:   # how the run stands at this stop: the last one per session is its outcome
+            import checklist
+            ck, cs = checklist.session_checklist(str(event.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or ""))
+            if cs:
+                telemetry.emit("run_state", key=ck, held=bool(out), **checklist.run_state(cs), **{k: u.get(k) for k in telemetry.TOKEN_KEYS + ("model",) if k in u})
+        except Exception:  # noqa: BLE001
+            pass
     except Exception:  # noqa: BLE001
         pass
     if out:

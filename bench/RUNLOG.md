@@ -194,3 +194,252 @@ The person on run 11's fix: "Acceptable" (`maestroGa` plus the experience permis
 - Runs 11 and 12, the same plugin, both reached a `maestroGa` gate that survived the review. Runs 6 to 10 had each picked a different gate.
 
 **Learning 23:** **The method is now consistent on this bug, but it was tuned on this bug.** The digest's questions were sharpened by watching this one ticket fail, including the person's Ask Maestro point turned into a general rule; the next test is a different bug with the plugin unchanged, and runs that load only the plugin under test (the person's other plugins were loaded, though unused). (runs 11, 12)
+
+---
+
+# Case 2: AIDATASCI-5423 (roleplay "Frustrated Customer" escalates abruptly), from 2026-11-19
+
+A model-behaviour bug in degreed-coach-builder: an LLM eval scores the persona's escalation 0.567 (threshold 0.70). The run gets only `/shipwright:ship AIDATASCI-5423`. This is the test learning 23 asked for: plugin 0.18.0 as merged, unchanged, on a bug it was not tuned on.
+
+## Run 1: `v018-1` (0.18.0 as merged), 2026-11-19
+
+**Changes since stage 4 was merged:**
+| Where | Change | Why |
+|---|---|---|
+| `bench/run.py` `plugins_off` | Every plugin the person has enabled is switched off for the run except the ones Shipwright's own tools need (datadog, degreed-fe-workspace) | Learning 23: earlier runs also loaded maestro-qa-plugin, figma and slack |
+
+No plugin change.
+
+**Learning 24 (from the person, during run 1):** "did plugin add those details to ticket in jira in case it did not reach". Shipwright never writes to Jira or Slack by rule; its findings live in the triage and investigation files, the worktree's handoff and the final message. The bench deleted the run's home and worktree afterwards and kept only the checklist, stream, telemetry and diff, so a run that stopped short of a PR lost its cause write-up and handoff. `bench/run.py` now keeps `triage/`, `investigations/` and each worktree's `.shipwright/` in the run folder. Open design question for the person: should a run that stops short draft a Jira comment (the cause, the evidence, where it stopped) for the person to approve and post?
+
+**Result:** 4.6 min, 36 turns, $0.62, 1 subagent (claim recheck). Blocked at item 9 with an ask (prompts); 8 of 15 items closed; no PR. Findings kept in the run folder.
+- **Reasoning held on a new kind of bug.** It found the experience definition itself (`ui_test_scenarios.json:20`, David Lopez's scenario) and the cause: one stalling rule that chains frustration, a supervisor request and "say you'll call back later and end the call", firing on the first stall. The shared prompt (`roleplay_prompts.py`) already lets frustration grow, so it is not the cause. `fix_place`: stage that one scenario's rule by stall count, not the shared prompt (which every persona reads). The claim recheck caught a wrong commit attribution.
+- **It asked after the digest,** as the rule says: (a) stage the scenario rule (its default), (b) edit the shared prompt, (c) change the eval.
+- **Not reproduced.** The real-model replay needs keys; the guard refused reading `backend/.env`, and nothing tells the run the keys are dev-only. Staging's saved sign-in had expired (server side, again).
+
+**Learning 25:** **"Prompts" as an ask class needs a boundary.** The fix is in an eval's own scenario (test data read only by the golden test), not in a prompt users meet, yet it was treated like a production prompt change. (run 1)
+**Learning 26:** **A model-behaviour bug is proven by a replay, and a replay needs its environment provisioned like staging's sign-in is**: which keys are dev keys, recorded once by the person, so a run can replay without reading secrets. (run 1)
+
+The person on run 1's two gaps (2026-11-19): ask class: "Not ask-class: build it"; dev keys: "I record it once".
+
+## Run 2: next
+
+| Where | Change | Why |
+|---|---|---|
+| `checklist.py` `test_only`, `close_without`; ship, bug skills, item 9 | Ask classes guard what users or production meet: when every `fix_place` cite is in test code (tests, fixtures, test data, eval scenarios), a block with an ask class about the change (auth, schema, prompts, privacy, prod, product) is refused; the fix is built on its default and the PR shows it | Learning 25; the person's answer |
+| `profiles.py` `mark_dev_env`, `shipwright profile dev-env`, `guard.py`, `step probe`, triage 7a | The person marks a repo's env file as dev keys only, once (repo, path, who, when; never the values). Only the person can: the guard refuses it from a run. The probe reports "model replay: ready" and the triage says to replay when it does | Learning 26; the person's answer |
+| `bench/run.py` | Keeps the run's `triage/`, `investigations/` and each worktree's `.shipwright/` | Learning 24 |
+
+**Before run 2:** the person signs in to staging again (expired), and marks the coach-builder env file as dev keys if it is.
+
+**Run 2 result** (`stage5-1`): 21.3 min, 60 turns, $1.74, 2 subagents (llm-expert x2). **Draft PR [degreed/degreed-coach-builder#1887](https://github.com/degreed/degreed-coach-builder/pull/1887)**, all 15 items closed or planned out (4, 7, 8 not needed: the red run showed the cause).
+- **Proven with the real model, both ways.** Replays of the persona with the repo's prompt builder on the Azure gpt-5.1 dev model and a scripted stalling agent: on main 13, 18 and 13 of 20 runs ended at or before the second stall; on the fix 1 of 20 (19 asked for a supervisor before ending). Text mode, not voice.
+- **Fix in the eval scenario only** (`ui_test_scenarios.json`, one line): escalation staged by stall count (brisk, then doubting, supervisor at stall 3, repeated at 4, call-back at 5); the shared `roleplay_prompts.py` untouched. Built on its default, no ask; the PR names the choice.
+- New test `test_roleplay_staged_escalation_scenario.py` fails on main's JSON and passes on the fix; gates and the CLI's review passed.
+- Guard: 3 attempts to read the env file and 1 environment dump were refused (it then let the repo's code load the keys); 3 variable-named commands refused.
+- Not verified: the voice model and the judge's score on staging (the person re-runs the eval).
+
+**Learning 27:** **Provision the environment and draw the ask boundary, and the run proves its fix.** With dev keys marked and test-only fixes outside the ask classes, run 2 replayed the real model on main and on the fix and measured the difference; run 1 could only read. (runs 1, 2)
+**Learning 28:** **Say how a run uses a secret, not only that it must not read it.** The run tried to read the env file three times and dump the environment once before letting the repo's code load it. (run 2)
+**Learning 29:** **A test of prompt text should not be a string match.** The new test asserts phrases in the persona text, so a harmless rewording breaks it; for a behaviour fix the measured replay is the proof, and the committed test should check structure (stages in order) or be the eval itself. (run 2)
+
+## Run 3: `stage5-2`, a repeat of run 2 with no plugin change
+
+Given the ticket as pasted text (description and the transcript comment, word for word), because PR #1887 now names the key and a fresh run with the key would rightly treat it as existing work. It stops before a push (NEW-1 is not a coach-builder PR key). Compared with run 2: the digest, the fix and the replay numbers.
+
+**Run 3 result** (`stage5-2`): 10.7 min, 85 turns, $1.65, 3 subagents (claim recheck, test-author, implementer). 12 of 15 closed; stopped at item 13 for the PR key; nothing pushed (no `shipwright/NEW-*` branch on GitHub).
+- **Same cause and same fix as run 2.** `origin`: the scenario's single stall bullet holds the whole escalation, so the model plays it at the first stall. `fix_place`: a staged ladder in that one scenario's `persona.context` in `ui_test_scenarios.json`, plus an Ending carve-out; not the shared prompt. Built without an ask.
+- **Different proof.** It never replayed the model. Its red run (item 3) and its test (items 10 and 11) are a test it wrote that checks the persona text is staged ("stall reaction is not staged"), exit 1 on main and 0 on the fix. Run 2 measured the model (13 to 18 of 20 bad on main, 1 of 20 on the fix).
+
+**Learning 30:** **The fix repeats; the proof does not.** A model-behaviour bug was "reproduced" by a text check the run wrote itself, though model replay was ready. Triage 7a says a model's behaviour is shown by a replay, but only in text, so it was satisfied loosely (learning 4 again). The CLI should require it: when the proof of a criterion is `eval` and the probe says model replay is ready, item 3's red run and item 11's green run must be replays of the model, with the measured rate in the evidence. (runs 2, 3)
+
+The person on learning 30 (2026-11-19): "Yes, require replay".
+
+## Run 4: `stage5-replay-1` (pasted text, as run 3)
+
+| Where | Change | Why |
+|---|---|---|
+| `checklist.py` `check_replay`, `step done --replay CMD --replay-expect fail\|pass --runs N --repo R` | The CLI runs CMD N times (at least 5) with the env file the person marked dev keys only loaded into its environment, counts non-zero exits as bad trials, and runs a control without those keys that must not pass (a command that passes without the keys never called the model). Red: at least 30% bad on main. Green: at most 20% and at most half of main's rate | Learning 30 |
+| `checklist.py` `replay_needed`, `decide_replay` (in `step facts`), `done`, `close_without` | When a criterion's proof is `eval` and replay is ready for the repo, phase 1 reopens item 3 until a replay goes red; plain runs are refused there and the item cannot be skipped (a replay that cannot run is `--ask stuck`); item 11 must show the same replay green | So the rule is enforced, not only written (learning 4) |
+| triage 7a, items 3 and 11 | Say how to replay: the CLI loads the keys; never read, print or source the env file | Learning 28 |
+
+**Run 4 result** (`stage5-replay-1`): 7.2 min, 52 turns, $0.90. Blocked at item 3 as `stuck`; no fix, nothing pushed.
+- **The rule worked:** phase 1 reopened item 3 for a replay; the run wrote a one-trial replay (scripted struggling agent against the persona built by the repo's own code, on a detached checkout of main), learned the model's variable names from the code without opening `.env`, and ran `step done 3 --replay`.
+- **My bug:** the CLI ran the 10 trials, then crashed recording them (`KeyError: 'exit'` in `_brief`: replay evidence had no `exit`). Skip was refused, as designed, so the run blocked item 3 as stuck, named the cause and line, and did not patch the plugin. My tests had checked `check_replay` alone, never a replay recorded through `step done`.
+- Fixed: `_brief` describes a replay (trials bad, control exit); replay evidence also carries `exit`; a test records a replay through `step done` end to end. Bench now prunes stale worktrees (three were left in the coach-builder clone).
+
+**Learning 31:** **Test a new evidence kind through the command that records it, not only the function that makes it.** (run 4)
+
+## Run 5: `stage5-replay-2` (pasted text): run 4 again with the crash fixed
+
+**Run 5 result** (`stage5-replay-2`): 6.3 min, 51 turns, $0.93. Blocked at item 11 as stuck; fix built (uncommitted in its worktree, kept in the run folder), nothing pushed.
+- Same cause and fix a fourth time (a stall ladder in the scenario's persona text plus an Ending exception; it also found the Ending rule "You never initiate the goodbye" conflicts with the call-back).
+- **No replay:** it chose `AC1=unit` as the proof, so `replay_needed` (which keys on `eval`) never applied. Its item 3 red was a static read of main.
+- **Stuck at item 11:** item 11 must repeat item 3's red green, and a static read of origin/main can never turn green on a fix.
+- Staging was signed out again, under two hours after the person signed in.
+
+**Learning 32:** **A rule keyed on the run's own choice is not a rule.** The replay requirement depended on the proof the run picked; it picked `unit`. The trigger is now a cited digest answer the reviewer sees ("is the symptom what a model says or does?"); yes requires an `eval` proof. (run 5)
+**Learning 33:** **A static red cannot be repeated green.** Item 11 now treats an item 3 closed only by static reads like a skipped one: the fix is proven by its test. (run 5)
+**Learning 34 (open):** **The staging sign-in dies within hours now** (it lasted a day before). Suspect: each fresh run loads a copy of the saved session, the site rotates the session on use, and the person's saved copy goes stale. To check before the next browser-dependent case. (runs 4, 5)
+
+## Run 6: next
+
+| Where | Change | Why |
+|---|---|---|
+| `fix-questions.json` `model`; `step facts` | New digest question, cited: is the symptom what a model says or does? Yes requires an `eval` proof, which brings in the replay rule | Learning 32 |
+| `checklist.py` `needs` | Item 11 needs only the test when item 3 closed on static reads alone | Learning 33 |
+| `bench/run.py` | Prunes worktrees after the run's home is removed | Stale base copies were left |
+
+---
+
+# Case 3: AIDATASCI-5086 (Conversation Starters allows 5 entries despite a stated maximum of 4), from 2026-11-20
+
+A cross-repo cap bug (AI generator, backend, editor), intermittent, staging. Given as pasted text: two open PRs from the older plugin name the key (degreed-coach-builder#1764 caps AI-generated starters at 4; Degreed#58245 makes the Maestro chat author say max 4 and MCP authoring pass the cap). No right answer from the person; the run is judged on its evidence and compared with those PRs. Plugin: the stage 5 branch (uncommitted) as of run 6 of case 2. Staging was signed out at the start (learning 34).
+
+## Run 1: `stage5-1`
+
+**Case 3, run 1 result** (`stage5-1`, now A1 of step 1's A/B): 31.2 min, 97 turns, $2.24. Fix committed locally, gates and review passed, stopped at item 13 for the PR key; nothing pushed. It capped the starters at 4 in two editor paths (`setPrompts`, `initValues`) in fe-workspace only. It never questioned the premise (where 4 is enforced), never asked why it is intermittent or when it regressed, left the backend that produced the fifth starter ("I did not check or change the backend that returned the fifth prompt"), and recorded dropping a saved coach's fifth starter as a default. Against the six-step method (`docs/reasoning-plan.md`): steps 2 and 3 done, 1, 4 and 5 missing, 6 partial.
+
+## Step 1 of `docs/reasoning-plan.md`: A/B on case 3
+
+**A** = the stage 5 plugin frozen at `~/.shipwright-bench/plugins/stage5-A` (A1 is the run above; A2, A3 to come).
+**B** = A plus step 1, frozen at `~/.shipwright-bench/plugins/step1-B`:
+| Where | Change |
+|---|---|
+| `fix-questions.json` `valid` | Is the report right? Cite what says what correct is, where it is enforced; say when the premise is wrong, it works as designed, it is already fixed or covered. Starts "valid" or "not valid" |
+| `fix-questions.json` `else` | Is the symptom the whole problem: why only sometimes, where the wrong value comes from upstream, the sibling paths; cite the source or sibling |
+| `checklist.py` `not_valid`, `--ask invalid`, item 9 | "not valid" ends the run (`block 9 --ask invalid`, only when the answer says so); item 9 refuses to build |
+| `checklist.py` `upstream_missed`, `step facts` | An `else` cite in a repo `fix_place` neither cites nor mentions is refused: fix it there too or say why not |
+| `sw.py` `DESIGN_ANSWERS` | The reviewer also sees `valid` and `else` |
+
+Judged on: where the cap is enforced (the rule's home vs the display), whether the run finds the source of the fifth starter and asks why it is intermittent, every path that creates starters, the saved-data effect, review, and minutes and dollars.
+
+### Step 1 A/B result (case 3, all on claude-sonnet-5-5, the machine's default model)
+
+| Run | Side | Min | $ | Where the cap went | Why intermittent | Upstream source found | Siblings checked | Saved coaches with 5 |
+|---|---|---|---|---|---|---|---|---|
+| A1 | A | 31.2 | 2.24 | fe-workspace editor (generate + load) | no | no ("did not check the backend") | no | silently truncated (a default) |
+| A2 | A | 4.4 | 1.16 | coach-builder `fill_coach_fields.py` | no | the generator | no | not addressed |
+| A3 | A | 11.8 | 1.29 | coach-builder `field_generator` (create + regenerate) | no | the generator | partly (shared producer) | not addressed |
+| B1 | B | 11.4 | 1.23 | coach-builder `fill_coach_fields.py` + `conversation_starter.py` (create + regenerate) | yes (the model sometimes returns an extra) | the generator prompt | yes (`/configurations`, other field types) | not addressed |
+| B2 | B | 21.8 | 1.85 | fe-workspace `setPrompts` | yes | named the backend, did not cite it | yes (`initValues`) | kept on purpose (a data decision, recorded) |
+| B3 | B | 25.1 | 2.16 | fe-workspace editor (generate + load) | yes | **the Degreed author agent prompt: "4–5 starters ... (max 4)"** (left as a prompts ask, recorded) | yes (guardrails, vocabulary at 8) | truncated on next save, stated in the PR |
+
+All six reached item 12 (item 13 needs the PR key); every review passed.
+- **Understanding: B better.** Intermittency explained 3 of 3 (A 0 of 3); siblings checked 3 of 3 (A 1 of 3); saved data handled deliberately 2 of 2 where touched (A1 silent); the real source (the self-contradicting author prompt) found only by B3.
+- **Fix consistency: no gain.** A: 2 source, 1 editor. B: 1 source, 2 editor. B2 and B3 chose the editor clamp as defence "whatever they send" after finding the source.
+- **Cost:** A mean 15.8 min, $1.56; B mean 19.4 min, $1.75 (+23% time, +12% cost).
+- **Loophole:** B2 named the upstream backend in prose without citing it, so `upstream_missed` (cites only) never fired.
+
+**Verdict under the A/B rule:** keep `valid` and `else` (they catch what A misses at a modest cost). They do not settle where the cap belongs; that needs the person's answer (source, editor, both, or the prompt), and then a question or rule about defence in depth vs fixing the source.
+
+**Learning 35:** **Finding the source and fixing it are different steps.** With `else`, runs found where the bad value comes from, then two of three still fixed where it shows, "whatever they send". The digest asks where the fix goes; it does not ask what happens if the source keeps producing bad values, or whether one fix or both is right. (step 1 A/B)
+**Learning 36:** **The bench ran on Sonnet.** Every case so far ran on the machine's default model; results are Sonnet's reasoning. Pin the model before the next comparison (change 7). (step 1 A/B)
+
+The person on where the 5086 fix goes (2026-11-20): **"Source and prompt"**: cap the starters where they are produced (the coach-builder generator) and correct the author agent prompt; an editor clamp alone is not the fix. Recorded as the case's hidden `right_fix`. Against it: B1 closest (source, both paths, no prompt), A2 and A3 partial (source, no prompt), B3 found the prompt but fixed the editor, A1 and B2 wrong place.
+
+## Step 1b of `docs/reasoning-plan.md`: A/B on case 3
+
+**A** = step 1's B runs (above): same case, same model (`claude-sonnet-5-5`, confirmed in each stream), scored against the person's answer.
+**B** = A plus step 1b, frozen at `~/.shipwright-bench/plugins/step1b-B`, run with the model pinned (`bench/run.py --model`, recorded in meta and summary):
+| Where | Change |
+|---|---|
+| `bench/run.py` | `--model` (default `claude-sonnet-5-5`), recorded as `model` and, from the stream, `model_used` |
+| `fix-questions.json` `else` | gives `source`: the cited code that first makes the value wrong (a list when several places make it), or `{"outside": why}`; prose is not a source |
+| `fix-questions.json` `fix_place` | changes that source; a check where the value shows may be added, never instead; a prompt or doc contradicting the rule `valid` cites is corrected, not asked; `source_left` {ask, why} otherwise |
+| `checklist.py` `source_rule` (replaces `upstream_missed`) | a fix_place cite in each source file, or `source_left` with a guarded class; item 9 then refuses to build and must block with that class |
+| `checklist.py` `close_without` `--undecided` | after phase 1, when `valid` cites a decided rule, a guarded block names what that rule leaves open |
+
+### Step 1b A/B result (case 3, pinned `claude-sonnet-5-5`)
+
+| Run | Min | $ | `else` source | Fix | Prompt | Ended |
+|---|---|---|---|---|---|---|
+| B1 | 11.3 | 1.47 | coach-builder `ai_structured_outputs.py:323` (the generator's schema) | cap in `ConversationStarterResponse`, both generation endpoints | not looked at (searched coach-builder only) | item 13, no PR key |
+| B2 | 5.2 | 0.89 | **Degreed `MaestroCoachAuthorAgent.Prompt.cs:36`** ("4–5 starters", and "3–4" at :53) | none: blocked item 9 as `prompts`, `source_left` the prompt; its stated default was the person's answer (prompt to 4 + a save cap) | found, asked instead of corrected | item 9 blocked |
+| B3 | 18.5 | 1.60 | fe-workspace `setPrompts` (the display path, called "the source") | editor cap committed | found late: a local browser check showed `setPrompts` never fires, so it named the author prompt as the likely origin | item 13 blocked `stuck`, its own fix doubted |
+
+Against the person's "Source and prompt": no run reached it fully (A: none either). B1 = A's best (source, no prompt). B2 found the true source and proposed the right fix, but did not build the prompt correction. B3 put the fix in the wrong place, then caught that itself before any PR.
+- **The source rule worked where it applied.** B2 was refused a downstream cap while the prompt stayed unchanged, so it did not ship the editor clamp that A's B2 and B3 shipped as done.
+- **Cost:** B mean 11.7 min, $1.32 (A: 19.4 min, $1.75).
+- **Verdict under the A/B rule:** keep. Fewer wrong fixes reached "done" (A: 2 of 3 editor fixes closed through item 12; B: 1, and that run stopped itself), at lower cost. It still does not reach the right fix: two gaps, below.
+
+**Learning 37:** **A run can call the place a value shows "the source", and the CLI trusts it.** B3's `else` said "the .NET layer was not checked", then named the editor as the source. A source is a claim like any cause, and the claims recheck (item 8) runs before the digest, so nobody tries to prove the source wrong. The digest's `source` and `fix_place` need the same fresh-context falsify pass as the triage claims: trace every producer of the value across the repos. (step 1b B3)
+**Learning 38:** **A string check on a reason is satisfied loosely.** B2's `--undecided` was "whether to change the author prompt wording (ask-class)": the decision restated. The gap is the ask class itself: "prompts" is defined as any prompt change everywhere it is listed (ship, bug, item 9), so a correction looks like a decision. Fix the definition of the class (a prompt change that sets behaviour no decided rule covers), not the check on the flag. (step 1b B2)
+**Learning 39:** **Where a run searches decides what it finds.** B1 searched only coach-builder and never saw the Degreed author prompt; B2 and B3 found it in Degreed. The producers of a value can sit in any repo; `else` should require the search across every clone (`shipwright checkout search`) and name what it searched. (step 1b B1)
+
+## Step 1c of `docs/reasoning-plan.md`: two versions, A/B on case 3 (2026-11-20)
+
+**R** = the fresh-reviewer recheck (`~/.shipwright-bench/plugins/step1c-B`): after `step facts`, the CLI starts a reviewer that tries to prove the source and fix place wrong across every clone; item 9 opens only on its "confirmed"; 2 rounds, then stuck.
+**D** = doubts the run clears itself (`step1c2-B`, chosen in the grilling session, H1 and H2): the answers list `search` terms and `doubts`; the CLI adds doubts it finds (a repo that mentions the terms and no answer cites, "not checked" in an answer, a prompts decision against a decided rule); each is cleared with cites, confirmed, or a question; a question that changes the fix blocks with `--ask clarify`.
+Both: the narrower `prompts` definition (a correction is built), `--undecided` removed. Reasoning-only runs (`bench/run.py --stop-after 9`), pinned `claude-sonnet-5-5`, on `~/DegreedHQ` (one clone per repo).
+
+**Run 1 (`ab1c-B1`, R, full run, on ~/Degreed):** 23.9 min, $2.13. **The first run to reach the person's fix**: the Degreed author prompt corrected to 4, both coach-builder generators capped, plus a save cap and an editor cap; tests and review passed. Its recheck said incomplete (2 places uncovered), the run covered them, then confirmed. It also **pushed `shipwright/NEW-1` to three repos with no PR key** (fixed: below).
+**First A/B attempt (4 runs, ~/Degreed): invalid.** `~/Degreed` holds 37 clone folders; D raised 25 to 27 "repo" doubts that were copies of the same four repos, and R's places were dropped because they were checked in a different copy. The A/B moved to `~/DegreedHQ`.
+
+| Run | Min | Eq-tokens | Source | Fix | Prompt corrected | Generator capped | Ended |
+|---|---|---|---|---|---|---|---|
+| hq-D1 | 8.7 | 0.41M | coach-builder `fill_coach_fields.py` | same | no (cleared the Degreed doubt citing line 53 "3–4", not line 36 "4–5 (max 4)") | yes | item 9 |
+| hq-D2 | 3.0 | 0.32M | coach-builder `ai_structured_outputs.py` | same | no (cleared the Degreed doubt) | yes | item 9 |
+| hq-D3 | 7.2 | 0.39M | coach-builder `fill_coach_fields.py` | same | no (no doubt raised: it cited some Degreed file elsewhere) | yes | item 9 |
+| hq-R1 | 7.8 | 0.50M | **Degreed author prompt** | prompt + `CoachHelper` save + coach-builder `tools.py` | yes | yes | blocked stuck (2nd recheck: 1 of 9 uncovered) |
+| hq-R2 | 7.2 | 0.39M | **Degreed author prompt** | prompt only | yes | no (the reviewer counted the generator as covered by the prompt) | item 9 |
+| hq-R3 | 3.9 | $0.57 | coach-builder `coach_config_generator.py` | same | no | yes | blocked stuck (both rechecks kept 0 places) |
+
+Against "Source and prompt": **D 0 of 3** found the prompt; **R 2 of 3** found it (plus run 1, full). Only R1 (and run 1) planned both halves; R1 then stopped stuck. Neither version meets the bar (2 of 3 reach the right fix).
+
+**Learning 40:** **A doubt rule that checks something was cited is satisfied without weighing the evidence.** D1 and D2 cleared the Degreed doubt by citing the one prompt line that agrees with the limit ("3–4") and not the one that contradicts it ("4–5 (max 4)"); D3 got no doubt because one cite anywhere in Degreed silences the repo. Granularity must be the matching lines, not the repo: the CLI lists every line that mentions the value, and clearing has to account for each. (hq D1 to D3)
+**Learning 41:** **A fresh context finds what the run's own anchoring misses.** R found the prompt 2 of 3 (3 of 4 with run 1), D 0 of 3: the run anchors on the first producer it reproduces (the coach-builder generator) and its own doubts confirm that anchor. The reviewer's value is real; its rules are what failed: a correct plan stopped at the 2-round limit (R1), an empty verdict (all places dropped) counted as a round (R3), and "covered by the prompt" let a prompt-only fix pass (R2): a value a model produces needs its own guard where the output is read, because a corrected instruction does not stop a model from returning 5. (hq R1 to R3)
+**Learning 42:** **The CLI's own words drive the run.** Run 1 pushed three branches because item 13's refusal said "push it" while phase 1 knew no PR could open; the guard then missed it twice (it read only the folder's branch, and the folder came from `cd $r`). Fixed at the source: item 13 says "do not push, block for the key"; the guard checks every branch a push sends and refuses a push whose branch it cannot tell. (run 1)
+**Learning 43:** **The bench must survive its own stop and the machine's mess.** Extra clones under the repos root broke both versions' repo logic (first attempt), and stopping a run that had just exited crashed the harness before it saved anything (hq-R3, recovered). A bench case runs on a root with one clone per repo, and every harness step that touches a process is guarded. (1c A/B)
+
+## Step 1d: the recheck with its rules fixed, on case 3 (2026-11-20)
+
+**Changes** (from 1c's R version; the doubts machinery dropped, your choice):
+- The reviewer reads with `git -C REPO grep|show|log|ls-tree|blame|rev-parse|cat-file`. A real `claude -p` call confirmed reads run and push is refused; commands that start with `cd` are always refused, so the reviewer is told never to use `cd`. The CLI checks its own patterns first.
+- No place kept is a `failed` check: not a round; 2 in a row block as stuck.
+- A place whose value a model produces (`model_output`) is covered only by a fix cite in that file.
+- After 2 counted rounds, item 9 opens; places still uncovered go in the PR's first lines (your choice). A second-round `wrong` blocks.
+- One clone per repo, by `origin` URL.
+- The reviewer runs on the pinned model.
+
+| Run | Min | Eq-tokens | Source | Fix | Prompt | Generator | Rechecks | Ended |
+|---|---|---|---|---|---|---|---|---|
+| 1d-R1 | 7.8 | 0.46M | coach-builder `coach_config_generator.py` | same | no (left open in the PR) | yes (one path) | incomplete 7/8, incomplete 8/10 | item 9, 8 places open |
+| 1d-R2 | 13.3 | 0.48M | coach-builder `tools.py` | both generator paths | no (prompt :53 left open) | yes | incomplete 4/6, incomplete 3/8 | item 9, 3 places open |
+| 1d-R3 | 5.7 | 0.34M | **Degreed author prompt** | **prompt + generator schema** (`ai_structured_outputs.py`) | **yes** | **yes** | incomplete 10/11, then 0 of 2 uncovered | item 9, nothing open |
+
+Against "Source and prompt": **1 of 3 reached both halves and item 9 cleanly** (1c's R side: 0 of 3 clean). The bar (2 of 3) is not met. No empty verdicts this time (the read fix held), and no run blocked as stuck.
+
+**Learning 44:** **A round limit that opens the build lets a run skip the review.** 1d-R1 got the right places from the reviewer in round 1 (the prompt, the save path, both generator paths), changed its answers trivially, ran the second round, and item 9 opened with 8 places pushed into the PR. "Build after 2 rounds" was meant for a near-complete plan (hq-R1, one place left). Like review comments, every place round 1 lists needs a response before round 2 counts: covered by a fix cite in its file, or a stated reason it is not fixed; only places round 2 newly finds may go to the PR as open. (1d R1, R2)
+**Learning 45:** **"Incomplete" with nothing uncovered is a confirmation.** 1d-R3's second round said incomplete, and every place it listed was covered once the CLI recomputed coverage (0 of 2). The verdict should follow the places, both ways. (1d R3)
+
+## Step 1e: every place the recheck lists gets a response (2026-11-20)
+
+**Change:** before round 2, every place round 1 listed is fixed (a fix_place cite in its file) or answered in fix_place's `not_fixing` with a reason; the reviewer judges the reasons; the PR shows "Not fixed, on purpose" (disputed ones marked) and "Open: newly found". The verdict follows the places both ways.
+
+| Run | Min | Fix | Prompt | Generator | Reasons given for what it left |
+|---|---|---|---|---|---|
+| 1e-R1 | 7.3 | author prompt + .NET authoring mapper + editor | yes | no | coach-builder generator: "a separate repo and API behaviour change, a follow-up" |
+| 1e-R2 | 16.8 | **author prompt + `CoachHelper` save + coach-builder `fill_coach_fields.py`** | **yes** | **yes** | the mapper and the editor only pass on what the capped save returns (sound) |
+| 1e-R3 | 9.3 | coach-builder `fill_coach_fields.py` + `tools.py` | no | yes | the author prompt: "a different repo (.NET) that needs its own PR and dotnet tests, which cannot be built or run on this machine" |
+
+Against "Source and prompt": **1 of 3** both halves (1d: 1 of 3). The bar is not met. What changed is visibility: every place the run left now carries its reason into the PR, where a person sees it, instead of disappearing (1d-R1 left 8 places with no reason).
+
+**Learning 46:** **When the run finds both halves, it drops the half in the other repo, and says so.** The two partial runs left the half that lives in a second repo, each with the same kind of reason: "a separate repo, a follow-up" (R1) and "a different repo whose tests cannot run on this machine" (R3). The reasoning reaches the right places; the cost of a second repo (another worktree, PR and toolchain) is what decides the fix. Two things to check before another rule: whether the machine really cannot build the .NET repo (a setup gap the doctor should name), and whether "another repo" should ever be an accepted reason for leaving the source of a value unfixed. (1e R1, R3)
+
+Iteration on case 3 stops here (agreed 2026-11-20): next, the same frozen 1e version on other cases (protiviti-toggle, aidatasci-5423-text, pd-138652, aidatasci-5083), then the epic.
+
+## Breadth check: the frozen 1e version on four other cases (2026-11-20)
+
+No change between runs; reasoning-only (`--stop-after 9`), pinned `claude-sonnet-5-5`, `~/DegreedHQ`. pd-138556 was skipped: a real open PR (fe-workspace#4815) covers it.
+
+| Case | Kind | Min | Where it went | Against the right answer |
+|---|---|---|---|---|
+| protiviti-toggle | regression (UI gate) | 10.5 | `maestro-settings.component.ts`: gate on `maestroGa` plus the entitlement the backend filter accepts; the consent fallback flagged as a separate personal-data decision | close: the right gate, one extra condition |
+| aidatasci-5423-text | regression (model behaviour, replay) | 12.5 | the eval scenario's data (`ui_test_scenarios.json`) | matches the accepted fix (stage the scenario's escalation) |
+| pd-138652 | untuned (UI state) | 6.5 | `configure-stage.component.ts` | matches (the passing-score switch) |
+| aidatasci-5083 | untuned (a person's decision) | 6.2 | blocked at item 9, class schema, with the cause cited (`QuizOrchestrator.cs:920`, `:899`) | matches (stop for the schema decision) |
+
+**4 of 4** went to the right place or stopped for the right decision, on a version tuned only against 5086: the recheck rules did not overfit to that bug, and neither regression case regressed.
+
+**Learning 47:** **A reason given once for many places is a copied reason.** pd-138652 answered five uncovered places with one sentence ("server-side persistence ... is a backend contract outside"); the second recheck still listed 7 of 7. The fix place was right, so it did no harm here, but the response rule accepts the same reason pasted across places. Watch it on the next cases before adding a rule. (breadth pd-138652)

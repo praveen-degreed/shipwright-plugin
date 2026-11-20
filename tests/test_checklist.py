@@ -52,6 +52,8 @@ def write_answers(wt, fix_path="a.py"):
     ans = {q["id"]: {"answer": "The answer to %s for the fixture: f returns 1 where 2 is expected." % q["id"], "cites": cite * q.get("cites", 0)}
            for q in cl.fix_questions()}
     ans["fix_place"]["cites"] = fix
+    ans["valid"]["answer"] = "valid: f must return 2, as the fixture's own rule says; it returns 1."
+    ans["else"]["source"] = fix[0] if fix_path == "a.py" else {"outside": "the fixture's wrong value is made by the test's own input"}
     f = Path(wt).parent / "answers.json"
     f.write_text(json.dumps(ans))
     return f
@@ -66,6 +68,10 @@ def record_phase1(wt, key="PD-1"):
     try:
         assert step("facts", key, "--repo", Path(wt).name, "--proof", "AC1=unit", "--datadog-none", "a library function with no service logs",
                     "--docs-none", "no doc describes f", "--answers", str(write_answers(wt))) == 0
+        s = cl.load(key)                       # the fresh source recheck, as a confirmed answer: f's `return 1` is the only place, and the fix covers it
+        cl.store_source_check(key, s, {"verdict": "confirmed", "why": "f's constant is the only place that makes the value.",
+                                       "producers": [{"repo": Path(wt).name, "path": "a.py", "line": 2, "quote": "return 1", "what": "returns the value",
+                                                      "covered": True, "model_output": False}]})
     finally:
         if old is None:
             os.environ.pop("SHIPWRIGHT_REPOS_ROOT", None)
