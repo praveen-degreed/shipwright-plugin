@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "plugins" / "shipwright" / "scripts"))
 import checklist as cl  # noqa: E402
 import guard  # noqa: E402
 import profiles  # noqa: E402
-from test_checklist import close_until, record_phase1, repo, state, step  # noqa: E402,F401
+from test_checklist import close_until, git, record_phase1, repo, state, step  # noqa: E402,F401
 
 
 def test_test_code_paths():
@@ -189,7 +189,7 @@ def test_the_fix_changes_the_source_the_else_answer_names(repo):
     assert cl.source_rule(data, out) == []                                             # the source fixed; the downstream clamp is extra
     (repo / "prompt.txt").write_text("Write 4-5 starters (max 4).\n")                 # a second place that makes the value: the prompt
     for cmd in (["add", "prompt.txt"], ["commit", "-qm", "prompt"], ["push", "-q", "origin", "HEAD:main"], ["fetch", "-q", "origin"]):
-        subprocess.run(["git", "-C", str(repo)] + cmd, check=True, capture_output=True)
+        git(repo, *cmd)                                                              # the fixture's git: an identity even where none is set (CI)
     data["else"]["source"] = [dict(data["else"]["source"]), {"path": "prompt.txt", "line": 1, "quote": "max 4", "repo": str(repo)}]
     errs = cl.source_rule(data, out)                                                   # two places make it (a generator and its prompt): both are fixed
     assert errs and "prompt.txt:1" in errs[0] and "a.py:2" not in errs[0]
@@ -301,7 +301,7 @@ def test_a_value_a_model_makes_is_covered_only_where_its_output_is_read(repo, tm
 def _push_file(repo, name, text):
     (repo / name).write_text(text)
     for cmd in (["add", name], ["commit", "-qm", name], ["push", "-q", "origin", "HEAD:main"], ["fetch", "-q", "origin"]):
-        subprocess.run(["git", "-C", str(repo)] + cmd, check=True, capture_output=True)
+        git(repo, *cmd)
 
 
 def _not_fixing(repo, path, why):
