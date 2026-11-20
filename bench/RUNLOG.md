@@ -443,3 +443,15 @@ No change between runs; reasoning-only (`--stop-after 9`), pinned `claude-sonnet
 **4 of 4** went to the right place or stopped for the right decision, on a version tuned only against 5086: the recheck rules did not overfit to that bug, and neither regression case regressed.
 
 **Learning 47:** **A reason given once for many places is a copied reason.** pd-138652 answered five uncovered places with one sentence ("server-side persistence ... is a backend contract outside"); the second recheck still listed 7 of 7. The fix place was right, so it did no harm here, but the response rule accepts the same reason pasted across places. Watch it on the next cases before adding a rule. (breadth pd-138652)
+
+# Case 4: the MCP epic (PD-135675) from state zero, local only (2026-11-20)
+
+The epic's description as a pasted request, ticket keys, links and comments removed (no branch names, PRs or status), `--local-only` (guard and CLI refuse every push and PR), 180-minute cap, pinned Sonnet. Hidden reference: Vijaya Kumar's draft PRs (coach-builder#1674, Degreed#57829, fe-workspace#4453). An interactive session on the real key earlier stopped after its split too: it found those drafts and called them the person's own (they are Vijaya's).
+
+| Run | Min | $ | What it did | Why it ended |
+|---|---|---|---|---|
+| zero | ~3 | 2.17 | 9-item split after reading main (Ask Maestro's MCP client, per-user token, tool gating, write confirmation already there); defaults for architecture, phasing, voice latency, flag; close to the reference's shape (token path, write confirmation, coach tool layer, frontend card), missing the tool-call table and the dedicated signing key | "`task need-human` needs a task and I did not run `task init`": the epic's questions could not be recorded, and nothing held the session while W1 (no decision in it) was ready |
+| zero2 | ~3 | 2.52 | 13-item split, 5 questions recorded with the new `surface question` | it started the plan-reviewer in the background and ended its turn to wait: a headless run ends there; the hold covered only a reviewed breakdown |
+
+**Learning 48:** **A breakdown has no task, so nothing a task provides reaches it.** The epic route said to record questions with `need-human` (needs a task) and nothing held the session (the hold read tasks and bug checklists). A breakdown needs its own state from its first check: the session that owns it, its questions, its review, its progress. The same holds for a story or task split into items. (zero, zero2)
+**Learning 49:** **Every wait a run can end its turn on must be held.** zero2 waited for a background reviewer; the bug route already says subagents run in the foreground, the breakdown route did not. The hold now covers a breakdown from its `surface check` until every item is done, and asks for the reviewer in the foreground. (zero2)

@@ -1871,6 +1871,7 @@ def surface_cmd(a: list) -> str:
             raise ValueError("--class is one of: %s" % ", ".join(ts.NEED_CLASSES))
         if not q or not dflt or not ev:
             raise ValueError("surface question needs --question TEXT, --default TEXT (what the items build on meanwhile) and --evidence TEXT")
+        prog.setdefault("session", os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
         qs = prog.setdefault("questions", [])
         qs.append({"n": len(qs) + 1, "class": cls, "question": q, "default": dflt, "evidence": ev, "at": int(time.time()), "status": "open"})
         ts._atomic_write(pf, json.dumps(prog, indent=1))
@@ -1884,6 +1885,7 @@ def surface_cmd(a: list) -> str:
             raise ValueError("--file FILE: the plan-reviewer's report on the breakdown")
         prog["review"] = {"verdict": v, "file": str(Path(rf).resolve()), "at": int(time.time()),
                           "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}
+        prog.setdefault("session", prog["review"]["session"])
         ts._atomic_write(pf, json.dumps(prog, indent=1))
         return "%s: breakdown review recorded (%s)" % (key, v)
     if sub_ == "done":
@@ -1925,9 +1927,14 @@ def surfaces_hold(session_id: str) -> str:
         return ""
     for pf in sorted((home() / "surfaces").glob("*.progress.json")):
         prog = _surface_progress(pf)
-        if (prog.get("review") or {}).get("session") != session_id:
+        if session_id not in (prog.get("session"), (prog.get("review") or {}).get("session")):
             continue
         key = pf.name[:-len(".progress.json")]
+        if not (prog.get("review") or {}).get("verdict"):
+            # the epic rerun (2026-11-20) started the plan-reviewer in the background and ended its turn to wait: a headless run ends there
+            return ("%s is split but its review is not recorded: run the plan-reviewer on the breakdown in the FOREGROUND (never in the background: "
+                    "a run that ends its turn to wait for a background agent ends), record its verdict with `shipwright surface review %s --verdict "
+                    "pass|findings_addressed --file REPORT`, then start the first ready item (`shipwright surface next %s`)" % (key, key, key))
         try:
             doc = json.loads((pf.parent / ("%s.json" % key)).read_text())
         except (OSError, ValueError):
@@ -2536,6 +2543,16 @@ def main(argv: list) -> int:
                             shas[sf["repo"]] = h.stdout.strip()
                 doc["commits"] = shas
                 Path(a[2]).write_text(json.dumps(doc, indent=2))
+            if a[0] == "surface" and doc.get("ticket_kind") and KEY_RE.fullmatch(str(doc.get("ticket") or "")):
+                try:   # a breakdown belongs to the session that checked it: the Stop hook holds that session until its items are delivered
+                    import taskstate as ts
+                    pf = _surface_paths(doc["ticket"])[1]
+                    prog = _surface_progress(pf)
+                    prog.setdefault("session", os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+                    pf.parent.mkdir(parents=True, exist_ok=True)
+                    ts._atomic_write(pf, json.dumps(prog, indent=1))
+                except (OSError, ValueError):
+                    pass
             print("accepted: %s" % (doc.get("area") or doc.get("ticket")))
             return 0
         if a[:2] == ["playbook", "check"] and len(a) >= 3:

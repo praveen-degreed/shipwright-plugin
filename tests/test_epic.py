@@ -77,6 +77,19 @@ def test_the_session_is_held_while_an_item_is_ready(tmp_path, monkeypatch):
     assert finish_gate.decide({"session_id": "S1", "cwd": str(nowhere)}) is None             # all done: the run may end
 
 
+def test_a_breakdown_is_held_before_its_review_too(tmp_path, monkeypatch):
+    """The epic rerun (2026-11-20) started the plan-reviewer in the background and ended its turn: a headless run ends there."""
+    home = Path(sw.home())
+    _breakdown(home)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "S3")
+    sw.surface_cmd(["surface", "question", "NEW-1", "--class", "product", "--question", "All four types in one release?",
+                    "--default", "Coaching first", "--evidence", "the request suggests phasing"])
+    nowhere = tmp_path / "start"
+    nowhere.mkdir()
+    why = finish_gate.decide({"session_id": "S3", "cwd": str(nowhere)})["reason"]
+    assert "review is not recorded" in why and "FOREGROUND" in why
+
+
 def test_a_story_split_into_items_is_held_the_same_way(tmp_path, monkeypatch):
     """Not an epic-only rule: a story or task that touches several repos or yields more than three items is broken down too."""
     home = Path(sw.home())
