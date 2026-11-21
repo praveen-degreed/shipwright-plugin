@@ -1907,7 +1907,15 @@ def surface_cmd(a: list) -> str:
         if cls not in ts.NEED_CLASSES or len(why) < 20:
             raise ValueError("surface block KEY ITEM --class one of %s --reason TEXT (the decision it waits on and the default you would take)"
                              % ", ".join(ts.NEED_CLASSES))
-        prog.setdefault("blocked", {})[item] = {"class": cls, "reason": why, "at": int(time.time())}
+        off = " ".join((_arg(a, "--why-not-off") or "").split())
+        if cls in ts.ASK_CLASSES and len(off) < 20:
+            # the fourth epic run (2026-11-21) blocked its root item on an auth decision and built nothing: a decision gates switching new work
+            # on, not building it (the reference delivery built the token work behind a switch while Security sign-off was pending)
+            raise ValueError("a decision gates switching new work on, not building it: build %s behind a switch that is off by default (a flag, a "
+                             "setting, a route nobody reaches), record the decision as turning it on (`shipwright surface question %s --class %s "
+                             "...`), and go on. Block it only when even building it off would decide (a migration that runs, data deleted or rewritten, "
+                             "a behaviour that is on today changed): say which with --why-not-off TEXT" % (item, key, cls))
+        prog.setdefault("blocked", {})[item] = {"class": cls, "reason": why, "why_not_off": off, "at": int(time.time())}
         ts._atomic_write(pf, json.dumps(prog, indent=1))
         nxt = [it["id"] for it in _ready(doc, prog)]
         return "%s: %s blocked (%s); %s" % (key, item, cls, ("ready now: %s; start with `shipwright surface next %s`" % (", ".join(nxt), key))
@@ -1973,9 +1981,10 @@ def surfaces_hold(session_id: str) -> str:
             # one hold is all a run gets (the Stop hook lets the next stop through), so it names every ready item at once
             return ("%s: %d item(s) ready, deliver each before the run ends: %s. Start the next with `shipwright surface next %s` and its start "
                     "commands. A breakdown (an epic, or a story or task split into items) is delivered item by item; the split is not the end of the "
-                    "run, and an item being large is not a reason to stop. An item whose own change is a decision only a person can make is "
-                    "recorded with `shipwright surface block %s ITEM --class C --reason TEXT` (and `task need-human` on its task), and the run goes "
-                    "on to the next ready item. When an item is finished, `shipwright surface done %s ITEM`.%s" % (
+                    "run, and an item being large is not a reason to stop. A decision gates switching an item on, not building it: build it "
+                    "behind a switch that is off by default and record the decision with `shipwright surface question`. Only an item that even "
+                    "built off would decide is blocked: `shipwright surface block %s ITEM --class C --reason TEXT --why-not-off TEXT`, and the run "
+                    "goes on to the next ready item. When an item is finished, `shipwright surface done %s ITEM`.%s" % (
                         key, len(ready), ", ".join(ready), key, key, key,
                         " " + (LOCAL_END % (key, "ITEM")) if os.environ.get("SHIPWRIGHT_LOCAL_ONLY") else ""))
     return ""

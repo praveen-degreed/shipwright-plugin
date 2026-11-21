@@ -132,7 +132,13 @@ def test_a_blocked_item_lets_the_run_go_on_to_every_other_ready_item(tmp_path, m
         raise AssertionError("a block without a reason was accepted")
     except ValueError as e:
         assert "--reason" in str(e)
-    out = sw.surface_cmd(["surface", "block", "NEW-2", "W2", "--class", "auth", "--reason", "issuing a per-user token is an auth decision"])
+    try:
+        sw.surface_cmd(["surface", "block", "NEW-2", "W2", "--class", "auth", "--reason", "issuing a per-user token is an auth decision"])
+        raise AssertionError("a decision blocked building, not switching on")
+    except ValueError as e:
+        assert "gates switching new work on, not building it" in str(e)          # the fourth epic run blocked its root item and built nothing
+    out = sw.surface_cmd(["surface", "block", "NEW-2", "W2", "--class", "auth", "--reason", "issuing a per-user token is an auth decision",
+                          "--why-not-off", "the token issuer runs on every connect today; no switch can hold it off"])
     assert "W2 blocked (auth)" in out and "ready now: W3, W4" in out
     assert "W2" not in sw.surface_cmd(["surface", "next", "NEW-2", "--all"]).split("open questions")[0]
     why = finish_gate.decide({"session_id": "S4", "cwd": str(nowhere)})["reason"]
@@ -153,6 +159,11 @@ def test_a_local_only_item_needs_no_pr_key(tmp_path, monkeypatch):
     nowhere = tmp_path / "start"
     nowhere.mkdir()
     assert "no PR and no ticket key needed" in finish_gate.decide({"session_id": "S5", "cwd": str(nowhere)})["reason"]
+
+
+def test_a_decision_gates_switching_on_not_building():
+    ship = (ROOT / "plugins" / "shipwright" / "skills" / "ship" / "SKILL.md").read_text()
+    assert "gates switching the change on, not building it" in ship and "Bugs keep the rule above" in ship
 
 
 def test_the_skills_no_longer_stop_after_the_split():
