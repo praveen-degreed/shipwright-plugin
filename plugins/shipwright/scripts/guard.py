@@ -24,7 +24,7 @@ import sys
 from urllib.parse import urlparse
 
 SECRET_PATH = re.compile(
-    r"(^|/)(\.env(\.[\w.-]+)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|credentials(\.json)?|secrets\.json|local\.settings\.json|"
+    r"(^|/)(\.env(?!\.(?:example|sample|template|dist)$)(\.[\w.-]+)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|credentials(\.json)?|secrets\.json|local\.settings\.json|"
     r"[\w.-]+\.(pem|key|pfx|p12|keystore)|\.config/gh/hosts\.yml|\.docker/config\.json|\.kube/config|\.azure/(accessTokens|msal_token_cache)[\w.]*|proc/(self|\d+)/environ)$",
     re.IGNORECASE,
 )

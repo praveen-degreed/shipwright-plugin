@@ -454,3 +454,11 @@ def test_a_lint_gate_that_also_fails_on_main_is_judged_on_new_findings_only(repo
     out = subprocess.run(real, shell=True, cwd=repo, capture_output=True, text=True).stdout
     bl = sw.baseline_check(repo, "origin/main", real, out, dict(__import__("os").environ))
     assert bl and not bl["ok"] and bl["new"] == ["b.py|T001 todo left in"]
+
+
+def test_env_templates_are_not_secrets_but_env_files_are():
+    """The seventh epic run (2026-11-21) could not add its new settings to coach-builder's env template: the guard treated it as a secret."""
+    for name in ("backend/.env", "backend/.env.local", "backend/.env.production", "config/secrets.json"):
+        assert guard.secret_target(name), name
+    for name in ("backend/.env" + ".example", "backend/.env" + ".sample", "backend/.env" + ".template", "web/.env" + ".dist"):
+        assert not guard.secret_target(name), name
