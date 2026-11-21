@@ -191,3 +191,14 @@ The A runs are shared across questions when nothing else changed. Results go in 
 5. The feature skill on the same digest.
 6. Telemetry (change 7): the per-item tokens and time, subagent ends, whole reasons, the digest's verdicts and the `run_result` event first, then the model pin in the bench, then the cross-run report. The model pin goes in before the next A/B, so both sides run on the same stated model.
 7. Bench runs after each step, with the A/B check for every new question; commit only after the person reviews the results.
+
+## Next: one operator per repo, verifying each other (the person, 2026-11-21)
+
+Once the plan (the breakdown) is designed and reviewed, delivery runs in parallel, one operator per repo, instead of one session building every item in turn:
+
+- **A coordinator** (the session that made the breakdown) owns the plan: the items, their dependencies, the contracts between repos (the token header Degreed sends, the MCP layer's error shape, the events the UI reads), and the questions. It starts the operators and merges their results into the breakdown's progress.
+- **One operator per repo**, each in its own worktree, takes that repo's ready items in dependency order: plan, tests, build, gates, review, handoff, `surface done`. Independent repos run at the same time; items in the same repo stay in order on that repo's branch.
+- **They verify each other across the contract.** A consumer's operator checks the producer's side against the agreed contract (coach-builder checks the header Degreed now sends; the frontend checks the events coach-builder emits), with a contract test in the consumer's repo that runs against the producer's branch. A mismatch goes back to the producer's operator as a finding, not a silent fix on the consumer side.
+- **The end-to-end check** runs once the producers and consumers of a flow are all done: the items' combined branches on the local stack (`shipwright stack up` with each repo's layer from its branch), the criteria checked on the running app.
+
+Built on what exists: `surface next --all` (the ready items), per-repo worktrees, the item tasks, the Stop hold (it holds the coordinator while operators run). Needs: a worktree and branch per item where a repo has items that can run apart, a contract file in the breakdown, contract tests as evidence, and the local stack set up by a person. Measured like everything else: a bench run against the one-at-a-time run on the same epic (time, cost, items done and verified).
