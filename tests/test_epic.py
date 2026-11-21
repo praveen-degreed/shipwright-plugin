@@ -69,10 +69,10 @@ def test_the_session_is_held_while_an_item_is_ready(tmp_path, monkeypatch):
     nowhere = tmp_path / "start"
     nowhere.mkdir()
     out = finish_gate.decide({"session_id": "S1", "cwd": str(nowhere)})
-    assert out and out["decision"] == "block" and "NEW-1 W1 is ready" in out["reason"]
+    assert out and out["decision"] == "block" and "NEW-1: 1 item(s) ready" in out["reason"] and ": W1." in out["reason"]
     assert finish_gate.decide({"session_id": "OTHER", "cwd": str(nowhere)}) is None          # not another session's epic
     assert "next: `shipwright surface next NEW-1`" in sw.surface_cmd(["surface", "done", "NEW-1", "W1"])
-    assert "NEW-1 W2 is ready" in finish_gate.decide({"session_id": "S1", "cwd": str(nowhere)})["reason"]
+    assert ": W2." in finish_gate.decide({"session_id": "S1", "cwd": str(nowhere)})["reason"]
     assert "every item is done" in sw.surface_cmd(["surface", "done", "NEW-1", "W2"])
     assert finish_gate.decide({"session_id": "S1", "cwd": str(nowhere)}) is None             # all done: the run may end
 
@@ -100,7 +100,59 @@ def test_a_story_split_into_items_is_held_the_same_way(tmp_path, monkeypatch):
                                                     "--default", "keep it behind the flag", "--evidence", "the request says nothing"])
     nowhere = tmp_path / "start"
     nowhere.mkdir()
-    assert "PD-7 W1 is ready" in finish_gate.decide({"session_id": "S2", "cwd": str(nowhere)})["reason"]
+    assert "PD-7: 1 item(s) ready" in finish_gate.decide({"session_id": "S2", "cwd": str(nowhere)})["reason"]
+
+
+def _wide_breakdown(home: Path, key="NEW-2"):
+    """W1 then three items that depend on it: W2 (will block), W3 and W4 (independent of W2), and W5 after W2."""
+    d = home / "surfaces"
+    d.mkdir(parents=True, exist_ok=True)
+    items = [{"id": "W1", "title": "base", "repo": "cb", "layer": "agent", "criteria": ["x"]}]
+    items += [{"id": i, "title": i, "repo": "cb", "layer": "agent", "criteria": ["x"], "depends_on": ["W1"]} for i in ("W2", "W3", "W4")]
+    items += [{"id": "W5", "title": "after W2", "repo": "cb", "layer": "agent", "criteria": ["x"], "depends_on": ["W2"]}]
+    (d / ("%s.json" % key)).write_text(json.dumps({"ticket": key, "ticket_kind": "epic", "work_items": items}))
+    report = home / "review2.md"
+    report.write_text("plan-reviewer: pass")
+    return report
+
+
+def test_a_blocked_item_lets_the_run_go_on_to_every_other_ready_item(tmp_path, monkeypatch):
+    """The third epic run (2026-11-20): W2 waited on an auth decision; the hold kept naming W2 and the run stopped with W3, W3a and W8a ready."""
+    home = Path(sw.home())
+    report = _wide_breakdown(home)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "S4")
+    sw.surface_cmd(["surface", "review", "NEW-2", "--verdict", "pass", "--file", str(report)])
+    sw.surface_cmd(["surface", "done", "NEW-2", "W1"])
+    nowhere = tmp_path / "start"
+    nowhere.mkdir()
+    why = finish_gate.decide({"session_id": "S4", "cwd": str(nowhere)})["reason"]
+    assert "3 item(s) ready" in why and "W2, W3, W4" in why and "large is not a reason to stop" in why      # one hold names them all
+    try:
+        sw.surface_cmd(["surface", "block", "NEW-2", "W2", "--class", "auth", "--reason", "short"])
+        raise AssertionError("a block without a reason was accepted")
+    except ValueError as e:
+        assert "--reason" in str(e)
+    out = sw.surface_cmd(["surface", "block", "NEW-2", "W2", "--class", "auth", "--reason", "issuing a per-user token is an auth decision"])
+    assert "W2 blocked (auth)" in out and "ready now: W3, W4" in out
+    assert "W2" not in sw.surface_cmd(["surface", "next", "NEW-2", "--all"]).split("open questions")[0]
+    why = finish_gate.decide({"session_id": "S4", "cwd": str(nowhere)})["reason"]
+    assert "2 item(s) ready" in why and "W3, W4" in why
+    sw.surface_cmd(["surface", "done", "NEW-2", "W3"])
+    sw.surface_cmd(["surface", "done", "NEW-2", "W4"])
+    assert finish_gate.decide({"session_id": "S4", "cwd": str(nowhere)}) is None                 # W2 blocked, W5 waits on it: the run may end
+    assert "blocked: W2 (auth)" in sw.surface_cmd(["surface", "next", "NEW-2"])
+
+
+def test_a_local_only_item_needs_no_pr_key(tmp_path, monkeypatch):
+    home = Path(sw.home())
+    report = _breakdown(home, key="NEW-3")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "S5")
+    monkeypatch.setenv("SHIPWRIGHT_LOCAL_ONLY", "1")
+    sw.surface_cmd(["surface", "review", "NEW-3", "--verdict", "pass", "--file", str(report)])
+    assert "no PR and no ticket key needed" in sw.surface_cmd(["surface", "next", "NEW-3"])
+    nowhere = tmp_path / "start"
+    nowhere.mkdir()
+    assert "no PR and no ticket key needed" in finish_gate.decide({"session_id": "S5", "cwd": str(nowhere)})["reason"]
 
 
 def test_the_skills_no_longer_stop_after_the_split():

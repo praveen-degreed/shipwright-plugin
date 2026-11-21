@@ -1852,6 +1852,16 @@ def _surface_progress(f: Path) -> dict:
         return {"done": [], "review": {}}
 
 
+def _ready(doc: dict, prog: dict) -> list:
+    """A breakdown's items that can start now: not done, not blocked on a decision, every dependency done."""
+    done, blocked = set(prog.get("done") or []), set(prog.get("blocked") or {})
+    return [it for it in doc.get("work_items") or [] if it["id"] not in done | blocked and all(d in done for d in it.get("depends_on") or [])]
+
+
+LOCAL_END = ("local only (SHIPWRIGHT_LOCAL_ONLY): no PR and no ticket key needed; the item is finished after its gates, review and `shipwright task "
+             "handoff --final`, then `shipwright surface done %s %s`")
+
+
 def surface_cmd(a: list) -> str:
     """`surface review|done|next KEY ...`: the breakdown's progress. Writes only next to the surfaces file in $SHIPWRIGHT_HOME, never to Jira or a repo."""
     import taskstate as ts
@@ -1888,11 +1898,26 @@ def surface_cmd(a: list) -> str:
         prog.setdefault("session", prog["review"]["session"])
         ts._atomic_write(pf, json.dumps(prog, indent=1))
         return "%s: breakdown review recorded (%s)" % (key, v)
+    if sub_ == "block":
+        # an item that waits on a decision only a person can make: recorded on the breakdown, so the run goes on to the next ready item
+        # (the third epic run, 2026-11-20: W2 waited on an auth decision, and the hold kept naming it instead of W3, W3a and W8a)
+        item, cls, why = (a[3] if len(a) > 3 else ""), ts.ask_class(_arg(a, "--class")), " ".join((_arg(a, "--reason") or "").split())
+        if item not in items:
+            raise ValueError("no work item %r in %s (items: %s)" % (item, key, ", ".join(items)))
+        if cls not in ts.NEED_CLASSES or len(why) < 20:
+            raise ValueError("surface block KEY ITEM --class one of %s --reason TEXT (the decision it waits on and the default you would take)"
+                             % ", ".join(ts.NEED_CLASSES))
+        prog.setdefault("blocked", {})[item] = {"class": cls, "reason": why, "at": int(time.time())}
+        ts._atomic_write(pf, json.dumps(prog, indent=1))
+        nxt = [it["id"] for it in _ready(doc, prog)]
+        return "%s: %s blocked (%s); %s" % (key, item, cls, ("ready now: %s; start with `shipwright surface next %s`" % (", ".join(nxt), key))
+                                             if nxt else "nothing else is ready: the run may end, with the blocked items in its final message")
     if sub_ == "done":
         item = a[3] if len(a) > 3 else ""
         if item not in items:
             raise ValueError("no work item %r in %s (items: %s)" % (item, key, ", ".join(items)))
         prog["done"] = sorted(set(prog.get("done") or []) | {item})
+        (prog.get("blocked") or {}).pop(item, None)
         ts._atomic_write(pf, json.dumps(prog, indent=1))
         left = [i for i in items if i not in prog["done"]]
         return "%s: %s done (%d of %d)%s" % (key, item, len(prog["done"]), len(items),
@@ -1903,21 +1928,25 @@ def surface_cmd(a: list) -> str:
         if (prog.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
             raise ValueError("the breakdown has not been through the plan-reviewer: run it on the surfaces file, then `shipwright surface review %s --verdict pass|findings_addressed --file REPORT`" % key)
         done = set(prog.get("done") or [])
-        ready = [it for it in doc.get("work_items") or [] if it["id"] not in done and all(d in done for d in it.get("depends_on") or [])]
+        ready = _ready(doc, prog)
         if not ready:
             left = [i for i in items if i not in done]
-            return "%s: all %d items are done" % (key, len(items)) if not left else "%s: nothing is ready; waiting on: %s" % (key, ", ".join(left))
+            blocked = prog.get("blocked") or {}
+            return "%s: all %d items are done" % (key, len(items)) if not left else "%s: nothing is ready; blocked: %s; waiting on: %s" % (
+                key, ", ".join("%s (%s)" % (i, b["class"]) for i, b in blocked.items()) or "none", ", ".join(i for i in left if i not in blocked))
         out = []
         for it in ready if "--all" in a else ready[:1]:
             out.append("%s %s: %s\n  repo %s, layer %s%s\n  criteria:\n%s\n  start: shipwright worktree new %s --repo %s; shipwright task init %s --kind feature --route TICKET.md; approve with these criteria and put `%s: %s` in the PR body" % (
                 key, it["id"], it.get("title", ""), it.get("repo"), it.get("layer"), "; after " + ", ".join(it["depends_on"]) if it.get("depends_on") else "",
                 "\n".join("    AC%d: %s" % (n, c) for n, c in enumerate(it.get("criteria") or [], 1)), key, it.get("repo"), key, key, it["id"]))
+            if os.environ.get("SHIPWRIGHT_LOCAL_ONLY"):
+                out[-1] += "\n  " + LOCAL_END % (key, it["id"])
         qs = [q for q in prog.get("questions") or [] if q.get("status") == "open"]
         if qs:
             out.append("open questions (build on the defaults; each item's PR lists them):\n" + "\n".join(
                 "  %d [%s] %s (default: %s)" % (q["n"], q["class"], q["question"], q["default"]) for q in qs))
         return "\n\n".join(out)
-    raise ValueError("surface review|done|next|question KEY")
+    raise ValueError("surface review|done|next|question|block KEY")
 
 
 def surfaces_hold(session_id: str) -> str:
@@ -1939,14 +1968,16 @@ def surfaces_hold(session_id: str) -> str:
             doc = json.loads((pf.parent / ("%s.json" % key)).read_text())
         except (OSError, ValueError):
             continue
-        done = set(prog.get("done") or [])
-        ready = [it["id"] for it in doc.get("work_items") or [] if it["id"] not in done and all(d in done for d in it.get("depends_on") or [])]
+        ready = [it["id"] for it in _ready(doc, prog)]
         if ready:
-            return ("%s %s is ready: start it with `shipwright surface next %s` and its start commands. A breakdown (an epic, or a story or task "
-                    "split into items) is delivered item by item; the split is not the end of the run. An item whose own change is a decision only a "
-                    "person can make blocks on its own task (`shipwright task need-human`), and the run goes on to the next ready item; record the "
-                    "breakdown's own questions with "
-                    "`shipwright surface question %s ...`. When an item is finished, `shipwright surface done %s ITEM`." % (key, ready[0], key, key, key))
+            # one hold is all a run gets (the Stop hook lets the next stop through), so it names every ready item at once
+            return ("%s: %d item(s) ready, deliver each before the run ends: %s. Start the next with `shipwright surface next %s` and its start "
+                    "commands. A breakdown (an epic, or a story or task split into items) is delivered item by item; the split is not the end of the "
+                    "run, and an item being large is not a reason to stop. An item whose own change is a decision only a person can make is "
+                    "recorded with `shipwright surface block %s ITEM --class C --reason TEXT` (and `task need-human` on its task), and the run goes "
+                    "on to the next ready item. When an item is finished, `shipwright surface done %s ITEM`.%s" % (
+                        key, len(ready), ", ".join(ready), key, key, key,
+                        " " + (LOCAL_END % (key, "ITEM")) if os.environ.get("SHIPWRIGHT_LOCAL_ONLY") else ""))
     return ""
 
 
@@ -2501,7 +2532,7 @@ def main(argv: list) -> int:
             return _task_cmd(a)
         if a[:1] == ["stack"]:
             return _stack_cmd(a)
-        if a[:2] in (["surface", "review"], ["surface", "done"], ["surface", "next"], ["surface", "question"]) and len(a) >= 3:
+        if a[:2] in (["surface", "review"], ["surface", "done"], ["surface", "next"], ["surface", "question"], ["surface", "block"]) and len(a) >= 3:
             print(surface_cmd(a))
             return 0
         if a[:2] in (["pack", "check"], ["pack", "status"], ["surface", "check"]) and len(a) >= 3:
