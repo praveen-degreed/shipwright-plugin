@@ -99,6 +99,59 @@ def sources(key: str) -> list:
     return out
 
 
+SKIPPED = ("skip", "not now", "no", "default")
+
+
+def _repos_of(key: str) -> list:
+    doc = _read(home() / "surfaces" / ("%s.json" % key))
+    repos = [w.get("repo") for w in doc.get("work_items") or [] if w.get("repo")]
+    if not repos:
+        _root, t = _task_here()
+        if t and t.get("ticket") == key and t.get("playbook"):
+            repos = [t["playbook"]]
+    return list(dict.fromkeys(repos))
+
+
+def readiness(key: str, run=None, probe=None, stacks=None, check=None) -> list:
+    """What only the person can DO before the work, asked in the same round as what only they can decide: a sign-in on the running local
+    stack (without it every criterion is unverified and "verify each item on the stack" verifies nothing) and a gate whose tool is missing in
+    their environment. The story run of 2026-11-21 built both items and verified none, and stalled 45 minutes on pytest's --timeout with no
+    pytest-timeout; both were knowable before the first line was written. Each entry is a step with the exact command."""
+    import subprocess
+    import sw
+    run = run or subprocess.run
+    out = []
+    base = Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
+    for repo in _repos_of(key):
+        clone = base / repo
+        if not (clone / ".git").exists():
+            continue
+        for gate, why in (probe or sw.gate_probe)(clone, run):
+            out.append({"source": "ready", "ref": "gate:%s:%s" % (repo, gate), "class": "person-step",
+                        "question": "%s's `%s` gate cannot start in your environment (%s). Fix it in your own clone's environment (for a missing "
+                                    "pytest plugin: `%s/venv/bin/pip install <the plugin>`), then answer \"done\"." % (repo, gate, why, clone),
+                        "default": "not fixed: the gate is listed as not verified (ENV) and the tests the change touches run by hand",
+                        "evidence": why, "changes_fix": False})
+    only = os.environ.get("SHIPWRIGHT_STACK_ONLY", "")
+    try:
+        rows = (stacks or sw.running_stacks)(key)
+    except Exception:  # noqa: BLE001
+        rows = []
+    rows = [r for r in rows if r.get("url") and (not only or str(r.get("name", "")).startswith(only))]
+    if rows:
+        url = rows[0]["url"].rstrip("/")
+        res = (check or (lambda u: sw.browser_check(host=u)))(url)
+        if not res.get("signed_in"):
+            out.append({"source": "ready", "ref": "sign-in:%s" % url, "class": "person-step",
+                        "question": "The local stack %s (%s) is running but nobody is signed in there, so no criterion can be checked on it. Sign in "
+                                    "once as the stack's test user, in your own terminal (the password goes into the browser window, never to the "
+                                    "plugin): `shipwright browser login --host %s`, then `shipwright browser login --done --host %s`; answer \"done\"."
+                                    % (rows[0].get("name", ""), url, url, url),
+                        "default": "not signed in: every criterion stays unverified (needs-person-sign-in) and each item ends built, not verified",
+                        "evidence": "browser check: signed out on %s" % url, "changes_fix": False})
+    return out
+
+
 def unresolved(key: str) -> list:
     """The open questions while the batch is not closed: the work does not start on them."""
     return [] if batch_closed(key) else sources(key)
@@ -118,6 +171,10 @@ def ask_open(key: str) -> str:
     if b.get("status") == "closed":
         raise ValueError("%s's questions were asked and the batch is closed: the work goes on with the answers and defaults (`shipwright ask show %s`)" % (key, key))
     qs = sources(key)
+    try:
+        qs += readiness(key)
+    except Exception:  # noqa: BLE001
+        pass
     seen = {(q["source"], q["ref"]) for q in b.get("questions") or []}
     for q in qs:
         if (q["source"], q["ref"]) not in seen:
@@ -315,9 +372,20 @@ def done_gate(key: str, item: str, prog: dict, stack_root=None) -> dict:
     checks = t.get("criteria_checks") or {}
     passed = sum(1 for n in range(1, len(items) + 1) if (checks.get(str(n)) or {}).get("result") == "pass")
     unver = [n for n in range(1, len(items) + 1) if (checks.get(str(n)) or {}).get("result") == "unverified"]
+    signin = [n for n in unver if str((checks.get(str(n)) or {}).get("reason", "")).startswith("needs-person-sign-in")]
+    url = ((t.get("stack") or {}).get("url") or "").rstrip("/")
+    if signin and url:
+        try:
+            import sw
+            if sw.browser_check(host=url).get("signed_in"):
+                problems.append("criteria %s were recorded needs-person-sign-in, but %s is signed in now: check them against it"
+                                % (", ".join(map(str, signin)), url))
+        except Exception:  # noqa: BLE001
+            pass
     if problems:
         raise ValueError("%s %s is not finished:\n- %s" % (key, item, "\n- ".join(problems)))
-    return {"passed": passed, "unverified": len(unver), "criteria": len(items), "stack": (t.get("stack") or {}).get("name", ""),
+    return {"passed": passed, "unverified": len(unver), "criteria": len(items), "verified": passed > 0 or not items,
+            "reasons": sorted({str((checks.get(str(n)) or {}).get("reason", "")).split(":")[0] for n in unver}), "stack": (t.get("stack") or {}).get("name", ""),
             "branch": rec.get("branch", ""), "started_at": rec.get("started_at", 0)}
 
 

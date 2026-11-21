@@ -188,7 +188,7 @@ def runs(rows: list) -> list:
             if ev == "item_started" and wi not in bd["started"]:
                 bd["started"].append(wi)
             elif ev == "item_done":
-                bd["done"][wi] = {k: r.get(k) for k in ("passed", "unverified", "criteria", "stack", "minutes")}
+                bd["done"][wi] = {k: r.get(k) for k in ("passed", "unverified", "criteria", "stack", "minutes", "verified")}
             elif ev == "item_blocked":
                 bd["blocked"][wi] = r.get("cls", "")
             elif ev == "ticket_verified":
@@ -262,8 +262,8 @@ def _fmt_run(r: dict) -> list:
             else ("open (%s questions)" % rd.get("questions") if rd else "none"), r.get("minutes")))
         for wi in b["started"]:
             d = b["done"].get(wi)
-            lines.append("    %-5s %s" % (wi, ("done: %s of %s criteria passed on stack %s, %s unverified, %s min" % (
-                d.get("passed"), d.get("criteria"), d.get("stack") or "?", d.get("unverified"), d.get("minutes"))) if d
+            lines.append("    %-5s %s" % (wi, ("%s: %s of %s criteria passed on stack %s, %s unverified, %s min" % (
+                "built, not verified" if d.get("verified") is False else "done", d.get("passed"), d.get("criteria"), d.get("stack") or "?", d.get("unverified"), d.get("minutes"))) if d
                 else ("blocked (%s)" % b["blocked"][wi] if wi in b["blocked"] else "in progress")))
     lines.append("  item  status        min   tokens(eq)  refusals")
     for n, it in r["items"].items():

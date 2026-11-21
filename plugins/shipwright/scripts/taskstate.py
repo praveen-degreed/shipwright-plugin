@@ -126,7 +126,7 @@ def step_states(t: dict) -> list:
 def gate_ok(r) -> bool:
     """A gate passes with exit 0, or when it failed only on tests that also fail on the base branch (recorded by `shipwright task gates`)."""
     r = r or {}
-    return r.get("exit") == 0 or bool((r.get("baseline") or {}).get("ok"))
+    return r.get("exit") == 0 or bool((r.get("baseline") or {}).get("ok")) or bool(r.get("env"))   # env: the tool is missing, listed as not verified
 
 
 def snapshot(root, t: dict) -> dict:

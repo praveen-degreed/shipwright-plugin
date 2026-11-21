@@ -6,6 +6,7 @@
 - Breakdown items land per repo as stacked PRs or one whole PR (`pr_strategy`), one item at a time (`surface next`), each verified on the local stack (`stack use`) before `surface done` accepts it; unverified criteria need an allowed reason. The whole-ticket check (`surface verify`) closes the ticket.
 - `ship` is the only entry point; `agents/chief.md` is a role description it reads. The `delivery` command is removed (breakdown items replace it).
 - Docs: README rewritten; old plans and logs moved to `docs/archive/`.
+- 0.20.1: the question round also holds person steps, which are what only the person can do before the work: a sign-in on the running local stack, or a test gate that cannot start in their environment. A gate that fails because its tool is missing is recorded as `unverified (ENV)`, not FAIL, and the run is told not to install around it. An item with no criterion passed ends "built, NOT verified". A criterion recorded `needs-person-sign-in` is refused once the stack is signed in.
 
 ## 0.19.0 and earlier
 

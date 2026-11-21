@@ -145,3 +145,30 @@ def test_a_stalled_run_writes_where_it_stopped_and_why(tmp_path, monkeypatch):
     text = bench.stall_report(run_dir, home, "stalled: no progress for 45 minutes")
     assert "a push from a local-only run" in text and "W1 is in progress" in text and "the build failed" in text
     assert (run_dir / "stall.md").is_file()
+
+
+def test_a_gate_whose_tool_is_missing_is_an_environment_failure_not_a_code_failure():
+    out = "ERROR: usage: __main__.py [options]\n__main__.py: error: unrecognized arguments: --timeout=60\n"
+    assert sw.gate_env_failure(4, out) == "unrecognized arguments: --timeout=60"
+    assert sw.gate_env_failure(1, "1 failed, 3 passed") == ""
+    assert sw.gate_env_failure(127, "") .startswith("command not found")
+    import taskstate as ts
+    g = {"exit": 4, "env": "unrecognized arguments: --timeout=60"}
+    assert ts.gate_ok(g) and sw.gate_word(g).startswith("unverified (ENV:")
+    assert sw.gate_word({"exit": 1}) == "FAIL"
+
+
+def test_the_question_round_asks_for_what_only_the_person_can_do(tmp_path, monkeypatch):
+    home = Path(sw.home())
+    (home / "surfaces").mkdir(parents=True, exist_ok=True)
+    (home / "surfaces" / "PD-77.json").write_text(json.dumps({"work_items": [{"id": "W1", "repo": "cb"}]}))
+    (tmp_path / "cb" / ".git").mkdir(parents=True)
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(tmp_path))
+    monkeypatch.setenv("SHIPWRIGHT_STACK_ONLY", "sw-")
+    steps = journey.readiness("PD-77", probe=lambda c, r: [("unit-tests", "unrecognized arguments: --timeout=60")],
+                              stacks=lambda k: [{"name": "pd-1", "url": "https://localhost:1"}, {"name": "sw-a", "url": "https://localhost:44340"}],
+                              check=lambda u: {"signed_in": False})
+    assert [s["class"] for s in steps] == ["person-step", "person-step"]
+    assert "--timeout=60" in steps[0]["question"] and "browser login --host https://localhost:44340" in steps[1]["question"]
+    assert journey.readiness("PD-77", probe=lambda c, r: [], stacks=lambda k: [{"name": "sw-a", "url": "https://x"}],
+                             check=lambda u: {"signed_in": True}) == []

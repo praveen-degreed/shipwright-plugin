@@ -765,6 +765,50 @@ def review_run(t: dict, root, run=subprocess.run, base: str = "origin/main") -> 
     return {"ok": True, "verdict": sr["verdict"], "file": str(f), "text": "independent review: %s (%s)" % (sr["verdict"], f)}
 
 
+GATE_ENV_FAIL = re.compile(r"unrecognized arguments: .*|command not found.*|No module named \S+|: not found\s*$", re.M)
+
+
+def gate_env_failure(code: int, out: str) -> str:
+    """Why a gate failed because its tool is missing in the person's environment (an unknown option such as pytest's --timeout without
+    pytest-timeout, a command not found), or ''. Not a code failure: the person fixes their environment, the run never installs around it
+    (the story run of 2026-11-21 retried exit 4 four times, then built its own venv)."""
+    if code == 0:
+        return ""
+    m = GATE_ENV_FAIL.search(out or "")
+    return m.group(0).strip()[:200] if m else ("command not found (exit 127)" if code == 127 else "")
+
+
+def gate_word(g: dict) -> str:
+    g = g or {}
+    if g.get("exit") == 0:
+        return "pass"
+    if g.get("env"):
+        return "unverified (ENV: %s; the person fixes their environment)" % g["env"]
+    if _gate_ok(g):
+        return "pass (baseline: %d pre-existing failure(s) on the base branch)" % len((g.get("baseline") or {}).get("failures", []))
+    return "FAIL"
+
+
+def gate_probe(clone, run=subprocess.run) -> list:
+    """Can each change-scoped gate of a repo start? Runs it on a test file that does not exist, in the gate's environment, and keeps only an
+    environment failure: [(gate, why)]. Fast (nothing is collected); used by the question round, before any work."""
+    pb = playbook_for(clone) or {}
+    out = []
+    for g in pb.get("gates") or []:
+        cmd = g.get("cmd") or ""
+        if not g.get("auto") or "{changed:" not in cmd:
+            continue
+        real = re.sub(r"\{changed:[^}]+\}", "shipwright_probe_no_such_test.py", cmd)
+        try:
+            r = run(real, shell=True, cwd=str(Path(clone) / (g.get("cwd") or ".")), capture_output=True, text=True, env=gate_env(clone), timeout=180)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        why = gate_env_failure(r.returncode, (r.stdout or "") + (r.stderr or ""))
+        if why:
+            out.append((g.get("name") or "gate", why))
+    return out
+
+
 def gate_env(root) -> dict:
     """The environment gates run in: a Python repo's own venv (in the worktree or in the person's clone) first on PATH, so a bare `pytest` is the repo's and not "command not found" (exit 127)."""
     env = dict(os.environ)
@@ -1445,6 +1489,13 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             genv = gate_env(root)
             r = subprocess.run(real, shell=True, cwd=root, capture_output=True, text=True, env=genv)
             t["gates"][name] = {"cmd": real, "exit": r.returncode, "at": int(time.time()), "tail": scrub_dev_values((r.stdout + r.stderr)[-400:], root)}
+            envwhy = gate_env_failure(r.returncode, r.stdout + r.stderr)
+            if envwhy:
+                t["gates"][name]["env"] = envwhy
+                telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, env=envwhy, **{"pass": False})
+                print("%s: %s. Do not install anything to get past it: it is listed as not verified, and the tests the change touches still run "
+                      "(`shipwright task gates --tests CMD`, the repo's own venv)" % (name, gate_word(t["gates"][name])))
+                continue
             if r.returncode != 0:
                 bl = baseline_check(root, base, real, r.stdout + r.stderr, genv)
                 if bl:
@@ -1665,7 +1716,7 @@ def final_handoff(t: dict, day: str) -> str:
     out += ["", "**Needs you**"] + (needs or ["- nothing"])
     out += ["", "**Verified**"]
     gates = t.get("gates") or {}
-    out += ["- gates: " + (", ".join("%s %s" % (n, ("pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if _gate_ok(g) else "FAIL"))) for n, g in sorted(gates.items())) or "none run")]
+    out += ["- gates: " + (", ".join("%s %s" % (n, gate_word(g)) for n, g in sorted(gates.items())) or "none run")]
     ok = [(k, v) for k, v in sorted(checks.items()) if (v or {}).get("result") in ("pass", "fail")]
     out += ["- criteria: " + (", ".join("AC%s %s on %s" % (k, v["result"], v.get("env", "?")) for k, v in ok) or "none checked end to end")]
     rv = {k: (t.get(k) or {}).get("verdict", "") for k in ("claim_check", "plan_review", "review", "ux_review")}
@@ -1679,7 +1730,7 @@ def final_handoff(t: dict, day: str) -> str:
 def pr_body(t: dict) -> str:
     c = t.get("criteria") or {}
     lines = ["Ticket: %s" % t["ticket"], "", "## Acceptance criteria (approved by %s)" % c.get("approved_by", "?"), c.get("text", ""), "", "## Gates"]
-    lines += ["- %s: %s" % (n, "pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) also on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if _gate_ok(g) else "FAIL")) for n, g in sorted((t.get("gates") or {}).items())] or ["- none configured"]
+    lines += ["- %s: %s" % (n, gate_word(g)) for n, g in sorted((t.get("gates") or {}).items())] or ["- none configured"]
     lines += ["", "## Review", "- independent review: %s" % (t.get("review") or {}).get("verdict", "none")]
     if t.get("repro_test"):
         lines += ["", "## Failing test first", "- %s" % t["repro_test"]]
@@ -1728,7 +1779,7 @@ def evidence_block(t: dict, sha: str) -> str:
         lines += ["", "**Not verified**"] + ["- AC%s: %s" % (k, v.get("evidence", "")) for k, v in sorted(checks.items()) if v.get("result") == "unverified"] if any(v.get("result") == "unverified" for v in checks.values()) else []
     gates = t.get("gates") or {}
     if gates:
-        lines += ["", "**Gates**"] + ["- %s: %s" % (n, ("pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if _gate_ok(g) else "FAIL"))) for n, g in sorted(gates.items())]
+        lines += ["", "**Gates**"] + ["- %s: %s" % (n, gate_word(g)) for n, g in sorted(gates.items())]
     br = t.get("blast_radius") or {}
     if br.get("file"):
         lines += ["", "**Blast radius:** safety fact proven to level %s%s" % (br.get("level"), " (UNPROVEN: needs a human look)" if br.get("unproven") else "")]
@@ -2038,13 +2089,15 @@ def surface_cmd(a: list) -> str:
         prog["done"] = sorted(set(prog.get("done") or []) | {item})
         (prog.get("blocked") or {}).pop(item, None)
         rec = prog.setdefault("items", {}).setdefault(item, {})
-        rec.update({"done_at": int(time.time()), "passed": summ["passed"], "unverified": summ["unverified"], "criteria": summ["criteria"], "stack": summ["stack"]})
+        rec.update({"done_at": int(time.time()), "passed": summ["passed"], "unverified": summ["unverified"], "criteria": summ["criteria"], "stack": summ["stack"],
+                    "verified": summ.get("verified", True)})
         ts._atomic_write(pf, json.dumps(prog, indent=1))
         journey._emit("item_done", key=key, item=item, passed=summ["passed"], unverified=summ["unverified"], criteria=summ["criteria"],
-                      stack=summ["stack"], minutes=round((time.time() - (summ["started_at"] or time.time())) / 60, 1))
+                      stack=summ["stack"], verified=summ.get("verified", True), minutes=round((time.time() - (summ["started_at"] or time.time())) / 60, 1))
         left = [i for i in items if i not in prog["done"]]
-        return "%s: %s done (%d of %d; %d of %d criteria passed on the stack)%s" % (
-            key, item, len(prog["done"]), len(items), summ["passed"], summ["criteria"],
+        return "%s: %s %s (%d of %d; %d of %d criteria passed on the stack%s)%s" % (
+            key, item, "done" if summ.get("verified", True) else "built, NOT verified", len(prog["done"]), len(items), summ["passed"], summ["criteria"],
+            "" if summ.get("verified", True) else "; the final report says so: %s" % ", ".join(summ.get("reasons") or []),
             "; next: `shipwright surface next %s`" % key if left else
             "; every item is done. Last, the whole-ticket check: put every branch on the stack (`shipwright stack use` in the last item's worktree), "
             "check the breakdown's top-level criteria end to end, and record it with `shipwright surface verify %s --file REPORT --env STACK_URL`" % key)
