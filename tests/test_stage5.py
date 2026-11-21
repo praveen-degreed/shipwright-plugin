@@ -462,3 +462,33 @@ def test_env_templates_are_not_secrets_but_env_files_are():
         assert guard.secret_target(name), name
     for name in ("backend/.env" + ".example", "backend/.env" + ".sample", "backend/.env" + ".template", "web/.env" + ".dist"):
         assert not guard.secret_target(name), name
+
+
+def test_gates_carry_the_marked_dev_keys_and_never_keep_them(tmp_path, monkeypatch):
+    """The seventh epic run (2026-11-21) blocked five items for "no model credentials" while coach-builder's dev keys were marked: only the
+    bug replay used them."""
+    _dev_repo(tmp_path, monkeypatch)
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    monkeypatch.setattr(sw, "_repo_name", lambda root: "cb")
+    env = sw.gate_env(wt)
+    assert env["MODEL_KEY"] == "dev-123" and env["MODEL_URL"] == "https://dev.example"
+    assert sw.scrub_dev_values("called https://dev.example with dev-123", wt) == "called [dev-key] with [dev-key]"
+    monkeypatch.setattr(sw, "_repo_name", lambda root: "unmarked")
+    assert "MODEL_KEY" not in sw.gate_env(wt)
+
+
+def test_stuck_needs_the_attempts_and_unmeasured_is_not_stuck(tmp_path, monkeypatch):
+    home = Path(sw.home())
+    d = home / "surfaces"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "NEW-5.json").write_text(json.dumps({"ticket": "NEW-5", "ticket_kind": "epic", "work_items": [
+        {"id": "W1", "title": "coach tools", "repo": "cb", "layer": "agent", "criteria": ["the coach picks the tool"]}]}))
+    try:
+        sw.surface_cmd(["surface", "block", "NEW-5", "W1", "--class", "stuck", "--reason", "no model credentials to measure tool choice here"])
+        raise AssertionError("an unmeasured item was blocked as stuck")
+    except ValueError as e:
+        assert "cannot be measured here is not stuck" in str(e)
+    out = sw.surface_cmd(["surface", "block", "NEW-5", "W1", "--class", "stuck", "--reason", "the voice worker does not build on this machine",
+                          "--attempts", "ran uv sync three ways and the livekit wheel fails to build on macOS arm64 each time"])
+    assert "W1 blocked (stuck)" in out

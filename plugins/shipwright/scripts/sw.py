@@ -668,7 +668,7 @@ def cover_change(t: dict, root, cmds: dict, files: list, extra: str = "") -> str
     out = r.stdout + r.stderr
     n = tests_ran(out)
     ok = r.returncode == 0 and n > 0
-    t["gates"][name] = {"cmd": extra, "exit": 0 if ok else (r.returncode or 1), "at": int(time.time()), "tests": n, "tail": redact.text(out[-400:])}
+    t["gates"][name] = {"cmd": extra, "exit": 0 if ok else (r.returncode or 1), "at": int(time.time()), "tests": n, "tail": scrub_dev_values(redact.text(out[-400:]), root)}
     telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, tests=n, **{"pass": ok})
     return "%s: %s (%d test(s) ran)" % (name, "pass" if ok else "FAIL" + (" (no test ran)" if n == 0 else " (exit %d)" % r.returncode), n)
 
@@ -782,7 +782,35 @@ def gate_env(root) -> dict:
     local_bin = Path(root) / "node_modules" / ".bin"  # like an npm script: the repo's own nx, jest and eslint, not "command not found" (exit 127)
     if local_bin.is_dir():
         env["PATH"] = str(local_bin) + os.pathsep + env.get("PATH", "")
+    env.update(dev_env_values(root))                 # the env file a person marked dev keys only: model checks and evals can run
     return env
+
+
+def _repo_name(root) -> str:
+    repo = (playbook_for(root) or {}).get("repo") or ""
+    if repo:
+        return repo
+    r = subprocess.run(["git", "-C", str(root), "config", "--get", "remote.origin.url"], capture_output=True, text=True)
+    return re.sub(r"\.git$", "", (r.stdout.strip().rstrip("/").split("/")[-1].split(":")[-1])) if r.returncode == 0 else ""
+
+
+def dev_env_values(root) -> dict:
+    """The values of the env file a person marked dev keys only for this repo (`shipwright profile dev-env`), read from their clone (the file
+    is not in git, so a worktree has none). The seventh epic run (2026-11-21) blocked five items as stuck for "no model credentials" while the
+    person had marked coach-builder's dev keys; only the bug route's replay used them. {} when nothing is marked. Values are never printed."""
+    try:
+        import checklist
+        path, _names = checklist.dev_env_for(_repo_name(root))
+        return checklist._env_values(path) if path and Path(path).is_file() else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def scrub_dev_values(text: str, root) -> str:
+    """Gate output kept in the task never carries a marked value."""
+    for v in sorted({v for v in dev_env_values(root).values() if len(v) >= 6}, key=len, reverse=True):
+        text = text.replace(v, "[dev-key]")
+    return text
 
 
 def repo_experts_problem(plan_text: str, playbook: dict) -> str:
@@ -1388,7 +1416,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
                 continue
             genv = gate_env(root)
             r = subprocess.run(real, shell=True, cwd=root, capture_output=True, text=True, env=genv)
-            t["gates"][name] = {"cmd": real, "exit": r.returncode, "at": int(time.time()), "tail": (r.stdout + r.stderr)[-400:]}
+            t["gates"][name] = {"cmd": real, "exit": r.returncode, "at": int(time.time()), "tail": scrub_dev_values((r.stdout + r.stderr)[-400:], root)}
             if r.returncode != 0:
                 bl = baseline_check(root, base, real, r.stdout + r.stderr, genv)
                 if bl:
@@ -1942,6 +1970,13 @@ def surface_cmd(a: list) -> str:
         if cls not in ts.NEED_CLASSES or len(why) < 20:
             raise ValueError("surface block KEY ITEM --class one of %s --reason TEXT (the decision it waits on and the default you would take)"
                              % ", ".join(ts.NEED_CLASSES))
+        tried = " ".join((_arg(a, "--attempts") or "").split())
+        if cls == "stuck" and len(tried) < 40:
+            # the seventh epic run blocked W4 to W8 as stuck because their behaviour could not be measured on this machine
+            raise ValueError("stuck means the build or its tests fail after every attempt: give --attempts TEXT (what you ran and what failed). An "
+                             "item that cannot be measured here is not stuck: build it behind its switch (off by default), run what can run (the "
+                             "gates carry the dev keys a person marked: `shipwright task gates --tests CMD` for a model check or eval), and record "
+                             "each criterion you could not check as unverified with its reason (`shipwright task criteria-check`)")
         off = " ".join((_arg(a, "--why-not-off") or "").split())
         if cls in ts.ASK_CLASSES and len(off) < 20:
             # the fourth epic run (2026-11-21) blocked its root item on an auth decision and built nothing: a decision gates switching new work
@@ -1950,7 +1985,7 @@ def surface_cmd(a: list) -> str:
                              "setting, a route nobody reaches), record the decision as turning it on (`shipwright surface question %s --class %s "
                              "...`), and go on. Block it only when even building it off would decide (a migration that runs, data deleted or rewritten, "
                              "a behaviour that is on today changed): say which with --why-not-off TEXT" % (item, key, cls))
-        prog.setdefault("blocked", {})[item] = {"class": cls, "reason": why, "why_not_off": off, "at": int(time.time())}
+        prog.setdefault("blocked", {})[item] = {"class": cls, "reason": why, "why_not_off": off, "attempts": tried, "at": int(time.time())}
         ts._atomic_write(pf, json.dumps(prog, indent=1))
         nxt = [it["id"] for it in _ready(doc, prog)]
         return "%s: %s blocked (%s); %s" % (key, item, cls, ("ready now: %s; start with `shipwright surface next %s`" % (", ".join(nxt), key))
@@ -2024,8 +2059,9 @@ def surfaces_hold(session_id: str, repeat: bool = False) -> str:
                     "commands. A breakdown (an epic, or a story or task split into items) is delivered item by item; the split is not the end of the "
                     "run, and an item being large is not a reason to stop: there is no session limit (context is compacted automatically, and a run's own time limit is set by whoever started it). A decision gates switching an item on, not building it: build it "
                     "behind a switch that is off by default and record the decision with `shipwright surface question`. Only an item that even "
-                    "built off would decide is blocked: `shipwright surface block %s ITEM --class C --reason TEXT --why-not-off TEXT`. An item you "
-                    "cannot finish after every attempt is recorded the same way with `--class stuck`. Either way the run goes on to the next ready "
+                    "built off would decide is blocked: `shipwright surface block %s ITEM --class C --reason TEXT --why-not-off TEXT`. An item whose build or "
+                    "tests fail after every attempt is recorded the same way with `--class stuck --attempts TEXT`; an item that only cannot be "
+                    "measured here is built behind its switch, its unchecked criteria recorded unverified. Either way the run goes on to the next ready "
                     "item. When an item is finished, `shipwright surface done %s ITEM`.%s" % (
                         key, len(ready), ", ".join(ready), key, key, key,
                         " " + (LOCAL_END % (key, "ITEM")) if os.environ.get("SHIPWRIGHT_LOCAL_ONLY") else ""))
