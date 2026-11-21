@@ -135,6 +135,7 @@ def clean(patterns: list, save_to: Path = None) -> list:
         for wt in sorted((REPOS / "worktrees").glob("%s-*" % pat)):
             if save_to:
                 mb = subprocess.run(["git", "-C", str(wt), "merge-base", "origin/main", "HEAD"], capture_output=True, text=True).stdout.strip()
+                subprocess.run(["git", "-C", str(wt), "add", "-N", "."], capture_output=True)          # new files the run left uncommitted show in the diff
                 d = subprocess.run(["git", "-C", str(wt), "diff", mb or "origin/main"], capture_output=True, text=True).stdout   # against where the run started
                 (save_to / ("%s.diff" % wt.name)).write_text(d)
             common = subprocess.run(["git", "-C", str(wt), "rev-parse", "--git-common-dir"], capture_output=True, text=True).stdout.strip()

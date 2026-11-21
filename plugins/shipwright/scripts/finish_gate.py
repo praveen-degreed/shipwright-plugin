@@ -44,7 +44,14 @@ def recent_task(max_age_s: int = 1200, now: float = None, session_id: str = ""):
 
 def decide(event: dict):
     if event.get("stop_hook_active"):
-        return None
+        # a stop right after a hold is let through, except a breakdown still moving: held again while an item finished since the last hold
+        # (the fifth epic run, 2026-11-21, delivered W0 and W1 and then stopped by choice with three items ready)
+        try:
+            import sw
+            why = sw.surfaces_hold(str(event.get("session_id") or ""), repeat=True)
+        except Exception:  # noqa: BLE001
+            why = ""
+        return {"decision": "block", "reason": why} if why else None
     try:
         _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
     except taskstate.TaskStateError as e:

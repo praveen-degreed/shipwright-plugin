@@ -1957,7 +1957,7 @@ def surface_cmd(a: list) -> str:
     raise ValueError("surface review|done|next|question|block KEY")
 
 
-def surfaces_hold(session_id: str) -> str:
+def surfaces_hold(session_id: str, repeat: bool = False) -> str:
     """Why this session may not stop yet: a breakdown it reviewed has an item ready (its dependencies done) that is not done. "" when it may stop
     (no breakdown of its own, every item done, or every item left waits on one that is not done)."""
     if not session_id:
@@ -1977,11 +1977,17 @@ def surfaces_hold(session_id: str) -> str:
         except (OSError, ValueError):
             continue
         ready = [it["id"] for it in _ready(doc, prog)]
+        done_now = sorted(prog.get("done") or [])
+        if ready and repeat and prog.get("held_at_done") == done_now:
+            continue                       # held before and nothing finished since: let it go (never an endless loop)
         if ready:
+            prog["held_at_done"] = done_now
+            import taskstate as ts
+            ts._atomic_write(pf, json.dumps(prog, indent=1))
             # one hold is all a run gets (the Stop hook lets the next stop through), so it names every ready item at once
             return ("%s: %d item(s) ready, deliver each before the run ends: %s. Start the next with `shipwright surface next %s` and its start "
                     "commands. A breakdown (an epic, or a story or task split into items) is delivered item by item; the split is not the end of the "
-                    "run, and an item being large is not a reason to stop. A decision gates switching an item on, not building it: build it "
+                    "run, and an item being large is not a reason to stop: there is no session limit (context is compacted automatically, and a run's own time limit is set by whoever started it). A decision gates switching an item on, not building it: build it "
                     "behind a switch that is off by default and record the decision with `shipwright surface question`. Only an item that even "
                     "built off would decide is blocked: `shipwright surface block %s ITEM --class C --reason TEXT --why-not-off TEXT`, and the run "
                     "goes on to the next ready item. When an item is finished, `shipwright surface done %s ITEM`.%s" % (

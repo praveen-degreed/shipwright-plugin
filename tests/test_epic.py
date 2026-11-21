@@ -161,6 +161,24 @@ def test_a_local_only_item_needs_no_pr_key(tmp_path, monkeypatch):
     assert "no PR and no ticket key needed" in finish_gate.decide({"session_id": "S5", "cwd": str(nowhere)})["reason"]
 
 
+def test_the_hold_repeats_while_items_keep_finishing_and_never_loops(tmp_path, monkeypatch):
+    """The fifth epic run (2026-11-21) delivered W0 and W1, then stopped by choice with three items ready: Claude Code lets a stop through
+    right after a hold. A breakdown that is still moving is held again; one where nothing finished since the last hold is let go."""
+    home = Path(sw.home())
+    report = _wide_breakdown(home, key="NEW-4")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "S6")
+    sw.surface_cmd(["surface", "review", "NEW-4", "--verdict", "pass", "--file", str(report)])
+    nowhere = tmp_path / "start"
+    nowhere.mkdir()
+    first = finish_gate.decide({"session_id": "S6", "cwd": str(nowhere)})
+    assert first and "no session limit" in first["reason"]
+    assert finish_gate.decide({"session_id": "S6", "cwd": str(nowhere), "stop_hook_active": True}) is None   # nothing finished since: let go
+    sw.surface_cmd(["surface", "done", "NEW-4", "W1"])                                                     # progress
+    again = finish_gate.decide({"session_id": "S6", "cwd": str(nowhere), "stop_hook_active": True})
+    assert again and "W2, W3, W4" in again["reason"]                                                      # held again
+    assert finish_gate.decide({"session_id": "S6", "cwd": str(nowhere), "stop_hook_active": True}) is None
+
+
 def test_a_decision_gates_switching_on_not_building():
     ship = (ROOT / "plugins" / "shipwright" / "skills" / "ship" / "SKILL.md").read_text()
     assert "gates switching the change on, not building it" in ship and "Bugs keep the rule above" in ship
