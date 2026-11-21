@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "plugins" / "shipwright" / "scripts"))
 import checklist as cl  # noqa: E402
 import guard  # noqa: E402
 import profiles  # noqa: E402
+import sw  # noqa: E402
 from test_checklist import close_until, git, record_phase1, repo, state, step  # noqa: E402,F401
 
 
@@ -425,3 +426,31 @@ def test_a_prompt_correction_needs_no_extra_flag_and_the_definition_is_everywher
     for f in ("skills/ship/SKILL.md", "skills/bug/SKILL.md", "checklists/bug.json"):
         assert "no decided rule covers" in (root / f).read_text(), f
     assert "--undecided" not in (root / "scripts" / "checklist.py").read_text()
+
+
+def test_a_linters_findings_are_read_without_line_numbers():
+    ruff = "app/x.py:12:5: F401 `os` imported but unused\nFound 1 error."
+    mypy = "app/y.py:3: error: Incompatible types  [assignment]"
+    eslint = "/r/apps/z.ts\n  4:10  error  'a' is defined but never used  no-unused-vars\n"
+    assert sw._findings(ruff) == ["app/x.py|F401 `os` imported but unused"]
+    assert sw._findings(mypy) == ["app/y.py|error: Incompatible types [assignment]"]
+    assert sw._findings(eslint, "/r") == ["apps/z.ts|error 'a' is defined but never used no-unused-vars"]
+
+
+def test_a_lint_gate_that_also_fails_on_main_is_judged_on_new_findings_only(repo, monkeypatch):
+    """The sixth epic run (2026-11-21): W2 could not finish over 29 lint findings already on main, the same count before and after."""
+    lint = "import pathlib, sys\nbad = [f'{p}:{i}:1: T001 todo left in' for p in sorted(pathlib.Path('.').glob('*.py')) if p.name != 'lint.py' for i, l in enumerate(p.read_text().splitlines(), 1) if 'TODO' in l]\nprint('\\n'.join(bad)); sys.exit(1 if bad else 0)\n"
+    (repo / "lint.py").write_text(lint)
+    (repo / "a.py").write_text("def f():\n    # TODO old\n    return 1\n")
+    for cmd in (["add", "."], ["commit", "-qm", "lint"], ["push", "-q", "origin", "HEAD:main"], ["fetch", "-q", "origin"]):
+        git(repo, *cmd)
+    import sys as _s
+    real = "%s lint.py" % _s.executable
+    (repo / "a.py").write_text("def f():\n    x = 2\n    # TODO old\n    return x\n")       # the old finding moves a line down
+    out = subprocess.run(real, shell=True, cwd=repo, capture_output=True, text=True).stdout
+    bl = sw.baseline_check(repo, "origin/main", real, out, dict(__import__("os").environ))
+    assert bl and bl["ok"] and bl["kind"] == "findings" and bl["new"] == []
+    (repo / "b.py").write_text("# TODO new\n")
+    out = subprocess.run(real, shell=True, cwd=repo, capture_output=True, text=True).stdout
+    bl = sw.baseline_check(repo, "origin/main", real, out, dict(__import__("os").environ))
+    assert bl and not bl["ok"] and bl["new"] == ["b.py|T001 todo left in"]

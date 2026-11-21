@@ -559,6 +559,25 @@ def _failed_ids(text: str) -> list:
     return sorted(set(ids))
 
 
+def _findings(text: str, root: str = "") -> list:
+    """Findings a linter or type checker reports, without line numbers (a change moves them): ruff, flake8, pylint and mypy `path:line[:col]:
+    message`, and eslint's stylish format (a path line, then `line:col  error|warning  message  rule`). Each is `path|message`."""
+    out, cur = [], ""
+    pre = (str(root).rstrip("/") + "/") if root else ""
+    for line in (text or "").splitlines():
+        m = re.match(r"^(\S+?\.[A-Za-z]{1,5}):\d+(?::\d+)?:\s*(.+)$", line)
+        if m:
+            out.append("%s|%s" % (m.group(1).replace(pre, "", 1), " ".join(m.group(2).split())))
+            continue
+        if re.match(r"^(/|\.?\w).*\.[A-Za-z]{1,5}$", line.strip()) and not line.startswith(" "):
+            cur = line.strip().replace(pre, "", 1)
+            continue
+        m = re.match(r"^\s+\d+:\d+\s+(error|warning)\s+(.+)$", line)
+        if m and cur:
+            out.append("%s|%s %s" % (cur, m.group(1), " ".join(m.group(2).split())))
+    return out
+
+
 TEST_RUNNER = re.compile(r"(?:^|[;&|(]\s*|\bnpx\s+|\buv run\s+|\bpython3?\s+-m\s+|/)(jest|pytest|vitest|dotnet test|nx (?:run-many -t |affected -t )?test|npm (?:run )?test|playwright test)\b")
 CODE_FILE = re.compile(r"\.(ts|tsx|js|jsx|html|py|cs|sql)$")
 TEST_FILE = re.compile(r"(\.spec\.|\.test\.|(^|/)tests?/|(^|/)test_[^/]+\.py$|Tests?\.cs$|\.Tests?/)")
@@ -586,7 +605,22 @@ def baseline_check(root, base: str, real: str, out: str, env: dict):
     import tempfile
     ids = _failed_ids(out)
     if not ids:
-        return None
+        # a linter or type checker that also fails on the base: judged on new findings only (the sixth epic run, 2026-11-21, could not finish
+        # W2 over 29 lint findings already on main, the same count before and after its change)
+        found = _findings(out, str(root))
+        if not found:
+            return None
+        try:
+            import checklist
+            copy = checklist.base_copy(str(root))
+            r = subprocess.run(real, shell=True, cwd=str(copy), capture_output=True, text=True, env=env, timeout=1800)
+        except Exception:  # noqa: BLE001
+            return None
+        from collections import Counter
+        on_base = Counter(_findings(r.stdout + r.stderr, str(copy)))
+        new = Counter(found) - on_base
+        return {"ok": not new, "base": base, "failures": sorted(set(found)), "also_failing_on_base": sorted(set(found) & set(on_base)),
+                "new": sorted(new), "kind": "findings"}
     if "pytest" not in real:                      # Jest, dotnet: the same command on a copy of the base, with the clone's node_modules
         try:
             import checklist
@@ -1364,7 +1398,8 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             if r.returncode == 0:
                 print("%s: pass" % name)
             elif bl and bl["ok"]:
-                print("%s: pass with baseline (%d failing test(s), all also failing on %s; none new)" % (name, len(bl["failures"]), bl["base"]))
+                print("%s: pass with baseline (%d failing %s, all also failing on %s; none new)" % (
+                    name, len(bl["failures"]), "finding(s)" if bl.get("kind") == "findings" else "test(s)", bl["base"]))
             else:
                 print("%s: FAIL (exit %d)%s" % (name, r.returncode, (" (%d of %d failing test(s) are new on this branch)" % (len(set(bl["failures"]) - set(bl["also_failing_on_base"])), len(bl["failures"]))) if bl else ""))
         all_files = changed_files(root, base)
@@ -1989,8 +2024,9 @@ def surfaces_hold(session_id: str, repeat: bool = False) -> str:
                     "commands. A breakdown (an epic, or a story or task split into items) is delivered item by item; the split is not the end of the "
                     "run, and an item being large is not a reason to stop: there is no session limit (context is compacted automatically, and a run's own time limit is set by whoever started it). A decision gates switching an item on, not building it: build it "
                     "behind a switch that is off by default and record the decision with `shipwright surface question`. Only an item that even "
-                    "built off would decide is blocked: `shipwright surface block %s ITEM --class C --reason TEXT --why-not-off TEXT`, and the run "
-                    "goes on to the next ready item. When an item is finished, `shipwright surface done %s ITEM`.%s" % (
+                    "built off would decide is blocked: `shipwright surface block %s ITEM --class C --reason TEXT --why-not-off TEXT`. An item you "
+                    "cannot finish after every attempt is recorded the same way with `--class stuck`. Either way the run goes on to the next ready "
+                    "item. When an item is finished, `shipwright surface done %s ITEM`.%s" % (
                         key, len(ready), ", ".join(ready), key, key, key,
                         " " + (LOCAL_END % (key, "ITEM")) if os.environ.get("SHIPWRIGHT_LOCAL_ONLY") else ""))
     return ""
