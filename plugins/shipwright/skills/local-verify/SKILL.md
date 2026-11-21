@@ -1,6 +1,6 @@
 ---
 name: local-verify
-description: Verify a change end to end on a local full stack, reusing one that is already running, instead of waiting on a remote environment. Use when the repo playbook has a local_env entry and the change needs end-to-end verification.
+description: Internal step called by shipwright:ship's workflows; not an entry point. Verifies a change end to end on a local full stack, reusing one that is already running (`shipwright stack use`), instead of a remote environment. Applies when the repo playbook has a local_env entry.
 ---
 
 # Local stack
@@ -27,4 +27,4 @@ Applies when `shipwright playbook show` has a `local_env` entry. The stack tool 
 
 **Every UI or API task in a repo with a local stack needs a record that the stack was tried**: `shipwright stack use` or `up` records it as the task's access; if the machine check fails or the stack will not start, run `shipwright task local-attempt --reason "what you tried and what stopped it"` (no credential in it). `task done` refuses without one of the two. It is a record, not a question.
 
-If a check fails and cannot be fixed, verification stays at unit tests, gates and review, and the PR text says no end-to-end check was possible and why. Record each criterion that could not be checked `--result unverified --reason TEXT` (an expired token, no running service) and go on to the PR; the run never waits for a person for it. A person-only step (a token to refresh, a sign-in) is listed once in the PR body and the final report. The knowledge note `env/build-degreed-locally.md` holds what we learned about building Degreed on a Mac.
+A breakdown item's `shipwright surface done` refuses a task that did not run on the local stack (access profile `local-stack:*`), so try `stack use`, then `stack up`, before giving up. If a check fails and cannot be fixed, verification stays at unit tests, gates and review, and the PR text says no end-to-end check was possible and why. Record each criterion that could not be checked `--result unverified` with an allowed reason (`needs-keys:` for an expired token, `ENV:` for a service that will not start, and the others listed in `shipwright:ship`) and go on to the PR; the run never waits for a person for it. A person-only step (a token to refresh, a sign-in) is listed once in the PR body and the final report. The knowledge note `env/build-degreed-locally.md` holds what we learned about building Degreed on a Mac.

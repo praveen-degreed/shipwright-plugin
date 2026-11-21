@@ -386,6 +386,13 @@ def lint_breakdown(r: dict, roots: dict, items: list, surfaces: list) -> list:
             actual = sorted(c for c, globs in cls.items() if any(ts.in_scope(s.get("path", ""), globs) for s in sf))
             if sorted(declared) != actual:
                 p.append("%s: ask_classes_touched %s disagrees with the playbook for its paths (%s)" % (w, sorted(declared), actual))
+    ps = r.get("pr_strategy")
+    if ps is not None:
+        repos = {it.get("repo") for it in items}
+        if not isinstance(ps, dict) or any(v not in ("stacked", "whole") for v in ps.values()):
+            p.append("pr_strategy is {repo: \"stacked\" | \"whole\"} (stacked: one branch and PR per item, each cut from the previous; whole: the repo's items on one branch, one PR)")
+        elif set(ps) - repos:
+            p.append("pr_strategy names repos with no work item: %s" % ", ".join(sorted(set(ps) - repos)))
     return p
 
 

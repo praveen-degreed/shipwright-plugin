@@ -1,3 +1,5 @@
+> Archived 2026-11-21: history, not current.
+
 # Shipwright: todo
 
 > **Standing rule (user, 2026-11-10): whatever the user asks is added here**, with a date and a status, whether it is done at once or later. Newest first. Update the status when it changes; never drop a line.

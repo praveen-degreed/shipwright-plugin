@@ -52,6 +52,12 @@ def decide(event: dict):
         except Exception:  # noqa: BLE001
             why = ""
         return {"decision": "block", "reason": why} if why else None
+    try:   # the question round is with the person: the session waits for the answers (never pushed on past them)
+        import journey
+        if journey.waiting_for_person(str(event.get("session_id") or "")):
+            return None
+    except Exception:  # noqa: BLE001
+        pass
     try:
         _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
     except taskstate.TaskStateError as e:
@@ -82,6 +88,13 @@ def decide(event: dict):
     taskstate.refresh_repo_review(t, _root)
     reasons = taskstate.unmet(t)
     if not reasons:
+        if t.get("breakdown"):   # the item's task is done; the breakdown is not: record the item and go on to the next
+            try:
+                import sw
+                why = sw.surfaces_hold(str(event.get("session_id") or ""))
+            except Exception:  # noqa: BLE001
+                why = ""
+            return {"decision": "block", "reason": why} if why else None
         return None
     ph, nxt = taskstate.phase(t)
     return {"decision": "block", "reason": "Shipwright task %s is not finished (phase: %s):\n- %s\nNext: %s\nIf you are truly stuck (an ask-class decision with no safe default), run `shipwright task need-human --class stuck --question Q --default D --evidence E`, finish the independent parts and then stop; otherwise continue with the next step." % (t.get("ticket", "?"), ph, "\n- ".join(reasons), nxt)}

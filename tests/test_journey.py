@@ -1,0 +1,147 @@
+"""The journey's parts: stacked branches per item, each measured against its own base, the plan's PR strategy, and every layer of the stack on
+the breakdown's finished work (2026-11-21)."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "plugins" / "shipwright" / "scripts"))
+
+import checks  # noqa: E402
+import journey  # noqa: E402
+import sw  # noqa: E402
+import worktree  # noqa: E402
+from test_checklist import git  # noqa: E402
+
+
+def _clone(tmp_path, monkeypatch, name="cb"):
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    repos = tmp_path / "repos"
+    clone = repos / name
+    git(tmp_path, "clone", "-q", str(origin), str(clone))
+    (clone / "a.py").write_text("x = 1\n")
+    git(clone, "add", "a.py")
+    git(clone, "commit", "-q", "-m", "base")
+    git(clone, "push", "-q", "origin", "HEAD:main")
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(repos))
+    monkeypatch.setenv("SHIPWRIGHT_WORKTREE_ROOT", str(tmp_path / "wts"))
+    monkeypatch.setattr(worktree, "prepare", lambda *a, **k: [])
+    return clone
+
+
+def test_a_stacked_item_is_cut_from_the_previous_items_branch_and_measured_against_it(tmp_path, monkeypatch):
+    _clone(tmp_path, monkeypatch)
+    w1 = worktree.new("cb", "PD-9", item="W1")
+    assert w1.name == "PD-9-W1-cb" and git(w1, "rev-parse", "--abbrev-ref", "HEAD") == "shipwright/PD-9-W1"
+    assert sw.diff_base(w1, {}) == "origin/main"
+    (w1 / "b.py").write_text("y = 2\n")
+    git(w1, "add", "b.py")
+    git(w1, "commit", "-q", "-m", "W1")
+    w2 = worktree.new("cb", "PD-9", item="W2", base_ref="shipwright/PD-9-W1")
+    assert (w2 / "b.py").is_file()                                       # it has W1's code
+    assert sw.diff_base(w2, {}) == "shipwright/PD-9-W1"                  # and its own diff is only its own change
+    assert sw.changed_files(w2, sw.diff_base(w2, {})) == []
+    try:
+        worktree.new("cb", "PD-9", item="W3", base_ref="shipwright/PD-9-W7")
+        raise AssertionError("a base that does not exist was accepted")
+    except ValueError as e:
+        assert "not a branch" in str(e)
+
+
+def test_the_plan_chooses_stacked_or_whole_per_repo():
+    doc = {"work_items": [{"id": "W%d" % i, "repo": "cb"} for i in range(3)] + [{"id": "F1", "repo": "fe"}]}
+    assert journey.pr_strategy(doc, "cb") == "stacked" and journey.pr_strategy(doc, "fe") == "whole"
+    doc["pr_strategy"] = {"cb": "whole"}
+    assert journey.pr_strategy(doc, "cb") == "whole"
+    items = doc["work_items"]
+    assert any("pr_strategy is" in p for p in checks.lint_breakdown({"ticket_kind": "story", "pr_strategy": {"cb": "sideways"}}, {}, items, []))
+    assert any("no work item" in p for p in checks.lint_breakdown({"ticket_kind": "story", "pr_strategy": {"zz": "whole"}}, {}, items, []))
+
+
+def test_next_says_how_each_item_starts_for_its_strategy():
+    doc = {"work_items": [{"id": "W1", "repo": "cb"}, {"id": "W2", "repo": "cb"}, {"id": "W3", "repo": "cb"}, {"id": "F1", "repo": "fe"}, {"id": "F2", "repo": "fe"}]}
+    prog = {"items": {"W1": {"repo": "cb", "branch": "shipwright/PD-9-W1", "worktree": "/w/1", "started_at": 1}}}
+    line = journey.start_lines("PD-9", doc, prog, doc["work_items"][1])
+    assert "--item W2" in line and "--base shipwright/PD-9-W1" in line and "stacked" in line
+    prog["items"]["F1"] = {"repo": "fe", "branch": "shipwright/PD-9", "worktree": "/w/fe", "started_at": 2}
+    line = journey.start_lines("PD-9", doc, prog, doc["work_items"][4])
+    assert "cd /w/fe" in line and "worktree new" not in line and "--item F2" in line
+
+
+def test_the_stack_carries_the_breakdowns_finished_work_of_the_other_repos(tmp_path, monkeypatch):
+    home = Path(sw.home())
+    d = home / "surfaces"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "PD-9.progress.json").write_text(json.dumps({"done": ["W1", "W2"], "items": {
+        "W1": {"repo": "Degreed", "worktree": "/w/d1", "branch": "shipwright/PD-9-W1", "done_at": 1},
+        "W2": {"repo": "Degreed", "worktree": "/w/d2", "branch": "shipwright/PD-9-W2", "done_at": 2},
+        "W3": {"repo": "fe-workspace", "worktree": "/w/fe", "branch": "shipwright/PD-9"}}}))
+    stack = tmp_path / "stack"
+    (stack / "Degreed" / ".git").mkdir(parents=True)
+    monkeypatch.setenv("SHIPWRIGHT_STACK_ROOT", str(stack))
+    calls = []
+    run = lambda cmd, **k: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")  # noqa: E731
+    out = sw._breakdown_layers({"breakdown": "PD-9", "item": "W3"}, "fe-workspace", run)
+    assert out == ["--dotnet", "shipwright/pd-9-w2"]                     # the newest finished .NET item, not main
+    assert calls and "/w/d2" in calls[0] and "+shipwright/PD-9-W2:refs/heads/shipwright/pd-9-w2" in calls[0]
+    assert sw._breakdown_layers({"ticket": "PD-9"}, "fe-workspace", run) == []
+
+
+def test_unverified_is_only_for_a_reason_the_stack_cannot_get_past():
+    import taskstate as ts
+    assert not ts.unverified_ok("no model credentials")
+    assert ts.unverified_ok("needs-keys: voice needs LiveKit keys and none are in the stack env")
+    assert ts.unverified_ok("blocked [the CLI's browser ready: (served branch) signed-out]")
+
+
+def test_telemetry_shows_a_breakdowns_journey_and_real_minutes(monkeypatch):
+    import telemetry
+    rows = [{"ts": "2026-11-21T10:00:00Z", "event": "batch_opened", "session": "S", "key": "PD-9", "questions": 3},
+            {"ts": "2026-11-21T10:05:00Z", "event": "batch_closed", "session": "S", "key": "PD-9", "questions": 3, "answered": 2, "defaults": 1},
+            {"ts": "2026-11-21T10:06:00Z", "event": "item_started", "session": "S", "key": "PD-9", "item": "W1"},
+            {"ts": "2026-11-21T11:00:00Z", "event": "item_done", "session": "S", "key": "PD-9", "item": "W1", "passed": 2, "unverified": 0,
+             "criteria": 2, "stack": "sw-1", "minutes": 54},
+            {"ts": "2026-11-21T11:01:00Z", "event": "item_started", "session": "S", "key": "PD-9", "item": "W2"},
+            {"ts": "2026-11-21T12:00:00Z", "event": "item_blocked", "session": "S", "key": "PD-9", "item": "W2", "cls": "stuck"}]
+    r = telemetry.runs(rows)[0]
+    assert r["minutes"] == 120.0 and r["breakdown"]["round"]["answered"] == 2 and r["breakdown"]["done"]["W1"]["passed"] == 2
+    text = "\n".join(telemetry._fmt_run(r))
+    assert "2 item(s) started, 1 done, 1 blocked" in text and "3 questions, 2 answered, 1 defaults" in text and "W2    blocked (stuck)" in text
+
+
+def _bench(monkeypatch, tmp_path):
+    import importlib.util
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(tmp_path))
+    sp = importlib.util.spec_from_file_location("bench_run", ROOT / "bench" / "run.py")
+    m = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(m)
+    return m
+
+
+def test_the_bench_sees_progress_and_a_waiting_question_round(tmp_path, monkeypatch):
+    bench = _bench(monkeypatch, tmp_path)
+    home = tmp_path / "home"
+    assert bench.progress(home) == (0, 0, 0, ())
+    (home / "surfaces").mkdir(parents=True)
+    (home / "surfaces" / "PD-9.progress.json").write_text(json.dumps({"done": ["W1"], "items": {"W1": {}, "W2": {}}}))
+    (home / "questions").mkdir()
+    (home / "questions" / "PD-9.json").write_text(json.dumps({"key": "PD-9", "status": "open", "questions": [{"n": 1, "question": "q", "status": "open"}]}))
+    assert bench.progress(home)[:3] == (0, 2, 1) and bench.waiting_batch(home)["key"] == "PD-9"
+
+
+def test_a_stalled_run_writes_where_it_stopped_and_why(tmp_path, monkeypatch):
+    bench = _bench(monkeypatch, tmp_path)
+    home, run_dir = tmp_path / "home", tmp_path / "run"
+    (home / "telemetry").mkdir(parents=True)
+    run_dir.mkdir()
+    (home / "telemetry" / "events-2026-11.jsonl").write_text("\n".join(json.dumps(r) for r in [
+        {"ts": "2026-11-21T10:00:00Z", "event": "step_closed", "item": 2},
+        {"ts": "2026-11-21T10:01:00Z", "event": "guard_denied", "reason": "a push from a local-only run"},
+        {"ts": "2026-11-21T10:02:00Z", "event": "stop_blocked", "reason": "W1 is in progress"}]) + "\n")
+    (run_dir / "stream.jsonl").write_text(json.dumps({"type": "result", "result": "I stopped because the build failed"}) + "\n")
+    text = bench.stall_report(run_dir, home, "stalled: no progress for 45 minutes")
+    assert "a push from a local-only run" in text and "W1 is in progress" in text and "the build failed" in text
+    assert (run_dir / "stall.md").is_file()

@@ -454,6 +454,19 @@ def verify_mode(t: dict) -> str:
     return "" if v in ("none", "skipped") else v
 
 
+UNVERIFIED_REASONS = ("ENV:", "needs-keys:", "needs-deploy:", "external-service:", "needs-person-sign-in:")
+UNVERIFIED_HELP = ("an allowed reason, one of: \"needs-keys: ...\" (the check needs keys this machine does not have, e.g. voice without LiveKit keys), "
+                   "\"needs-deploy: ...\" (it only exists on a deployed environment), \"external-service: ...\" (a third-party service the stack "
+                   "cannot reach), \"needs-person-sign-in: ...\" (a sign-in only a person can do), \"ENV: ...\" (the CLI found the origin blocked, or hardware)")
+
+
+def unverified_ok(reason: str) -> bool:
+    """An unverified criterion counts only for a reason the stack truly cannot get past, with what was tried; a free-text excuse does not (run 8 of
+    PD-135675, 2026-11-21, finished seven items with every model criterion unverified while the person's dev keys and a running stack were there)."""
+    r = (reason or "").strip()
+    return (r.startswith(UNVERIFIED_REASONS) and len(r) > 20) or "[the CLI's browser ready:" in r
+
+
 def ui_unmet(t: dict) -> list:
     mode = verify_mode(t)
     out = []
@@ -467,8 +480,10 @@ def ui_unmet(t: dict) -> list:
         c = checks.get(str(n))
         if not c:
             out.append("criterion %d has not been verified %s: %s (shipwright task criteria-check --ac %d ...)" % (n, how, item[:70], n))
-        elif c.get("result") == "unverified" and (c.get("evidence") or "").strip():
-            continue                  # a check that could not be done (no signed-in session, no running service, an expired token), with its reason: listed as not verified in the PR, not a block; the run never waits for a person for it
+        elif c.get("result") == "unverified" and unverified_ok(c.get("evidence") or ""):
+            continue                  # a check the local stack truly cannot do, with an allowed reason: listed as not verified in the PR, not a block
+        elif c.get("result") == "unverified":
+            out.append("criterion %d is unverified without an allowed reason: check it on the local stack, or record %s" % (n, UNVERIFIED_HELP))
         elif c.get("result") != "pass":
             out.append("criterion %d is %s %s: %s" % (n, c.get("result"), how, item[:70]))
         elif mode in ("api", "full-stack") and re.match(r"unit", (c.get("env") or "").lower()) and (c.get("evidence") or "").strip():

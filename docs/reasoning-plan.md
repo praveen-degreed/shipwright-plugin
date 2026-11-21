@@ -1,6 +1,6 @@
 # Plan: Shipwright reasons like a person before it builds
 
-Status: plan only, nothing built. Written 2026-11-20 from the benchmark runs in `bench/RUNLOG.md` (Protiviti toggle, AIDATASCI-5423, AIDATASCI-5086).
+Status (2026-11-21): partly shipped in 0.19.0. Built: change 1 (the digest's `valid` question), 3 (`else`), 3b (the cited `source`, a fix place that changes it, and `step source-check`), 7 (telemetry per item and how a run ended); change 2 has no question of its own (`history` is not in the digest). Change 4 (a stronger `reach`) is not checked here. Change 5 (a phase 1 for features) is partly covered by the feature workflow's one question round, and the "Next" section became the per-repo breakdown items verified on the local stack (see `CHANGELOG.md`). Written 2026-11-20 from the benchmark runs in `bench/RUNLOG.md` (Protiviti toggle, AIDATASCI-5423, AIDATASCI-5086).
 
 ## Goal
 

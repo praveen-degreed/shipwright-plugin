@@ -1,6 +1,6 @@
 ---
 name: browser-verify
-description: Get a real browser ready and signed in, with no one to wait for, then reproduce a bug or check acceptance criteria in it. Use before any browser step: reproducing a bug on staging, checking a UI fix on the served branch, or recording a browser criterion pass, fail or unverified.
+description: Internal step called by shipwright:ship's workflows and its verifier agents; not an entry point. Gets a real browser ready and signed in, with no one to wait for, then reproduces a bug (staging, before the fix) or checks acceptance criteria (the local stack or the served branch, never staging).
 ---
 
 # Browser verification (one path, no waiting)
@@ -23,7 +23,7 @@ The one-time fix for the person goes once in the PR body and the final report: `
 
 ## 3. Which origin proves what
 - A bug on main is reproduced on staging (`https://staging.degreed.com`, runs the latest main). Check staging is not behind: compare its deploy time with the latest commit on `origin/main` that touches the code.
-- A fix is checked on the served branch, never on staging: staging runs main and can only show the bug.
+- A fix is checked on the local stack (`shipwright stack use`) or the served branch, never on staging: staging runs main and can only show the bug.
 - Cookies are per host. Staging and `https://localhost:PORT` are separate sign-ins; `browser ready` handles both.
 
 ## 4. Drive the page
@@ -47,5 +47,5 @@ A criterion that needs a microphone, camera or sound is checked with Chromium's 
 
 ## 5. Record
 - Bug reproduction: `reproduction.json` with `status` (`reproduced`, `not_reproduced`, `blocked`), the `surface`, the steps and the screenshots. A bug is `reproduced` only when the symptom the ticket describes appeared; if you could not follow the steps it is `blocked`, not `not_reproduced`.
-- Acceptance criteria: `shipwright task criteria-check --ac N --result pass|fail|unverified --evidence FILE --env URL` (`--reason TEXT` for unverified). A pass needs the file and the URL, and the URL is the served origin, not a label.
+- Acceptance criteria: `shipwright task criteria-check --ac N --result pass|fail|unverified --evidence FILE --env URL`. A pass needs the file and the URL, and the URL is the local stack or served origin, not a label. An unverified `--reason` starts with an allowed reason: `needs-keys:`, `needs-deploy:`, `external-service:`, `needs-person-sign-in:` or `ENV:`; free text is refused.
 - When the check is done: `shipwright serve stop`.

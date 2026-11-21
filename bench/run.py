@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
 """Benchmark harness: run Shipwright on one real case, completely fresh, and record what it did. Stdlib only.
 
-    python3 bench/run.py CASE --plugin-dir PATH [--label NAME] [--model ID] [--stop-after N] [--max-minutes N] [--local-only] [--dry-run]
+    python3 bench/run.py CASE --plugin-dir PATH [--label NAME] [--model ID] [--stop-after N] [--max-minutes N] [--stall-minutes N] [--local-only] [--unattended] [--dry-run]
+    python3 bench/run.py --resume RUN_DIR --answers FILE [--max-minutes N] [--stall-minutes N]
     python3 bench/run.py --list
+
+Two phases, like a person at the keyboard: the run reads the ticket and every repo, opens its one question round (`shipwright ask open`) and
+ends its turn with the questions; the harness keeps its home and prints them. The person answers in a file (JSON {"1": "their words", ...});
+`--resume` continues the same session with those answers, verbatim, and the run goes on to the end. `--unattended` skips the round (the run
+takes its stated defaults). A run with no progress (no item closed, no breakdown item started or done, no question round moved) for
+--stall-minutes (default 45) is stopped and its stall report written: where it stopped and why, brought to the person instead of another run.
 
 Cases live outside the repo in ~/.shipwright-bench/cases.json (inputs, the person's decision, and the right answer, which the run never sees).
 Fresh means: a new empty SHIPWRIGHT_HOME (only the staging sign-in copied in), no worktree, local branch or open PR for the ticket, a start folder
@@ -178,6 +185,75 @@ def reached(home: Path, n: int) -> bool:
     return False
 
 
+def progress(home: Path) -> tuple:
+    """What a run has moved so far: checklist items closed, breakdown items started and done, question rounds and their state."""
+    closed = done = started = 0
+    for f in (home / "tasks").glob("*/checklist.json"):
+        try:
+            closed += sum(1 for it in json.loads(f.read_text()).get("items") or [] if it.get("status") in ("done", "skipped", "blocked"))
+        except (OSError, ValueError):
+            pass
+    for f in (home / "surfaces").glob("*.progress.json"):
+        try:
+            p = json.loads(f.read_text())
+            done += len(p.get("done") or []) + (1 if p.get("final_check") else 0)
+            started += len(p.get("items") or {})
+        except (OSError, ValueError):
+            pass
+    batches = []
+    for f in sorted((home / "questions").glob("*.json")):
+        try:
+            b = json.loads(f.read_text())
+            batches.append((f.stem, b.get("status"), sum(1 for q in b.get("questions") or [] if q.get("status") != "open")))
+        except (OSError, ValueError):
+            pass
+    return closed, started, done, tuple(batches)
+
+
+def waiting_batch(home: Path) -> dict:
+    """The question round a run left open for the person, or {}."""
+    for f in sorted((home / "questions").glob("*.json")):
+        try:
+            b = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if b.get("status") == "open" and b.get("questions"):
+            return b
+    return {}
+
+
+def stall_report(run_dir: Path, home: Path, why: str) -> str:
+    """Where a run stopped and why, from its own telemetry: the last steps, refusals, guard denials and holds."""
+    rows = []
+    for f in (home / "telemetry").glob("*.jsonl"):
+        try:
+            rows += [json.loads(l) for l in f.read_text().splitlines() if l.strip()]
+        except (OSError, ValueError):
+            pass
+    rows.sort(key=lambda r: r.get("ts", ""))
+    lines = ["# Stall report: %s" % run_dir.name, "", why, "",
+             "progress (checklist items closed, breakdown items started, done, question rounds): %s" % (progress(home),), "", "## Last steps"]
+    lines += ["- %s %s %s" % (r.get("ts"), r.get("event"), {k: v for k, v in r.items() if k not in ("ts", "event", "session")})
+              for r in [r for r in rows if r.get("event") not in ("usage_mark", "hint")][-12:]]
+    for title, ev in (("Refused evidence", "evidence_rejected"), ("Guard denials", "guard_denied"), ("Stop holds", "stop_blocked")):
+        got = [r for r in rows if r.get("event") == ev][-5:]
+        if got:
+            lines += ["", "## " + title] + ["- %s %s" % (r.get("ts"), (r.get("why") or r.get("reason") or "")[:400]) for r in got]
+    final = ""
+    for line in (run_dir / "stream.jsonl").read_text(errors="replace").splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if d.get("type") == "result":
+            final = d.get("result") or ""
+    if final:
+        lines += ["", "## The run's last message", final[:2000]]
+    text = "\n".join(lines) + "\n"
+    (run_dir / "stall.md").write_text(text)
+    return text
+
+
 def summarise(run_dir: Path, home: Path) -> dict:
     s = {"result": None}
     seen, use = set(), {}
@@ -194,8 +270,11 @@ def summarise(run_dir: Path, home: Path) -> dict:
             for k, v in m["usage"].items():
                 if isinstance(v, int):
                     use[k] = use.get(k, 0) + v
+        if d.get("type") == "system" and d.get("subtype") == "init" and d.get("session_id"):
+            s["session_id"] = d["session_id"]
         if d.get("type") == "result":
-            s["result"] = {"turns": d.get("num_turns"), "cost_usd": d.get("total_cost_usd"), "minutes": round((d.get("duration_ms") or 0) / 60000, 1),
+            # duration_ms is the last turn only (run 8 showed 1.0 minute for a 290-minute run); the wall clock is set by main
+            s["result"] = {"turns": d.get("num_turns"), "cost_usd": d.get("total_cost_usd"), "last_turn_minutes": round((d.get("duration_ms") or 0) / 60000, 1),
                            "final": (d.get("result") or "")[:3000]}
     s["stream_usage"] = use          # the main session's tokens, also for a run the harness stopped (no result line, so no exact cost)
     if s["result"] is None:
@@ -212,7 +291,7 @@ def summarise(run_dir: Path, home: Path) -> dict:
         shutil.copy2(tasks[0], run_dir / "checklist.json")
         pr = [e.get("url") for it in cl["items"] for e in it.get("evidence", []) if e.get("kind") == "pr" and e.get("ok")]
         s["pr"] = pr[-1] if pr else ""
-    for d in ("triage", "investigations"):                          # the cause write-up, the claim recheck, the ticket as read: kept before the home goes
+    for d in ("triage", "investigations", "surfaces", "questions"):  # the cause write-up, the breakdown and its progress, the question round: kept
         if (home / d).is_dir():
             shutil.copytree(home / d, run_dir / d, dirs_exist_ok=True)
     tel = list((home / "telemetry").glob("*.jsonl"))
@@ -234,6 +313,8 @@ def main(a: list) -> int:
     if "--clean" in a:
         print("\n".join(clean(["NEW-*"])) or "nothing to clean")
         return 0
+    if "--resume" in a:
+        return resume(Path(arg("--resume")), arg("--answers"), float(arg("--max-minutes", "0") or 0), float(arg("--stall-minutes", "45") or 45))
     if "--list" in a or not a:
         for k, c in allc.items():
             print("%-18s %-5s %s  expect %s" % (k, c["input"], c.get("key") or c.get("file"), c["expect"]))
@@ -270,31 +351,43 @@ def main(a: list) -> int:
     env = dict(os.environ, SHIPWRIGHT_HOME=str(home), SHIPWRIGHT_REPOS_ROOT=str(REPOS), PATH=path_for(plugin),
                SHIPWRIGHT_REVIEW_MODEL=model)
     if "--local-only" in a or case.get("local_only"):
-        env["SHIPWRIGHT_LOCAL_ONLY"] = "1"                       # guard and CLI refuse every push and PR: the work stays in the worktrees                    # reviewers the CLI starts (the source recheck) run on the same pinned model
+        env["SHIPWRIGHT_LOCAL_ONLY"] = "1"                       # guard and CLI refuse every push and PR: the work stays in the worktrees
+    env.setdefault("SHIPWRIGHT_STACK_ONLY", "sw-")           # a run uses only Shipwright's own stacks, never the person's
+    if "--unattended" in a:
+        env["SHIPWRIGHT_UNATTENDED"] = "1"                       # nobody answers: the question round closes on the stated defaults
     env.pop("SHIPWRIGHT_TASK_ANYWHERE", None)                    # the tests' switch never reaches a run
     cmd = ["caffeinate", "-i", "claude", "-p", prompt, "--model", model, "--plugin-dir", plugin,
            "--settings", json.dumps({"enabledPlugins": plugins_off()}),
            "--permission-mode", "dontAsk", "--allowedTools", TOOLS, "--output-format", "stream-json", "--verbose"]
-    (run_dir / "meta.json").write_text(json.dumps({"case": name, "plugin": plugin, "version": version, "prompt": prompt, "home": str(home),
-                                                   "model": model, "start_dir": str(start), "started": stamp}, indent=1))
-    stop_after = int(arg("--stop-after", "0") or 0)
-    max_minutes = float(arg("--max-minutes", "0") or 0)
+    meta = {"case": name, "plugin": plugin, "version": version, "prompt": prompt, "home": str(home), "model": model, "start_dir": str(start),
+            "started": stamp, "env": {k: env[k] for k in env if k.startswith("SHIPWRIGHT_")}}
+    (run_dir / "meta.json").write_text(json.dumps(meta, indent=1))
+    return drive(run_dir, cmd, start, env, home, case, name, version, model, int(arg("--stop-after", "0") or 0),
+                 float(arg("--max-minutes", "0") or 0), float(arg("--stall-minutes", "45") or 45), phase="1")
+
+
+def drive(run_dir, cmd, start, env, home, case, name, version, model, stop_after, max_minutes, stall_minutes, phase) -> int:
+    """Run one phase of a case and record it. The home is kept while a question round waits for the person (phase 2 resumes there)."""
     began = time.time()
     stopped = ""
-    with open(run_dir / "stream.jsonl", "w") as out, open(run_dir / "stderr.log", "w") as err:
+    last_move, seen = time.time(), progress(home)
+    stream = run_dir / ("stream.jsonl" if phase == "1" else "stream-%s.jsonl" % phase)
+    with open(stream, "w") as out, open(run_dir / "stderr.log", "a") as err:
         proc = subprocess.Popen(cmd, cwd=str(start), env=env, stdout=out, stderr=err, start_new_session=True)
         while proc.poll() is None:
             time.sleep(10)
+            now = progress(home)
+            if now != seen:
+                seen, last_move = now, time.time()
+            why = ""
             if max_minutes and time.time() - began > max_minutes * 60:
-                stopped = "time limit of %s minutes: stopped by the harness" % max_minutes
-                stop(proc, signal.SIGTERM)
-                try:
-                    proc.wait(timeout=60)
-                except subprocess.TimeoutExpired:
-                    stop(proc, signal.SIGKILL)
-                break
-            if stop_after and reached(home, stop_after):
-                stopped = "item %d closed or blocked: stopped by the harness (the run was told nothing)" % stop_after
+                why = "time limit of %s minutes: stopped by the harness" % max_minutes
+            elif stall_minutes and time.time() - last_move > stall_minutes * 60:
+                why = "stalled: no progress for %s minutes (no item closed, no breakdown item started or done, no question round moved)" % stall_minutes
+            elif stop_after and reached(home, stop_after):
+                why = "item %d closed or blocked: stopped by the harness (the run was told nothing)" % stop_after
+            if why:
+                stopped = why
                 stop(proc, signal.SIGTERM)
                 try:
                     proc.wait(timeout=60)
@@ -302,17 +395,58 @@ def main(a: list) -> int:
                     stop(proc, signal.SIGKILL)
                 break
         rc = proc.wait()
+    if phase != "1":                                             # the phases' streams read as one run
+        with open(run_dir / "stream.jsonl", "a") as all_, open(stream) as part:
+            all_.write(part.read())
     s = summarise(run_dir, home)
-    s.update(case=name, version=version, model=model, exit=rc, stopped=stopped, expect=case["expect"], right_fix=case.get("right_fix", ""))
+    prev = json.loads((run_dir / "summary.json").read_text()) if (run_dir / "summary.json").is_file() else {}
+    wall = round((time.time() - began) / 60, 1) + float((prev.get("result") or {}).get("minutes") or 0)
+    if s.get("result") is not None:
+        s["result"]["minutes"] = wall
+    s.update(case=name, version=version, model=model, exit=rc, stopped=stopped, expect=case["expect"], right_fix=case.get("right_fix", ""), phase=phase)
+    batch = waiting_batch(home)
+    if batch and not stopped:
+        s["waiting_for_answers"] = batch.get("key")
+        qs = "\n".join("%d [%s] %s\n   default: %s" % (q["n"], q.get("class") or "-", q["question"], q.get("default") or "-") for q in batch["questions"])
+        (run_dir / "questions.md").write_text("# %s: questions for the person\n\n%s\n" % (batch.get("key"), qs))
+        (run_dir / "summary.json").write_text(json.dumps(s, indent=1))
+        print("the run asked its questions and is waiting for the person:\n%s\n\nAnswer in a JSON file {\"1\": \"your words\", ...}, then:\n"
+              "python3 bench/run.py --resume %s --answers FILE" % (qs, run_dir))
+        return 0
+    progress_made = any(progress(home)[:3])
+    if stopped.startswith("stalled") or (not progress_made and not s.get("pr")):
+        print(stall_report(run_dir, home, stopped or "the run ended with no progress"))
     s["cleaned"] = clean(keys_of(case), save_to=run_dir)        # the run's diff is kept in run_dir; PRs it opened are left for the person
     (run_dir / "summary.json").write_text(json.dumps(s, indent=1))
     shutil.rmtree(home, ignore_errors=True)
     shutil.rmtree(start, ignore_errors=True)
     for c in CLONES:                                             # base copies and scratch worktrees lived in the home just removed
         subprocess.run(["git", "-C", str(REPOS / c), "worktree", "prune"], capture_output=True)
-    print(json.dumps({k: s.get(k) for k in ("case", "version", "model", "model_used", "exit", "pr", "events")}, indent=1))
+    print(json.dumps({k: s.get(k) for k in ("case", "version", "model", "model_used", "exit", "pr", "events", "stopped")}, indent=1))
     print("kept in %s" % run_dir)
     return 0
+
+
+def resume(run_dir: Path, answers_file: str, max_minutes: float, stall_minutes: float) -> int:
+    """Phase 2: the person's answers go to the same session, in their words, and the run goes on to the end."""
+    meta = json.loads((run_dir / "meta.json").read_text())
+    s = json.loads((run_dir / "summary.json").read_text())
+    if not s.get("waiting_for_answers") or not s.get("session_id"):
+        print("%s is not waiting for answers" % run_dir, file=sys.stderr)
+        return 1
+    answers = json.loads(Path(answers_file).read_text())
+    words = "\n".join("%s: %s" % (n, text) for n, text in sorted(answers.items(), key=lambda kv: int(kv[0])))
+    prompt = ("The person's answers to your questions, in their words:\n%s\n\nRecord each with `shipwright ask answer %s N --text ...`, close the "
+              "round, and carry on to the end." % (words, s["waiting_for_answers"]))
+    case = cases()[meta["case"]]
+    plugin, model, home, start = meta["plugin"], meta["model"], Path(meta["home"]), Path(meta["start_dir"])
+    env = dict(os.environ, **meta.get("env", {}), PATH=path_for(plugin))
+    env.pop("SHIPWRIGHT_TASK_ANYWHERE", None)
+    (run_dir / "answers.json").write_text(json.dumps(answers, indent=1))
+    cmd = ["caffeinate", "-i", "claude", "-p", prompt, "--resume", s["session_id"], "--model", model, "--plugin-dir", plugin,
+           "--settings", json.dumps({"enabledPlugins": plugins_off()}),
+           "--permission-mode", "dontAsk", "--allowedTools", TOOLS, "--output-format", "stream-json", "--verbose"]
+    return drive(run_dir, cmd, start, env, home, case, meta["case"], meta["version"], model, 0, max_minutes, stall_minutes, phase="2")
 
 
 if __name__ == "__main__":

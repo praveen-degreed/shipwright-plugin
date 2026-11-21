@@ -182,6 +182,21 @@ def runs(rows: list) -> list:
             elif ev == "subagent_end":
                 items[n or 0]["subagents"].append({"type": r.get("type"), "seconds": r.get("seconds"), "tokens": r.get("total_tokens"),
                                                    "error": r.get("error")})
+        bd = {"started": [], "done": {}, "blocked": {}, "verified": False, "round": {}}
+        for r in rs:                                        # a breakdown's journey: the question round, then item by item to the whole-ticket check
+            ev, wi = r["event"], r.get("item")
+            if ev == "item_started" and wi not in bd["started"]:
+                bd["started"].append(wi)
+            elif ev == "item_done":
+                bd["done"][wi] = {k: r.get(k) for k in ("passed", "unverified", "criteria", "stack", "minutes")}
+            elif ev == "item_blocked":
+                bd["blocked"][wi] = r.get("cls", "")
+            elif ev == "ticket_verified":
+                bd["verified"] = True
+            elif ev == "batch_opened":
+                bd["round"].setdefault("questions", r.get("questions"))
+            elif ev == "batch_closed":
+                bd["round"].update({k: r.get(k) for k in ("questions", "answered", "defaults")}, closed=True)
         state = next((r for r in reversed(rs) if r["event"] == "run_state"), {})
         usage = next((r for r in reversed(rs) if r["event"] == "session_usage"), {})
         reasoning = next((r for r in reversed(rs) if r["event"] == "phase1"), {})
@@ -189,7 +204,8 @@ def runs(rows: list) -> list:
         total_units = cost_units(usage)
         phases = {name: {"seconds": sum(items[i]["seconds"] for i in rng if i in items), "units": round(sum(items[i]["units"] for i in rng if i in items))}
                   for name, rng in PHASES}
-        out.append({"key": key, "session": sid, "start": rs[0].get("ts"), "end": rs[-1].get("ts"),
+        out.append({"key": key, "session": sid, "start": rs[0].get("ts"), "end": rs[-1].get("ts"), "minutes": _minutes(rs[0].get("ts"), rs[-1].get("ts")),
+                    "breakdown": bd if (bd["started"] or bd["round"] or bd["blocked"]) else None,
                     "ended": {k: state.get(k) for k in ("furthest", "current", "blocked", "blocked_class", "pr", "closed", "items") if k in state},
                     "model": usage.get("model") or state.get("model", ""), "turns": usage.get("turns"),
                     "units": round(total_units), "dollars": dollars(total_units),
@@ -200,6 +216,14 @@ def runs(rows: list) -> list:
                     "guard_denied": [r.get("reason", "") for r in rs if r["event"] == "guard_denied"],
                     "stop_blocked": sum(1 for r in rs if r["event"] == "stop_blocked")})
     return sorted(out, key=lambda x: x["start"] or "")
+
+
+def _minutes(a, b):
+    try:
+        f = "%Y-%m-%dT%H:%M:%SZ"
+        return round((datetime.datetime.strptime(b, f) - datetime.datetime.strptime(a, f)).total_seconds() / 60, 1)
+    except (TypeError, ValueError):
+        return None
 
 
 def rates(rs: list) -> dict:
@@ -229,6 +253,18 @@ def _fmt_run(r: dict) -> list:
     lines = ["%s (session %s, %s): %s; furthest item %s; %s input-equivalent tokens%s; model %s" % (
         r["key"], r["session"][:8], r["start"], how, e.get("furthest", "?"), r["units"],
         " (~$%s)" % r["dollars"] if r["dollars"] is not None else "", r["model"] or "?")]
+    b = r.get("breakdown")
+    if b:
+        rd = b["round"]
+        lines.append("  breakdown: %d item(s) started, %d done, %d blocked; whole ticket %s; question round: %s; %s min" % (
+            len(b["started"]), len(b["done"]), len(b["blocked"]), "verified on the stack" if b["verified"] else "not verified",
+            ("%s questions, %s answered, %s defaults" % (rd.get("questions"), rd.get("answered"), rd.get("defaults"))) if rd.get("closed")
+            else ("open (%s questions)" % rd.get("questions") if rd else "none"), r.get("minutes")))
+        for wi in b["started"]:
+            d = b["done"].get(wi)
+            lines.append("    %-5s %s" % (wi, ("done: %s of %s criteria passed on stack %s, %s unverified, %s min" % (
+                d.get("passed"), d.get("criteria"), d.get("stack") or "?", d.get("unverified"), d.get("minutes"))) if d
+                else ("blocked (%s)" % b["blocked"][wi] if wi in b["blocked"] else "in progress")))
     lines.append("  item  status        min   tokens(eq)  refusals")
     for n, it in r["items"].items():
         lines.append("  %4s  %-12s %5.1f  %10s  %d%s" % (n, it["status"] or "open", it["seconds"] / 60, it["units"], len(it["rejected"]),

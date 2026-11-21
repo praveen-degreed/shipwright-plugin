@@ -1,3 +1,5 @@
+> Archived 2026-11-21: history, not current.
+
 # Bake-off: Shipwright against dg-loop (protocol, not yet run)
 
 > The bake-off protocol (task D0 in `TASKS.md`). Not run yet.

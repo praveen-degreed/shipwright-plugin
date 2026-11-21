@@ -1,0 +1,353 @@
+"""The journey: one question round before the work, then the ticket item by item, each verified on the local stack, to completion.
+
+    shipwright ask open KEY                  gather every open question of the ticket into one batch and print it (ask the person once)
+    shipwright ask answer KEY N --text TEXT  record the person's answer, in their words
+    shipwright ask close KEY                 close the batch; after this no new question is asked (an unattended run takes the defaults)
+    shipwright ask show KEY                  the batch and its answers
+
+A ticket's questions come from three places: a bug's question digest (`step facts --answers`, its `questions`), a breakdown's
+`surface question`, and a task's `task need-human`. The person is asked all of them in one round, before anything is built (2026-11-21:
+"before starting work the plugin asks any doubts and questions, but once it begins, the end is full work completion"). Eight epic runs
+on PD-135675 recorded questions with defaults at different points and asked nobody; run 8 ended with 3 items blocked on questions a
+person could have answered at the start. Stdlib only."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import KEY_RE, home  # noqa: E402
+
+ITEM_DONE_NEEDS = "the item's task passes `shipwright task done`, the task ran on the local stack, and each criterion passed there or is unverified for an allowed reason"
+
+
+def unattended() -> bool:
+    """A run nobody can answer (the bench, a scheduled run): the batch closes on the stated defaults."""
+    return os.environ.get("SHIPWRIGHT_UNATTENDED", "").strip() == "1"
+
+
+def _write(f: Path, data: dict) -> None:
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name("." + f.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=1))
+    os.replace(tmp, f)
+
+
+def _read(f: Path) -> dict:
+    try:
+        return json.loads(f.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _bfile(key: str) -> Path:
+    if not KEY_RE.match(key or ""):
+        raise ValueError("needs a ticket key such as PD-123")
+    return home() / "questions" / ("%s.json" % key)
+
+
+def load_batch(key: str) -> dict:
+    return _read(_bfile(key))
+
+
+def batch_closed(key: str) -> bool:
+    try:
+        return load_batch(key).get("status") == "closed"
+    except ValueError:
+        return False
+
+
+def _progress_file(key: str) -> Path:
+    return home() / "surfaces" / ("%s.progress.json" % key)
+
+
+def _task_here():
+    try:
+        import taskstate as ts
+        return ts.find_task(Path.cwd())
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
+def sources(key: str) -> list:
+    """Every open question of the ticket, wherever it was recorded."""
+    out = []
+    for q in _read(_progress_file(key)).get("questions") or []:
+        if q.get("status") == "open":
+            out.append({"source": "breakdown", "ref": q.get("n"), "class": q.get("class", ""), "question": q.get("question", ""),
+                        "default": q.get("default", ""), "evidence": q.get("evidence", ""), "changes_fix": False})
+    try:
+        import checklist
+        if checklist.exists(key):
+            ans = ((checklist.load(key).get("phase1") or {}).get("answers") or {})
+            for i, q in enumerate(ans.get("questions") or []):
+                if not q.get("answer"):
+                    out.append({"source": "bug", "ref": i, "class": "clarify" if q.get("changes_fix") else "other", "question": q.get("question", ""),
+                                "default": q.get("default", ""), "evidence": "", "changes_fix": bool(q.get("changes_fix"))})
+    except Exception:  # noqa: BLE001
+        pass
+    root, t = _task_here()
+    if t and t.get("ticket") == key:
+        for q in t.get("need_human") or []:
+            if q.get("status") == "open" and not q.get("epic") and q.get("class") not in ("stuck", "access-unrecoverable"):   # a stop, not a question
+                out.append({"source": "task", "ref": q.get("n"), "class": q.get("class", ""), "question": q.get("question", ""),
+                            "default": q.get("default", ""), "evidence": q.get("evidence", ""), "changes_fix": False})
+    return out
+
+
+def unresolved(key: str) -> list:
+    """The open questions while the batch is not closed: the work does not start on them."""
+    return [] if batch_closed(key) else sources(key)
+
+
+def _render(b: dict) -> str:
+    lines = []
+    for q in b.get("questions") or []:
+        state = {"open": "", "answered": "  -> answered: %s" % q.get("answer", ""), "default": "  -> default taken"}.get(q.get("status"), "")
+        lines.append("  %d [%s] %s\n     default: %s%s" % (q["n"], q.get("class") or "-", q["question"], q.get("default") or "-", state))
+    return "\n".join(lines)
+
+
+def ask_open(key: str) -> str:
+    f = _bfile(key)
+    b = _read(f)
+    if b.get("status") == "closed":
+        raise ValueError("%s's questions were asked and the batch is closed: the work goes on with the answers and defaults (`shipwright ask show %s`)" % (key, key))
+    qs = sources(key)
+    seen = {(q["source"], q["ref"]) for q in b.get("questions") or []}
+    for q in qs:
+        if (q["source"], q["ref"]) not in seen:
+            b.setdefault("questions", []).append(dict(q, n=len(b.get("questions") or []) + 1, status="open"))
+    b.update({"key": key, "status": "open", "opened_at": b.get("opened_at") or int(time.time()), "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")})
+    _write(f, b)
+    _emit("batch_opened", key=key, questions=len(b.get("questions") or []))
+    if not b.get("questions"):
+        return ("%s: no open questions were recorded. If triage left nothing to ask, close it: `shipwright ask close %s`; otherwise record them first "
+                "(`surface question`, the digest's `questions`, or `task need-human`) and open again" % (key, key))
+    how = ("This run is unattended (SHIPWRIGHT_UNATTENDED=1): nobody can answer, so `shipwright ask close %s` takes each default; a question that "
+           "changes a bug's fix still blocks it." % key) if unattended() else (
+        "Ask the person ALL of these now, in one round: the AskUserQuestion tool (up to 4 questions per call, as many calls as it takes; "
+        "the default as the first option), and wait for the answers. Record each with `shipwright ask answer %s N --text \"their words\"` "
+        "(a person who says \"take the default\" has answered), then `shipwright ask close %s`. Nothing is built before the batch is closed, "
+        "and nothing is asked after it." % (key, key))
+    return "%s: %d question(s) for the person\n%s\n\n%s" % (key, len(b["questions"]), _render(b), how)
+
+
+def ask_answer(key: str, n: int, text: str) -> str:
+    f = _bfile(key)
+    b = _read(f)
+    if b.get("status") != "open":
+        raise ValueError("no open question batch for %s (`shipwright ask open %s`)" % (key, key))
+    q = next((x for x in b.get("questions") or [] if x.get("n") == n), None)
+    text = (text or "").strip()
+    if not q or not text:
+        raise ValueError("ask answer KEY N --text TEXT: N is a question of the batch, the text is the person's answer in their words")
+    q.update({"status": "answered", "answer": text, "answered_at": int(time.time())})
+    _write(f, b)
+    left = [x["n"] for x in b["questions"] if x.get("status") == "open"]
+    return "%s: question %d answered%s" % (key, n, "; still open: %s" % ", ".join(map(str, left)) if left else "; all answered: `shipwright ask close %s`" % key)
+
+
+def ask_close(key: str) -> str:
+    f = _bfile(key)
+    b = _read(f)
+    if b.get("status") == "closed":
+        return "%s: the batch is already closed" % key
+    if b.get("status") != "open":
+        if sources(key):
+            raise ValueError("%s has open questions and they were not asked: `shipwright ask open %s` first" % (key, key))
+        b = {"key": key, "questions": [], "opened_at": int(time.time())}
+    left = [q for q in b.get("questions") or [] if q.get("status") == "open"]
+    if left and not unattended():
+        raise ValueError("questions %s have no answer yet. Ask the person (AskUserQuestion) and record each with `shipwright ask answer %s N --text TEXT`; "
+                         "\"take the default\" is an answer" % (", ".join(str(q["n"]) for q in left), key))
+    for q in left:
+        q["status"] = "default"
+    b.update({"status": "closed", "closed_at": int(time.time())})
+    _write(f, b)
+    _write_back(key, b)
+    answered = [q for q in b.get("questions") or [] if q.get("status") == "answered"]
+    _emit("batch_closed", key=key, questions=len(b.get("questions") or []), answered=len(answered), defaults=len(left))
+    return ("%s: batch closed (%d answered, %d on the default). From here the work runs to the end: no new question is asked; anything new takes a "
+            "default and is listed in the PR. Apply each answer before the first item starts (criteria, switches, blocked items)." % (key, len(answered), len(left)))
+
+
+def ask_show(key: str) -> str:
+    b = load_batch(key)
+    if not b:
+        return "%s: no question batch" % key
+    return "%s: batch %s\n%s" % (key, b.get("status"), _render(b))
+
+
+def _write_back(key: str, b: dict) -> None:
+    """The answers go back where the questions were recorded, so every later step reads them there."""
+    pf = _progress_file(key)
+    prog = _read(pf)
+    bug_answers = {}
+    for q in b.get("questions") or []:
+        if q["source"] == "breakdown" and prog:
+            for pq in prog.get("questions") or []:
+                if pq.get("n") == q["ref"]:
+                    pq["status"] = q["status"]
+                    if q.get("answer"):
+                        pq["answer"] = q["answer"]
+        elif q["source"] == "bug" and q.get("answer"):
+            bug_answers[q["ref"]] = q["answer"]
+    if prog:
+        _write(pf, prog)
+    if bug_answers:
+        try:
+            import checklist
+            s = checklist.load(key)
+            qs = (((s.get("phase1") or {}).get("answers") or {}).get("questions") or [])
+            for i, text in bug_answers.items():
+                if i < len(qs):
+                    qs[i]["answer"] = text
+            checklist.save(key, s)
+        except Exception:  # noqa: BLE001
+            pass
+    root, t = _task_here()
+    if t and t.get("ticket") == key:
+        changed = False
+        for q in b.get("questions") or []:
+            if q["source"] == "task":
+                for nq in t.get("need_human") or []:
+                    if nq.get("n") == q["ref"]:
+                        nq["status"] = "answered" if q.get("answer") else "default"
+                        if q.get("answer"):
+                            nq["answer"] = q["answer"]
+                        changed = True
+        if changed:
+            import taskstate as ts
+            ts.save(root, t)
+
+
+def waiting_for_person(session_id: str) -> bool:
+    """An interactive session that opened a question batch and has not closed it is waiting for the person's answers."""
+    if not session_id or unattended():
+        return False
+    for f in (home() / "questions").glob("*.json"):
+        b = _read(f)
+        if b.get("status") == "open" and b.get("session") == session_id and b.get("questions"):
+            return True
+    return False
+
+
+def no_new_questions(key: str, what: str) -> None:
+    """After the batch is closed nothing new is asked; only a stuck build or an access that cannot be had stops an item."""
+    if key and batch_closed(key):
+        raise ValueError("%s's questions were asked before the work began and the batch is closed, so %s is not asked now: take the default, record it "
+                         "(`shipwright task default`), and list it in the PR. Only `stuck` (with what you tried) or `access-unrecoverable` stops an item." % (key, what))
+
+
+# ---- items of a breakdown ------------------------------------------------------------------------------------------------------------------
+
+def pr_strategy(doc: dict, repo: str) -> str:
+    """stacked: each item its own branch cut from the previous item's branch in the repo, one PR each; whole: the repo's items on one branch, one PR."""
+    s = (doc.get("pr_strategy") or {}).get(repo)
+    if s in ("stacked", "whole"):
+        return s
+    return "stacked" if sum(1 for it in doc.get("work_items") or [] if it.get("repo") == repo) >= 3 else "whole"
+
+
+def item_branch(key: str, item: str, strategy: str) -> str:
+    return "shipwright/%s-%s" % (key, item) if strategy == "stacked" else "shipwright/%s" % key
+
+
+def in_progress(prog: dict) -> list:
+    done, blocked = set(prog.get("done") or []), set(prog.get("blocked") or {})
+    return [i for i, r in (prog.get("items") or {}).items() if i not in done | blocked and r.get("worktree")]
+
+
+def repo_items(doc: dict, prog: dict, repo: str) -> list:
+    """The items of a repo that were started, in the order they started."""
+    rows = [(r.get("started_at", 0), i, r) for i, r in (prog.get("items") or {}).items() if r.get("repo") == repo]
+    return [(i, r) for _, i, r in sorted(rows, key=lambda x: (x[0], x[1]))]
+
+
+def start_lines(key: str, doc: dict, prog: dict, it: dict) -> str:
+    repo, strategy = it.get("repo") or "", pr_strategy(doc, it.get("repo") or "")
+    started = repo_items(doc, prog, repo)
+    init = "shipwright task init %s --kind feature --item %s" % (key, it["id"])
+    if strategy == "whole" and started:
+        wt = started[-1][1].get("worktree")
+        return "start (whole PR for %s: same worktree and branch as %s): cd %s; %s" % (repo, started[-1][0], wt, init)
+    base = started[-1][1].get("branch") if strategy == "stacked" and started else ""
+    return "start (%s PR for %s): shipwright worktree new %s --repo %s%s%s; cd into it; %s" % (
+        strategy, repo, key, repo, " --item %s" % it["id"] if strategy == "stacked" else "", " --base %s" % base if base else "", init)
+
+
+def record_start(key: str, item: str, root, branch: str, repo: str) -> None:
+    pf = _progress_file(key)
+    prog = _read(pf) or {"done": [], "review": {}}
+    rec = prog.setdefault("items", {}).setdefault(item, {})
+    rec.update({"worktree": str(Path(root).resolve()), "branch": branch, "repo": repo})
+    rec.setdefault("started_at", int(time.time()))
+    _write(pf, prog)
+    _emit("item_started", key=key, item=item, repo=repo)
+
+
+def done_gate(key: str, item: str, prog: dict, stack_root=None) -> dict:
+    """Why ITEM is not finished, or its summary. An item is done when its own task is done and it was checked on the running local stack."""
+    import taskstate as ts
+    rec = (prog.get("items") or {}).get(item) or {}
+    wt = rec.get("worktree")
+    if not wt:
+        raise ValueError("%s %s was never started (`shipwright task init %s --item %s` in its worktree): nothing to finish" % (key, item, key, item))
+    root, t = ts.find_task(Path(wt))
+    if not t or t.get("item") != item:
+        archived = Path(wt) / ".shipwright" / "items" / ("%s.json" % item)
+        t = _read(archived) if archived.is_file() else None
+        if not t:
+            raise ValueError("no task for %s in %s" % (item, wt))
+    problems = list(ts.unmet(t))
+    if t.get("local_env"):
+        acc = (t.get("access") or {}).get("profile", "")
+        no_stack_here = stack_root is not None and not (Path(stack_root) / (t.get("playbook") or "")).exists()
+        if not acc.startswith("local-stack:") and not (no_stack_here and (t.get("local_attempt") or {}).get("reason")):
+            problems.append("the item was not run on the local stack: `shipwright stack use` in its worktree (it puts this branch and the breakdown's "
+                            "finished branches of the other repos on the stack), then check each criterion against the stack URL")
+    items = ts.criteria_items((t.get("criteria") or {}).get("text", ""))
+    checks = t.get("criteria_checks") or {}
+    passed = sum(1 for n in range(1, len(items) + 1) if (checks.get(str(n)) or {}).get("result") == "pass")
+    unver = [n for n in range(1, len(items) + 1) if (checks.get(str(n)) or {}).get("result") == "unverified"]
+    if problems:
+        raise ValueError("%s %s is not finished:\n- %s" % (key, item, "\n- ".join(problems)))
+    return {"passed": passed, "unverified": len(unver), "criteria": len(items), "stack": (t.get("stack") or {}).get("name", ""),
+            "branch": rec.get("branch", ""), "started_at": rec.get("started_at", 0)}
+
+
+def _emit(event: str, **fields) -> None:
+    try:
+        import telemetry
+        telemetry.emit(event, **fields)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def main(a: list) -> int:
+    sub, key = (a[1] if len(a) > 1 else ""), (a[2] if len(a) > 2 else "")
+    arg = lambda f: a[a.index(f) + 1] if f in a and a.index(f) + 1 < len(a) else ""
+    try:
+        if sub == "open":
+            print(ask_open(key))
+        elif sub == "answer":
+            n = a[3] if len(a) > 3 else ""
+            if not n.isdigit():
+                raise ValueError("ask answer KEY N --text TEXT")
+            print(ask_answer(key, int(n), arg("--text")))
+        elif sub == "close":
+            print(ask_close(key))
+        elif sub == "show":
+            print(ask_show(key))
+        else:
+            print("usage: shipwright ask open|answer|close|show KEY [N --text TEXT]", file=sys.stderr)
+            return 1
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    return 0

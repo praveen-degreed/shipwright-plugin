@@ -1,6 +1,6 @@
 ---
 name: plan-reviewer
-description: Fresh-context review of a plan before the human sees it: Alternatives Rule, Zero-Decision Rule and zoom-out check, with every claim checked against the code. Sees only the plan and the source it cites, never the conversation. Use after the plan is written and before the human approves.
+description: Fresh-context review of a plan or a breakdown before it is recorded: Alternatives Rule, Zero-Decision Rule and zoom-out check, with every claim checked against the code. Sees only the plan and the source it cites, never the conversation. Use after the plan is written and before `shipwright task approve` (or `shipwright surface review` for a breakdown).
 tools: Read, Grep, Glob, Bash
 disallowedTools: Write, Edit, NotebookEdit
 model: opus

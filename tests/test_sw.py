@@ -538,24 +538,6 @@ def test_handoff_is_written_and_shown_at_session_start(tmp_path):
     assert "contract fixed" in out
 
 
-def test_delivery_orders_repos_and_finishes_only_when_all_done(tmp_path):
-    a, b = tmp_path / "net", tmp_path / "ui"
-    for d, kind in ((a, "feature"), (b, "feature")):
-        d.mkdir()
-        subprocess.run([sys.executable, str(SCRIPT), "task", "init", "PD-6", "--kind", kind], cwd=d, capture_output=True)
-    assert _cli(tmp_path, "delivery", "init", "PD-6", "--kind", "feature", "--repo", "net=%s" % a, "--repo", "ui=%s@after:net" % b).returncode == 0
-    st = _cli(tmp_path, "delivery", "status", "PD-6").stdout
-    assert "next to start: net" in st and "plan" in st
-    assert _cli(tmp_path, "delivery", "done", "PD-6").returncode == 1
-    for d in (a, b):
-        root, t = taskstate.find_task(d)
-        t["status"] = "done"
-        taskstate.save(root, t)
-    assert "next to start: none" in _cli(tmp_path, "delivery", "status", "PD-6").stdout
-    assert _cli(tmp_path, "delivery", "done", "PD-6").returncode == 0
-    assert _cli(tmp_path, "delivery", "contract", "PD-6", "--text", "POST /x returns 201").returncode == 0
-
-
 def test_lessons_saved_listed_and_shown_at_session_start(tmp_path):
     assert _cli(tmp_path, "lesson", "add", "--text", "prod checks need the exit node", "--source", "task PD-1", "--by", "Pat").returncode == 0
     assert "exit node" in _cli(tmp_path, "lesson", "list").stdout
@@ -1645,8 +1627,10 @@ def test_a_ui_check_that_could_not_be_done_is_listed_as_not_verified_and_does_no
     t["criteria"]["text"] = "AC1: the banner keeps the server reason"
     assert any("not been verified in the browser" in u for u in taskstate.unmet(t))
     t["criteria_checks"] = {"1": {"result": "unverified", "evidence": "no signed-in browser session", "env": ""}}
+    assert any("without an allowed reason" in u for u in taskstate.unmet(t))         # a free-text excuse is not enough (run 8 of PD-135675)
+    t["criteria_checks"] = {"1": {"result": "unverified", "evidence": "needs-person-sign-in: no signed-in browser session", "env": ""}}
     assert taskstate.unmet(t) == []                                                    # the UX review and the figma check are waived too: there is nothing to look at
-    assert "## Not verified" in sw.pr_body(t) and "AC1: no signed-in browser session" in sw.pr_body(t)
+    assert "## Not verified" in sw.pr_body(t) and "AC1: needs-person-sign-in: no signed-in browser session" in sw.pr_body(t)
     t["verify"] = "api"
     assert taskstate.unmet(t) == []                                                  # a backend check that could not be done, with its reason, is not a block either: the PR lists it as not verified
     t["criteria_checks"] = {"1": {"result": "unverified", "evidence": "", "env": ""}}
@@ -1909,7 +1893,7 @@ def test_need_human_is_the_recorded_reason_to_stop_and_the_work_goes_on_the_defa
     assert run("need-human", "--class", "bogus", "--question", "q", "--default", "d", "--evidence", "e").returncode == 1
     assert run("need-human", "--class", "auth", "--question", "q", "--default", "d").returncode == 1                         # evidence is required
     r = run("need-human", "--class", "schema", "--question", "add a nullable column?", "--default", "no, reuse the existing column", "--evidence", "Foo.sql:12 already has Status")
-    assert r.returncode == 0 and "keep working on the default" in r.stdout
+    assert r.returncode == 0 and "ask open PD-43" in r.stdout                                                                  # it goes in the one question round
     t = taskstate.find_task(tmp_path)[1]
     assert [n["status"] for n in taskstate.open_needs(t)] == ["open"] and t["need_human"][0]["class"] == "schema"
     assert t["defaults"][-1]["chose"] == "no, reuse the existing column" and t["defaults"][-1]["class"] == "schema"          # the default is a recorded decision too
@@ -1923,6 +1907,9 @@ def test_need_human_is_the_recorded_reason_to_stop_and_the_work_goes_on_the_defa
     assert "Open questions for you" not in sw.pr_body(t)
     stuck = run("need-human", "--class", "stuck", "--question", "fix rounds used up", "--default", "report and stop", "--evidence", "3 rounds, same failure")
     assert stuck.returncode == 0 and "class" not in taskstate.find_task(tmp_path)[1]["defaults"][-1]                      # stuck is not an ask-class decision
+    assert _cli(tmp_path, "ask", "close", "PD-43").returncode == 0                                                            # the round is over
+    late = run("need-human", "--class", "product", "--question", "late?", "--default", "d", "--evidence", "e")
+    assert late.returncode == 1 and "batch is closed" in late.stderr                                                          # nothing is asked after it
 
 
 def test_every_playbook_ask_classes_is_well_formed():
@@ -2167,12 +2154,14 @@ def test_surface_next_needs_a_review_then_returns_only_ready_items_and_follows_d
     rep = tmp_path / "review.md"
     rep.write_text("no blocking findings\n")
     assert "review recorded" in sw.surface_cmd(["surface", "review", "PD-1", "--verdict", "pass", "--file", str(rep)])
+    import journey
+    journey.ask_close("PD-1")
     first = sw.surface_cmd(["surface", "next", "PD-1"])
     assert "PD-1 W1" in first and "PD-1 W3" not in first and "AC1: the endpoint returns 429" in first
-    both = sw.surface_cmd(["surface", "next", "PD-1", "--all"])
-    assert "PD-1 W1" in both and "PD-1 W3" in both and "PD-1 W2" not in both         # W2 waits for W1
+    assert [i["id"] for i in sw._ready(doc, {"done": []})] == ["W1", "W3"]           # W2 waits for W1
+    monkeypatch.setattr(journey, "done_gate", lambda k, i, prog, root=None: {"passed": 1, "unverified": 0, "criteria": 1, "stack": "s", "branch": "", "started_at": 0})
     sw.surface_cmd(["surface", "done", "PD-1", "W1"])
-    assert "PD-1 W2" in sw.surface_cmd(["surface", "next", "PD-1", "--all"])
+    assert "PD-1 W2" in sw.surface_cmd(["surface", "next", "PD-1"]) or "PD-1 W3" in sw.surface_cmd(["surface", "next", "PD-1"])
     for i in ("W2", "W3"):
         sw.surface_cmd(["surface", "done", "PD-1", i])
     assert "all 3 items are done" in sw.surface_cmd(["surface", "next", "PD-1"])

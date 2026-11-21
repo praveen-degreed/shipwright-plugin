@@ -1,3 +1,5 @@
+> Archived 2026-11-21: history, not current.
+
 # TASKS: what is left to build in the Shipwright plugin
 
 Updated 2026-11-14 (the plugin is at 0.11.0). Short on purpose: this file is enough to decide what to do. Status values: `open`, `blocked` (name the owner decision), `in progress`, `merged`.

@@ -51,6 +51,18 @@ def row(d: Path) -> dict:
     for n, it in (run.get("items") or {}).items():
         per_item[n] = dict(it, dollars=round(cost * it["units"] / units, 3) if cost and units else None)
     doubts = ans.get("doubts") or []
+    bd = next((r["breakdown"] for r in tr if r.get("breakdown")), None)
+    total = 0
+    for f in (d / "surfaces").glob("*.json") if (d / "surfaces").is_dir() else []:
+        if not f.name.endswith(".progress.json"):
+            total = max(total, len((_load(f) or {}).get("work_items") or []))
+    breakdown = ""
+    if bd:
+        breakdown = "%d/%d done%s%s%s" % (len(bd["done"]), total or len(bd["started"]), ", %d blocked" % len(bd["blocked"]) if bd["blocked"] else "",
+                                          ", %d criteria passed on the stack" % sum(int(x.get("passed") or 0) for x in bd["done"].values()) if bd["done"] else "",
+                                          ", whole ticket verified" if bd["verified"] else "")
+    if s.get("waiting_for_answers"):
+        breakdown = (breakdown + ", " if breakdown else "") + "waiting for answers"
     return {"run": d.name, "case": s.get("case") or meta.get("case"), "label": d.name, "model": s.get("model_used") or s.get("model") or "",
             "minutes": res.get("minutes"), "cost": round(cost, 2) if cost else None, "stopped": s.get("stopped", ""),
             "furthest": max(closed) if closed else 0, "blocked": "%s (%s)" % (blk["id"], blk.get("ask", "")) if blk else "",
@@ -60,7 +72,7 @@ def row(d: Path) -> dict:
             "source_left": ((ans.get("fix_place") or {}).get("source_left") or {}).get("ask", ""),
             "doubts": "%d (%s)" % (len(doubts), ", ".join("%s %s" % (d_.get("id"), d_.get("status")) for d_ in doubts)) if doubts else "0",
             "rechecks": ", ".join("%s %s/%s" % (c["verdict"], c["uncovered"], c["places"]) for c in run.get("source_checks") or []),
-            "right_fix": s.get("right_fix", ""), "items": per_item, "units": telemetry.cost_units(s.get("stream_usage") or {})}
+            "right_fix": s.get("right_fix", ""), "items": per_item, "breakdown": breakdown, "units": telemetry.cost_units(s.get("stream_usage") or {})}
 
 
 def main(a: list) -> int:
@@ -89,7 +101,9 @@ def main(a: list) -> int:
     print("| Run | Min | $ | Ended | Source | Fix | Left for | Doubts | Rechecks |")
     print("|---|---|---|---|---|---|---|---|---|")
     for r in rows:
-        ended = r["pr"] or ("blocked %s" % r["blocked"] if r["blocked"] else "item %s%s" % (r["furthest"], ", stopped" if r["stopped"] else ""))
+        ended = r["pr"] or r["breakdown"] or ("blocked %s" % r["blocked"] if r["blocked"] else "item %s%s" % (r["furthest"], ", stopped" if r["stopped"] else ""))
+        if r["stopped"].startswith("stalled"):
+            ended += " (STALLED: see stall.md)"
         print("| %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (r["run"], r["minutes"], r["cost"], ended, r["source"] or "-", r["fix"] or "-",
                                                              r["source_left"] or "-", r["doubts"], r["rechecks"] or "-"))
     if rows and rows[0]["right_fix"]:

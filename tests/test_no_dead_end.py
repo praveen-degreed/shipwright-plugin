@@ -22,8 +22,8 @@ def test_triage_reproduces_where_the_ticket_says_and_records_a_blocked_host():
         assert need in t, need
 
 
-def test_a_turn_never_ends_on_a_question():
-    assert "never end a turn on a question at all" in norm("skills/ship/SKILL.md")
+def test_a_turn_never_ends_on_a_question_after_the_round():
+    assert "after the round, never end a turn on a question at all" in norm("skills/ship/SKILL.md")
 
 
 def test_ship_and_bug_agree_when_the_change_itself_is_the_undecided_decision():

@@ -1,3 +1,5 @@
+> Archived 2026-11-21: history, not current.
+
 # TODO: Evidence of quality
 
 Status: proposed. Baseline: Shipwright 0.13.2 (`d4e534b`, the locally recorded `origin/main` when this plan was written). Implement from a fresh worktree based on the current `origin/main`; check for newer changes first.

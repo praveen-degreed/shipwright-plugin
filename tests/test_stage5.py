@@ -2,6 +2,7 @@
 because nothing said the repo's env file holds dev keys. The person: "Not ask-class: build it" and "I record it once"."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -416,8 +417,33 @@ def test_a_doubt_that_changes_the_fix_is_clarified_before_item_9(repo, tmp_path,
     s["phase1"]["answers"]["questions"][0]["changes_fix"] = True
     cl.save("PD-1", s)
     assert step("done", "9", "PD-1", "--worktree", str(repo)) == 1
-    assert "Clarify first" in capsys.readouterr().err
+    assert "questions come before the build" in capsys.readouterr().err           # the one question round, before anything is built
+    import journey
+    assert "Should coaches already saved" in journey.ask_open("PD-1")
+    os.environ["SHIPWRIGHT_UNATTENDED"] = "1"                                      # nobody can answer: the default is taken...
+    try:
+        journey.ask_close("PD-1")
+    finally:
+        del os.environ["SHIPWRIGHT_UNATTENDED"]
+    assert step("done", "9", "PD-1", "--worktree", str(repo)) == 1
+    assert "Clarify first" in capsys.readouterr().err                              # ...but a question that changes the fix still blocks
     assert step("block", "9", "PD-1", "--ask", "clarify", "--reason", "Should coaches already saved with 5 keep them? Default: keep them.") == 0
+
+
+def test_a_bug_question_answered_in_the_round_no_longer_blocks(repo, tmp_path, capsys):
+    """Asked once and answered, the run goes on to the fix in the same session instead of ending on a clarify block."""
+    close_until(8, repo, tmp_path)
+    record_phase1(repo)
+    s = state()
+    cl.apply_plan("PD-1", s)
+    s["phase1"]["answers"]["questions"] = [{"question": "Should coaches already saved with 5 keep them?", "changes_fix": True, "default": "keep them"}]
+    cl.save("PD-1", s)
+    import journey
+    journey.ask_open("PD-1")
+    journey.ask_answer("PD-1", 1, "yes, keep them")
+    journey.ask_close("PD-1")
+    assert not cl.clarify_needed(state())
+    assert state()["phase1"]["answers"]["questions"][0]["answer"] == "yes, keep them"
 
 
 def test_a_prompt_correction_needs_no_extra_flag_and_the_definition_is_everywhere():

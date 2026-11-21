@@ -14,7 +14,7 @@ security, scale limits). A small bug fix with an accepted triage report is exemp
 
 ## Zero-Decision Rule (every plan)
 The plan leaves no design or architecture choice to the implementer. If the implementer would have to pick a schema, design an
-API path, choose a dependency or decide an edge case, the plan fails: decide it now and write it down as a default (`task default`), or, for an ask-class decision, record it with `task need-human` and keep the default; never leave it open.
+API path, choose a dependency or decide an edge case, the plan fails: decide it now and write it down as a default (`task default`), or use the person's answer from the one question round (an ask-class decision is asked there, before the plan is recorded); never leave it open.
 The plan states: exact repo-relative files to create, modify or delete (this becomes the scope allowlist; a glob only for generated
 output); the precise change per file; phases that each leave the code building and testable; the test cases (happy and edge)
 that will be written; and the checkable acceptance criteria.

@@ -11,13 +11,13 @@ def norm(rel):
 
 def test_plan_requires_a_replay_on_main_and_the_narrowest_edit():
     t = norm("skills/plan/SKILL.md")
-    for need in ("2a.", "measured before it is designed", "narrow a definition or a scope", "text that GRANTS new behaviour", "ask-class decision with the measurement as its evidence", "If `main` already behaves correctly in the replay", "five times the source lines", "Existing PRs for the same ticket do not set the scope"):
+    for need in ("4. **A prompt, guardrail or model-behaviour change", "measured before it is designed", "narrow a definition or a scope", "text that GRANTS new behaviour", "ask-class decision with the measurement as its evidence", "If `main` already behaves correctly in the replay", "five times the source lines", "Existing PRs for the same ticket do not set the scope"):
         assert need in t, need
 
 
 def test_triage_never_calls_model_behaviour_high_confidence_from_reading():
     t = norm("skills/triage/SKILL.md")
-    assert "7a." in t and "never \"high confidence\" from reading" in t and "the cause is not established" in t
+    assert "12. **Behaviour of a model" in t and "never \"high confidence\" from reading" in t and "the cause is not established" in t
 
 
 def test_chief_and_llm_expert_measure_first():

@@ -1,3 +1,5 @@
+> Archived 2026-11-21: history, not current.
+
 # Shipwright as a team: planned changes, layer by layer
 
 Written 2026-11-18, after the NEW-1 run (the Protiviti live-transcript toggle) and the person's review of it. Nothing here is built yet.
