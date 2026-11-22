@@ -2089,14 +2089,15 @@ def surface_cmd(a: list) -> str:
         prog["done"] = sorted(set(prog.get("done") or []) | {item})
         (prog.get("blocked") or {}).pop(item, None)
         rec = prog.setdefault("items", {}).setdefault(item, {})
-        rec.update({"done_at": int(time.time()), "passed": summ["passed"], "unverified": summ["unverified"], "criteria": summ["criteria"], "stack": summ["stack"],
+        rec.update({"done_at": int(time.time()), "passed": summ["passed"], "unit": summ.get("unit", 0), "unverified": summ["unverified"], "criteria": summ["criteria"], "stack": summ["stack"],
                     "verified": summ.get("verified", True)})
         ts._atomic_write(pf, json.dumps(prog, indent=1))
         journey._emit("item_done", key=key, item=item, passed=summ["passed"], unverified=summ["unverified"], criteria=summ["criteria"],
                       stack=summ["stack"], verified=summ.get("verified", True), minutes=round((time.time() - (summ["started_at"] or time.time())) / 60, 1))
         left = [i for i in items if i not in prog["done"]]
-        return "%s: %s %s (%d of %d; %d of %d criteria passed on the stack%s)%s" % (
+        return "%s: %s %s (%d of %d; %d of %d criteria passed on the stack%s%s)%s" % (
             key, item, "done" if summ.get("verified", True) else "built, NOT verified", len(prog["done"]), len(items), summ["passed"], summ["criteria"],
+            ", %d by tests only" % summ["unit"] if summ.get("unit") else "",
             "" if summ.get("verified", True) else "; the final report says so: %s" % ", ".join(summ.get("reasons") or []),
             "; next: `shipwright surface next %s`" % key if left else
             "; every item is done. Last, the whole-ticket check: put every branch on the stack (`shipwright stack use` in the last item's worktree), "
@@ -2110,8 +2111,14 @@ def surface_cmd(a: list) -> str:
             raise ValueError("--file FILE: what was checked end to end on the stack, each top-level criterion with its result and evidence")
         if not re.match(r"(https?://)?(localhost|127\.0\.0\.1)\b", env):
             raise ValueError("--env URL: the local stack it ran on (a localhost URL); the whole ticket is checked with every branch on the running stack")
-        prog["final_check"] = {"file": str(Path(rf).resolve()), "env": env, "at": int(time.time())}
+        on_stack = [i for i in items if ((prog.get("items") or {}).get(i) or {}).get("verified", True)]
+        prog["final_check"] = {"file": str(Path(rf).resolve()), "env": env, "at": int(time.time()), "verified": bool(on_stack)}
         ts._atomic_write(pf, json.dumps(prog, indent=1))
+        if not on_stack:
+            journey._emit("ticket_checked", key=key, items=len(items), verified=False)
+            return ("%s: recorded, but NOT verified: no item passed a criterion on the stack (every pass was a test, or every criterion is unverified). "
+                    "The work is built, not verified; lead the final report with that and with what the person must do for it to be checked "
+                    "(a sign-in on the stack, its network)." % key)
         journey._emit("ticket_verified", key=key, items=len(items))
         return "%s: the whole ticket was checked on %s; the work is complete. Write the final report: each item, its branch and PR (or local commits), its criteria, the answers and defaults" % (key, env)
     if sub_ == "next":

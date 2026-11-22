@@ -112,7 +112,28 @@ def _repos_of(key: str) -> list:
     return list(dict.fromkeys(repos))
 
 
-def readiness(key: str, run=None, probe=None, stacks=None, check=None) -> list:
+def private_endpoints(log_text: str) -> list:
+    """The private-network services a running stack is configured to call, from its .NET log ("... endpoint http://10.66.37.200:50051")."""
+    import re
+    seen = []
+    for host, port in re.findall(r"endpoint:? \[?https?://((?:10|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d+\.\d+(?:\.\d+)?):(\d+)", log_text or ""):
+        if (host, int(port)) not in seen:
+            seen.append((host, int(port)))
+    return seen
+
+
+def unreachable(endpoints: list, connect=None) -> list:
+    import socket
+    bad = []
+    for host, port in endpoints:
+        try:
+            (connect or (lambda a: socket.create_connection(a, timeout=3).close()))((host, port))
+        except OSError:
+            bad.append("%s:%d" % (host, port))
+    return bad
+
+
+def readiness(key: str, run=None, probe=None, stacks=None, check=None, connect=None) -> list:
     """What only the person can DO before the work, asked in the same round as what only they can decide: a sign-in on the running local
     stack (without it every criterion is unverified and "verify each item on the stack" verifies nothing) and a gate whose tool is missing in
     their environment. The story run of 2026-11-21 built both items and verified none, and stalled 45 minutes on pytest's --timeout with no
@@ -140,6 +161,18 @@ def readiness(key: str, run=None, probe=None, stacks=None, check=None) -> list:
     rows = [r for r in rows if r.get("url") and (not only or str(r.get("name", "")).startswith(only))]
     if rows:
         url = rows[0]["url"].rstrip("/")
+        log = Path(os.environ.get("SHIPWRIGHT_STACK_HOME") or Path.home() / ".ai-native") / "logs" / str(rows[0].get("name", "")) / "dotnet.log"
+        try:
+            text = log.read_text(errors="replace")[-2000000:] if log.is_file() else ""
+        except OSError:
+            text = ""
+        bad = unreachable(private_endpoints(text), connect)
+        if bad:   # the story run of 2026-11-22: signed in, then every page waited 75 s on SpiceDB at a private address off the VPN
+            out.append({"source": "ready", "ref": "network:%s" % ",".join(bad), "class": "person-step",
+                        "question": "The local stack %s calls dev services on Degreed's private network that this machine cannot reach (%s), so "
+                                    "every signed-in page hangs on them. Connect to the VPN, then answer \"done\"." % (rows[0].get("name", ""), ", ".join(bad)),
+                        "default": "not connected: pages on the stack hang after sign-in, so criteria stay unverified",
+                        "evidence": "no TCP connection to %s (from %s)" % (", ".join(bad), log), "changes_fix": False})
         res = (check or (lambda u: sw.browser_check(host=u)))(url)
         if not res.get("signed_in"):
             out.append({"source": "ready", "ref": "sign-in:%s" % url, "class": "person-step",
@@ -370,7 +403,12 @@ def done_gate(key: str, item: str, prog: dict, stack_root=None) -> dict:
                             "finished branches of the other repos on the stack), then check each criterion against the stack URL")
     items = ts.criteria_items((t.get("criteria") or {}).get("text", ""))
     checks = t.get("criteria_checks") or {}
-    passed = sum(1 for n in range(1, len(items) + 1) if (checks.get(str(n)) or {}).get("result") == "pass")
+    import re
+    on_stack = lambda c: bool(re.match(r"(https?://)?(localhost|127\.0\.0\.1|\[::1\])\b", str((c or {}).get("env", ""))))
+    # a pass counts as verified only when it ran against the stack: the story run of 2026-11-22 marked every criterion pass with
+    # `--env unit-test` and the breakdown showed "4 of 4 passed on the stack" while nobody could sign in there
+    passed = sum(1 for n in range(1, len(items) + 1) if (checks.get(str(n)) or {}).get("result") == "pass" and on_stack(checks.get(str(n))))
+    unit = sum(1 for n in range(1, len(items) + 1) if (checks.get(str(n)) or {}).get("result") == "pass" and not on_stack(checks.get(str(n))))
     unver = [n for n in range(1, len(items) + 1) if (checks.get(str(n)) or {}).get("result") == "unverified"]
     signin = [n for n in unver if str((checks.get(str(n)) or {}).get("reason", "")).startswith("needs-person-sign-in")]
     url = ((t.get("stack") or {}).get("url") or "").rstrip("/")
@@ -384,7 +422,7 @@ def done_gate(key: str, item: str, prog: dict, stack_root=None) -> dict:
             pass
     if problems:
         raise ValueError("%s %s is not finished:\n- %s" % (key, item, "\n- ".join(problems)))
-    return {"passed": passed, "unverified": len(unver), "criteria": len(items), "verified": passed > 0 or not items,
+    return {"passed": passed, "unit": unit, "unverified": len(unver), "criteria": len(items), "verified": passed > 0 or not items,
             "reasons": sorted({str((checks.get(str(n)) or {}).get("reason", "")).split(":")[0] for n in unver}), "stack": (t.get("stack") or {}).get("name", ""),
             "branch": rec.get("branch", ""), "started_at": rec.get("started_at", 0)}
 

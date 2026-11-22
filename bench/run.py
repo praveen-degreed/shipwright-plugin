@@ -2,7 +2,7 @@
 """Benchmark harness: run Shipwright on one real case, completely fresh, and record what it did. Stdlib only.
 
     python3 bench/run.py CASE --plugin-dir PATH [--label NAME] [--model ID] [--stop-after N] [--max-minutes N] [--stall-minutes N] [--local-only] [--unattended] [--dry-run]
-    python3 bench/run.py --resume RUN_DIR --answers FILE [--max-minutes N] [--stall-minutes N]
+    python3 bench/run.py --resume RUN_DIR --answers FILE|--defaults [--max-minutes N] [--stall-minutes N]
     python3 bench/run.py --list
 
 Two phases, like a person at the keyboard: the run reads the ticket and every repo, opens its one question round (`shipwright ask open`) and
@@ -314,7 +314,7 @@ def main(a: list) -> int:
         print("\n".join(clean(["NEW-*"])) or "nothing to clean")
         return 0
     if "--resume" in a:
-        return resume(Path(arg("--resume")), arg("--answers"), float(arg("--max-minutes", "0") or 0), float(arg("--stall-minutes", "45") or 45))
+        return resume(Path(arg("--resume")), "" if "--defaults" in a else arg("--answers"), float(arg("--max-minutes", "0") or 0), float(arg("--stall-minutes", "45") or 45))
     if "--list" in a or not a:
         for k, c in allc.items():
             print("%-18s %-5s %s  expect %s" % (k, c["input"], c.get("key") or c.get("file"), c["expect"]))
@@ -434,14 +434,18 @@ def resume(run_dir: Path, answers_file: str, max_minutes: float, stall_minutes: 
     if not s.get("waiting_for_answers") or not s.get("session_id"):
         print("%s is not waiting for answers" % run_dir, file=sys.stderr)
         return 1
-    answers = json.loads(Path(answers_file).read_text())
+    answers = json.loads(Path(answers_file).read_text()) if answers_file else {}
     words = "\n".join("%s: %s" % (n, text) for n, text in sorted(answers.items(), key=lambda kv: int(kv[0])))
     prompt = ("The person's answers to your questions, in their words:\n%s\n\nRecord each with `shipwright ask answer %s N --text ...`, close the "
-              "round, and carry on to the end." % (words, s["waiting_for_answers"]))
+              "round, and carry on to the end." % (words, s["waiting_for_answers"])) if answers else (
+              "Nobody answered your questions: this run is now unattended. `shipwright ask close %s` takes each stated default; list them in the "
+              "final report, and carry on to the end." % s["waiting_for_answers"])
     case = cases()[meta["case"]]
     plugin, model, home, start = meta["plugin"], meta["model"], Path(meta["home"]), Path(meta["start_dir"])
     env = dict(os.environ, **meta.get("env", {}), PATH=path_for(plugin))
     env.pop("SHIPWRIGHT_TASK_ANYWHERE", None)
+    if not answers:
+        env["SHIPWRIGHT_UNATTENDED"] = "1"                       # --defaults: the round closes on the stated defaults
     (run_dir / "answers.json").write_text(json.dumps(answers, indent=1))
     cmd = ["caffeinate", "-i", "claude", "-p", prompt, "--resume", s["session_id"], "--model", model, "--plugin-dir", plugin,
            "--settings", json.dumps({"enabledPlugins": plugins_off()}),

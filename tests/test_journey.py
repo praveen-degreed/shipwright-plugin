@@ -172,3 +172,26 @@ def test_the_question_round_asks_for_what_only_the_person_can_do(tmp_path, monke
     assert "--timeout=60" in steps[0]["question"] and "browser login --host https://localhost:44340" in steps[1]["question"]
     assert journey.readiness("PD-77", probe=lambda c, r: [], stacks=lambda k: [{"name": "sw-a", "url": "https://x"}],
                              check=lambda u: {"signed_in": True}) == []
+
+
+def test_a_stack_that_needs_the_vpn_is_a_person_step():
+    log = "[22:26:02 INF] Program - Configuring SpiceDB authorization services with endpoint http://10.66.37.200:50051\n" \
+          "[06:13:23 INF] Factory - Configured gRPC channel for endpoint: http://10.66.37.200:50051 with resilience pipeline\n" \
+          "public endpoint https://api.example.com:443\n"
+    assert journey.private_endpoints(log) == [("10.66.37.200", 50051)]
+    def refuse(a):
+        raise OSError("no route")
+    assert journey.unreachable([("10.66.37.200", 50051)], refuse) == ["10.66.37.200:50051"]
+    assert journey.unreachable([("10.66.37.200", 50051)], lambda a: None) == []
+
+
+def test_a_pass_from_tests_is_not_a_pass_on_the_stack(tmp_path, monkeypatch):
+    import taskstate as ts
+    t = {"ticket": "PD-9", "item": "W1", "criteria": {"text": "1. a\n2. b"}, "stack": {"url": "https://localhost:44340"},
+         "criteria_checks": {"1": {"result": "pass", "env": "unit-test"}, "2": {"result": "pass", "env": "unit-test"}}}
+    monkeypatch.setattr(ts, "find_task", lambda p: (p, t))
+    monkeypatch.setattr(ts, "unmet", lambda t: [])
+    s = journey.done_gate("PD-9", "W1", {"items": {"W1": {"worktree": str(tmp_path)}}})
+    assert s["passed"] == 0 and s["unit"] == 2 and s["verified"] is False
+    t["criteria_checks"]["1"]["env"] = "https://localhost:44340"
+    assert journey.done_gate("PD-9", "W1", {"items": {"W1": {"worktree": str(tmp_path)}}})["verified"] is True

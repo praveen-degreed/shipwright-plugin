@@ -193,6 +193,8 @@ def runs(rows: list) -> list:
                 bd["blocked"][wi] = r.get("cls", "")
             elif ev == "ticket_verified":
                 bd["verified"] = True
+            elif ev == "ticket_checked":
+                bd["checked_unverified"] = True
             elif ev == "batch_opened":
                 bd["round"].setdefault("questions", r.get("questions"))
             elif ev == "batch_closed":
