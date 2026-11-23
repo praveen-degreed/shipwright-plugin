@@ -47,12 +47,14 @@ def test_each_rule_is_stated_once_where_it_belongs():
     ship, plan, bug, feature = (TEXT[PLUGIN / "skills" / s / "SKILL.md"] for s in ("ship", "plan", "bug", "feature"))
     chief = TEXT[PLUGIN / "agents" / "chief.md"]
     assert "exactly once" in ship and "worktree and `task init` first" in ship                       # the order of worktree and task init
-    assert "in the final message after the draft PR is open, never mid-run" in ship                  # when an ask-class question is written
+    assert "One question round, before any work begins" in ship and "shipwright ask open" in ship   # when a question is asked: once, before the work
+    assert "the review comes before the PR, the PR after `task done`" in ship                         # one order for review and PR
     assert "one plan review, then at most two fix rounds" in plan                                    # the plan-review limit
     assert "shipwright:plan" in feature and "five" not in feature.split("Review the design and plan")[1][:900]
     assert "not staging" in TEXT[PLUGIN / "agents" / "api-verifier.md"]                              # API checks run on the local stack
     assert "task init" in bug and "exactly once" in bug or "Record the task, once" in bug
-    assert "`task need-human`" in chief or "task need-human" in chief
+    assert "task need-human" in chief and "shipwright:ship" in chief and "wins" in chief            # the chief is a role; ship holds the flow
+    assert "Called by shipwright:ship" in TEXT[PLUGIN / "skills" / "triage" / "SKILL.md"]
 
 
 def test_one_path_for_a_bug_ticket():

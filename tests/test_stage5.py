@@ -2,6 +2,7 @@
 because nothing said the repo's env file holds dev keys. The person: "Not ask-class: build it" and "I record it once"."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ sys.path.insert(0, str(ROOT / "plugins" / "shipwright" / "scripts"))
 import checklist as cl  # noqa: E402
 import guard  # noqa: E402
 import profiles  # noqa: E402
+import sw  # noqa: E402
 from test_checklist import close_until, git, record_phase1, repo, state, step  # noqa: E402,F401
 
 
@@ -154,7 +156,7 @@ def test_a_static_red_is_not_repeated_at_item_11():
 
 
 def test_a_report_found_not_valid_ends_the_run_and_is_not_built(repo, tmp_path, capsys):
-    """Step 1 of docs/reasoning-plan.md: is the report right? 5086 run 1 took "capped at 4" as given."""
+    """Step 1 of the reasoning plan: is the report right? 5086 run 1 took "capped at 4" as given."""
     close_until(8, repo, tmp_path)
     record_phase1(repo)
     s = state()
@@ -179,7 +181,7 @@ def _src_answers(repo):
 
 
 def test_the_fix_changes_the_source_the_else_answer_names(repo):
-    """Step 1b of docs/reasoning-plan.md: 5086's runs found the author prompt and the generator, then clamped in the editor."""
+    """Step 1b of the reasoning plan: 5086's runs found the author prompt and the generator, then clamped in the editor."""
     data, out = _src_answers(repo)
     errs = cl.source_rule(data, out)
     assert errs and "no fix_place cite is in that file" in errs[0]
@@ -415,8 +417,33 @@ def test_a_doubt_that_changes_the_fix_is_clarified_before_item_9(repo, tmp_path,
     s["phase1"]["answers"]["questions"][0]["changes_fix"] = True
     cl.save("PD-1", s)
     assert step("done", "9", "PD-1", "--worktree", str(repo)) == 1
-    assert "Clarify first" in capsys.readouterr().err
+    assert "questions come before the build" in capsys.readouterr().err           # the one question round, before anything is built
+    import journey
+    assert "Should coaches already saved" in journey.ask_open("PD-1")
+    os.environ["SHIPWRIGHT_UNATTENDED"] = "1"                                      # nobody can answer: the default is taken...
+    try:
+        journey.ask_close("PD-1")
+    finally:
+        del os.environ["SHIPWRIGHT_UNATTENDED"]
+    assert step("done", "9", "PD-1", "--worktree", str(repo)) == 1
+    assert "Clarify first" in capsys.readouterr().err                              # ...but a question that changes the fix still blocks
     assert step("block", "9", "PD-1", "--ask", "clarify", "--reason", "Should coaches already saved with 5 keep them? Default: keep them.") == 0
+
+
+def test_a_bug_question_answered_in_the_round_no_longer_blocks(repo, tmp_path, capsys):
+    """Asked once and answered, the run goes on to the fix in the same session instead of ending on a clarify block."""
+    close_until(8, repo, tmp_path)
+    record_phase1(repo)
+    s = state()
+    cl.apply_plan("PD-1", s)
+    s["phase1"]["answers"]["questions"] = [{"question": "Should coaches already saved with 5 keep them?", "changes_fix": True, "default": "keep them"}]
+    cl.save("PD-1", s)
+    import journey
+    journey.ask_open("PD-1")
+    journey.ask_answer("PD-1", 1, "yes, keep them")
+    journey.ask_close("PD-1")
+    assert not cl.clarify_needed(state())
+    assert state()["phase1"]["answers"]["questions"][0]["answer"] == "yes, keep them"
 
 
 def test_a_prompt_correction_needs_no_extra_flag_and_the_definition_is_everywhere():
@@ -425,3 +452,69 @@ def test_a_prompt_correction_needs_no_extra_flag_and_the_definition_is_everywher
     for f in ("skills/ship/SKILL.md", "skills/bug/SKILL.md", "checklists/bug.json"):
         assert "no decided rule covers" in (root / f).read_text(), f
     assert "--undecided" not in (root / "scripts" / "checklist.py").read_text()
+
+
+def test_a_linters_findings_are_read_without_line_numbers():
+    ruff = "app/x.py:12:5: F401 `os` imported but unused\nFound 1 error."
+    mypy = "app/y.py:3: error: Incompatible types  [assignment]"
+    eslint = "/r/apps/z.ts\n  4:10  error  'a' is defined but never used  no-unused-vars\n"
+    assert sw._findings(ruff) == ["app/x.py|F401 `os` imported but unused"]
+    assert sw._findings(mypy) == ["app/y.py|error: Incompatible types [assignment]"]
+    assert sw._findings(eslint, "/r") == ["apps/z.ts|error 'a' is defined but never used no-unused-vars"]
+
+
+def test_a_lint_gate_that_also_fails_on_main_is_judged_on_new_findings_only(repo, monkeypatch):
+    """The sixth epic run (2026-11-21): W2 could not finish over 29 lint findings already on main, the same count before and after."""
+    lint = "import pathlib, sys\nbad = [f'{p}:{i}:1: T001 todo left in' for p in sorted(pathlib.Path('.').glob('*.py')) if p.name != 'lint.py' for i, l in enumerate(p.read_text().splitlines(), 1) if 'TODO' in l]\nprint('\\n'.join(bad)); sys.exit(1 if bad else 0)\n"
+    (repo / "lint.py").write_text(lint)
+    (repo / "a.py").write_text("def f():\n    # TODO old\n    return 1\n")
+    for cmd in (["add", "."], ["commit", "-qm", "lint"], ["push", "-q", "origin", "HEAD:main"], ["fetch", "-q", "origin"]):
+        git(repo, *cmd)
+    import sys as _s
+    real = "%s lint.py" % _s.executable
+    (repo / "a.py").write_text("def f():\n    x = 2\n    # TODO old\n    return x\n")       # the old finding moves a line down
+    out = subprocess.run(real, shell=True, cwd=repo, capture_output=True, text=True).stdout
+    bl = sw.baseline_check(repo, "origin/main", real, out, dict(__import__("os").environ))
+    assert bl and bl["ok"] and bl["kind"] == "findings" and bl["new"] == []
+    (repo / "b.py").write_text("# TODO new\n")
+    out = subprocess.run(real, shell=True, cwd=repo, capture_output=True, text=True).stdout
+    bl = sw.baseline_check(repo, "origin/main", real, out, dict(__import__("os").environ))
+    assert bl and not bl["ok"] and bl["new"] == ["b.py|T001 todo left in"]
+
+
+def test_env_templates_are_not_secrets_but_env_files_are():
+    """The seventh epic run (2026-11-21) could not add its new settings to coach-builder's env template: the guard treated it as a secret."""
+    for name in ("backend/.env", "backend/.env.local", "backend/.env.production", "config/secrets.json"):
+        assert guard.secret_target(name), name
+    for name in ("backend/.env" + ".example", "backend/.env" + ".sample", "backend/.env" + ".template", "web/.env" + ".dist"):
+        assert not guard.secret_target(name), name
+
+
+def test_gates_carry_the_marked_dev_keys_and_never_keep_them(tmp_path, monkeypatch):
+    """The seventh epic run (2026-11-21) blocked five items for "no model credentials" while coach-builder's dev keys were marked: only the
+    bug replay used them."""
+    _dev_repo(tmp_path, monkeypatch)
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    monkeypatch.setattr(sw, "_repo_name", lambda root: "cb")
+    env = sw.gate_env(wt)
+    assert env["MODEL_KEY"] == "dev-123" and env["MODEL_URL"] == "https://dev.example"
+    assert sw.scrub_dev_values("called https://dev.example with dev-123", wt) == "called [dev-key] with [dev-key]"
+    monkeypatch.setattr(sw, "_repo_name", lambda root: "unmarked")
+    assert "MODEL_KEY" not in sw.gate_env(wt)
+
+
+def test_stuck_needs_the_attempts_and_unmeasured_is_not_stuck(tmp_path, monkeypatch):
+    home = Path(sw.home())
+    d = home / "surfaces"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "NEW-5.json").write_text(json.dumps({"ticket": "NEW-5", "ticket_kind": "epic", "work_items": [
+        {"id": "W1", "title": "coach tools", "repo": "cb", "layer": "agent", "criteria": ["the coach picks the tool"]}]}))
+    try:
+        sw.surface_cmd(["surface", "block", "NEW-5", "W1", "--class", "stuck", "--reason", "no model credentials to measure tool choice here"])
+        raise AssertionError("an unmeasured item was blocked as stuck")
+    except ValueError as e:
+        assert "cannot be measured here is not stuck" in str(e)
+    out = sw.surface_cmd(["surface", "block", "NEW-5", "W1", "--class", "stuck", "--reason", "the voice worker does not build on this machine",
+                          "--attempts", "ran uv sync three ways and the livekit wheel fails to build on macOS arm64 each time"])
+    assert "W1 blocked (stuck)" in out

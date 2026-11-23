@@ -34,7 +34,7 @@ def project_prefixes() -> set:
     return out
 MENTION = re.compile(r"(?<![\w/.-])shipwright(?![\w/.-])", re.IGNORECASE)  # the word, not a path or a `shipwright task ...` command
 SYSTEM_EVENT = re.compile(r"\[SYSTEM NOTIFICATION|<task-notification>|<system-reminder>|<agent-message|\[Subagent hand-back\]|Another Claude session sent a message")
-COMMAND = re.compile(r"`?shipwright\s+(task|triage|delivery|playbook|pack|surface|design-compare|conform|lesson|repos|profile)\b", re.IGNORECASE)
+COMMAND = re.compile(r"`?shipwright\s+(task|triage|ask|playbook|pack|surface|design-compare|conform|lesson|repos|profile)\b", re.IGNORECASE)
 
 
 def taskstate_home():
@@ -64,8 +64,9 @@ def decide(event: dict):
     if MENTION.search(COMMAND.sub("", prompt)) and (keys or prompt.lstrip().lower().startswith("shipwright")):   # talking about the plugin in passing is not a request
         what = ", ".join(keys) if keys else "the request in the prompt"
         return out("The user asked Shipwright to deliver %s. Do NOT just answer: invoke the `shipwright:ship` skill now (Skill tool, with the request as args) and run it end to end in this session "
-                   "as the chief. You may spawn subagents. Record every decision with its default (an ask-class one with `task need-human`), ask nothing mid-run, then run to the draft PR. A ticket may be an epic, story, task or bug: the skill routes it. If no ticket key was "
-                   "given, treat the request as a new feature with a working name and ask for the Jira key only if one exists." % what)
+                   "as the chief. You may spawn subagents. Read the ticket and the repos first, then ask the person every open question once, in one round (`shipwright ask open`), before any work begins; "
+                   "after that round, run the whole journey to completion without asking again. A ticket may be an epic, story, task or bug: the skill routes it. If no ticket key was "
+                   "given, treat the request as a new feature with a working name and ask for the Jira key in the question round only if one exists." % what)
     try:
         import resume
         cut = [r["ticket"] for r in resume.interrupted(3)]
@@ -73,7 +74,7 @@ def decide(event: dict):
         cut = []
     if cut and not keys and re.match(r"\s*(continue|resume|go on|carry on|keep going|proceed|retry|try again)\b", prompt, re.I):
         return out("The person wants the cut-off Shipwright work continued (%s). Run `shipwright resume %s`, read the files it lists and carry on from the recorded next step with the shipwright:ship skill, "
-                   "without asking and without starting over." % (", ".join(cut), cut[0]))
+                   "without starting over (an open question batch is asked first: `shipwright ask show KEY`)." % (", ".join(cut), cut[0]))
     saved = [k for k in keys if (taskstate_home() / "tasks" / k).is_dir() or (taskstate_home() / "investigations" / k).is_dir()]
     try:
         import resume
@@ -92,7 +93,7 @@ def decide(event: dict):
                    "and the run ends when it is closed; then report the PR and the verdict. A change the person asked for is new work on that PR (`--kind bug --reopen`), never a second PR."
                    % (", ".join(over), "".join(" (%s)" % done[k]["pr"] for k in over if done[k].get("pr")), over[0]))
     if saved:
-        return out("Saved Shipwright work exists for %s (an earlier session stopped, for example on an API error). Resume it now, do not start over and do not ask: run `shipwright resume %s`, read the files it lists, and continue "
+        return out("Saved Shipwright work exists for %s (an earlier session stopped, for example on an API error). Resume it now, do not start over and do not ask what the files already say: run `shipwright resume %s`, read the files it lists, and continue "
                    "from the recorded next step with the shipwright:ship skill. Never run `shipwright task init` again if a task exists." % (", ".join(saved), saved[0]))
     if keys:
         return out("The prompt mentions ticket %s and there is no active Shipwright task. If the user wants it worked on (not just a question), use the shipwright:ship skill: "

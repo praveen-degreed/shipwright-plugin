@@ -100,7 +100,7 @@ def test_an_answer_needs_a_file_line_or_a_reason_and_the_table_needs_a_row(tmp_p
 def test_the_triage_and_bug_skills_require_the_brief_and_the_check():
     t = " ".join((PLUG.parent / "skills" / "triage" / "SKILL.md").read_text().split())
     b = " ".join((PLUG.parent / "skills" / "bug" / "SKILL.md").read_text().split())
-    for need in ("1a.", "shipwright triage brief KEY", "shipwright triage brief KEY --check", "A question the code or the ticket can answer is never left to the person", "9a.", "A bug that waits on a decision still ends complete", "never with 'shall I build it'"):
+    for need in ("2. **Read the discussion yourself", "shipwright triage brief KEY", "shipwright triage brief KEY --check", "A question the code or the ticket can answer is never left to the person", "15. **A bug that waits on a decision still ends complete", "never with 'shall I build it'"):
         assert need in t, need
     assert "shipwright triage brief KEY" in b and "shipwright triage brief KEY --check" in b
 

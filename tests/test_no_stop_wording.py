@@ -4,7 +4,10 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent / "plugins" / "shipwright"
 BANNED = ["wait for their reply", "wait for the answers", "stop for the person to sign in", "ask the human how to run it", "stop and tell the human what still fails",
-          "STOP and report", "Stop and report to the human", "what was verified and what was not"]
+          "STOP and report", "Stop and report to the human", "what was verified and what was not",
+          # the run-on-defaults wording the one question round replaced (2026-11-21)
+          "Resolve, don't ask", "Ask nothing mid-run", "ask nothing mid-run", "keep working on the default", "after the draft PR is open, never mid-run",
+          "applied by the next session", "claude --agent shipwright:chief", "delivery init"]
 
 
 def texts():
@@ -17,10 +20,18 @@ def test_the_old_stopping_phrases_are_gone():
     assert hits == []
 
 
-def test_the_resolve_rule_and_the_final_message_rule_are_in_the_ship_skill():
+def test_the_question_round_and_the_final_message_rule_are_in_the_ship_skill():
     t = re.sub(r"\s+", " ", (PLUGIN / "skills" / "ship" / "SKILL.md").read_text())
-    for need in ("Resolve, don't ask", "shipwright resolve", "shipwright task need-human", "shipwright task default", "## Final message", "Never end a turn to ask"):
+    for need in ("One question round, before any work begins", "shipwright ask open", "shipwright ask answer", "shipwright ask close", "AskUserQuestion",
+                 "If the AskUserQuestion tool is not available (a headless run)", "SHIPWRIGHT_UNATTENDED", "shipwright resolve", "shipwright task default",
+                 "## Final message", "Never end a turn to ask"):
         assert need in t, need
+
+
+def test_the_workflows_ask_once_through_the_question_round():
+    for name in ("ship", "bug", "feature"):
+        t = re.sub(r"\s+", " ", (PLUGIN / "skills" / name / "SKILL.md").read_text())
+        assert "shipwright ask open" in t and "shipwright ask close" in t and "If the AskUserQuestion tool is not available" in t, name
 
 
 def test_triage_checks_hosts_and_does_not_stop_on_a_signed_out_browser():
@@ -36,7 +47,7 @@ def test_the_other_workflows_point_at_the_rule():
 
 def test_bug_triage_looks_for_the_recorded_failure_in_datadog_by_default():
     t = re.sub(r"\s+", " ", (PLUGIN / "skills" / "triage" / "SKILL.md").read_text())
-    assert "4a. **Find the recorded failure" in t and "`dg-datadog`" in t and "read-only" in t
+    assert "10. **Find the recorded failure" in t and "`dg-datadog`" in t and "read-only" in t
     assert "this is not a stop and not a question" in t and "Never guess a customer region" in t
     assert "only when the prompt says it is permitted" not in t
 

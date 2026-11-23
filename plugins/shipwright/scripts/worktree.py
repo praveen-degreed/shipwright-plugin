@@ -1,6 +1,6 @@
 """Worktrees for the work: make one from the latest main, list them, and clean the finished ones. Stdlib only.
 
-    shipwright worktree new KEY --repo NAME [--branch B] [--new]   fetch origin, refuse if the ticket already has a branch or open PR (--new overrides), record the base SHA, then a worktree on a new branch cut from origin/main (default branch shipwright/KEY)
+    shipwright worktree new KEY --repo NAME [--item ID] [--base REF] [--branch B] [--new]   fetch origin, refuse if the ticket already has a branch or open PR (--new overrides), record the base SHA, then a worktree on a new branch cut from origin/main (default branch shipwright/KEY); a breakdown item stacked on the previous item gets --item (branch shipwright/KEY-ID) and --base (that item's branch)
     shipwright worktree list [--repo NAME]                 the worktrees under the worktree root, with branch, PR state and whether they have changes
     shipwright worktree clean [--repo NAME] [--yes]        show the finished ones (PR merged, or closed and pushed; no uncommitted changes); --yes removes them and their local branches
 
@@ -29,13 +29,15 @@ def _git(cwd, *args, run=subprocess.run, timeout=600):
     return run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=timeout)
 
 
-def preflight(clone: Path, key: str, branch: str, run=subprocess.run) -> list:
+def preflight(clone: Path, key: str, branch: str, run=subprocess.run, prs: bool = True) -> list:
     """What already exists for this ticket: a local or remote branch of the same name, or a PR whose head branch or title carries the key.
     A lookup that cannot run (no gh, no network) finds nothing and never blocks; it is one more reason to look before building."""
     found = []
     for ref, what in (("refs/heads/%s" % branch, "local branch"), ("refs/remotes/origin/%s" % branch, "remote branch")):
         if _git(clone, "rev-parse", "--verify", "--quiet", ref, run=run).returncode == 0:
             found.append("%s %s exists" % (what, branch))
+    if not prs:
+        return found              # a later item of a breakdown: the ticket's earlier items have their own PRs on purpose
     try:
         r = run(["gh", "pr", "list", "--search", "%s in:title" % key, "--state", "open", "--json", "number,headRefName,url"], cwd=str(clone), capture_output=True, text=True, timeout=60)
         if r.returncode == 0 and r.stdout.strip():
@@ -46,7 +48,7 @@ def preflight(clone: Path, key: str, branch: str, run=subprocess.run) -> list:
     return found
 
 
-def new(repo: str, key: str, branch: str = "", run=subprocess.run, force: bool = False) -> Path:
+def new(repo: str, key: str, branch: str = "", run=subprocess.run, force: bool = False, item: str = "", base_ref: str = "") -> Path:
     """A worktree of the person's own clone for this ticket, on a new branch cut from the freshly fetched origin/main (never from whatever is checked out there).
     The fetch only moves remote-tracking refs; the clone's own branch and files are not touched."""
     if not re.fullmatch(r"[A-Za-z0-9._-]+", repo or ""):
@@ -64,9 +66,16 @@ def new(repo: str, key: str, branch: str = "", run=subprocess.run, force: bool =
     base = next((b for b in ("origin/main", "origin/master") if _git(clone, "rev-parse", "--verify", "--quiet", b, run=run).returncode == 0), "")
     if not base:
         raise ValueError("%s has no origin/main or origin/master after the fetch" % repo)
-    path = worktree_root() / ("%s-%s" % (key, repo.lower()))
-    branch = branch or "shipwright/%s" % key
-    existing = preflight(clone, key, branch, run=run)
+    if item and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", item):
+        raise ValueError("--item ID (a work item id such as W2)")
+    if base_ref:
+        # a stacked item is cut from the previous item's branch, so it has that code and its own diff is only its own change
+        if _git(clone, "rev-parse", "--verify", "--quiet", base_ref, run=run).returncode != 0:
+            raise ValueError("--base %s is not a branch of %s's clone (the previous item's branch, e.g. shipwright/%s-W1)" % (base_ref, repo, key))
+        base = base_ref
+    path = worktree_root() / ("%s-%s%s" % (key, (item + "-") if item else "", repo.lower()))
+    branch = branch or ("shipwright/%s-%s" % (key, item) if item else "shipwright/%s" % key)
+    existing = preflight(clone, key, branch, run=run, prs=not item and not base_ref)
     if existing and not force:
         raise ValueError("%s already has work: %s. Continue it instead of starting a second one (--new to start anyway)" % (key, "; ".join(existing)))
     if path.exists():
@@ -165,7 +174,7 @@ def main(a: list) -> int:
     sub = a[0] if a else ""
     try:
         if sub == "new":
-            print(new(arg("--repo"), a[1] if len(a) > 1 and not a[1].startswith("--") else "", arg("--branch"), force="--new" in a))
+            print(new(arg("--repo"), a[1] if len(a) > 1 and not a[1].startswith("--") else "", arg("--branch"), force="--new" in a, item=arg("--item"), base_ref=arg("--base")))
             return 0
         if sub == "list":
             rows = entries(arg("--repo"))
@@ -186,7 +195,7 @@ def main(a: list) -> int:
     except ValueError as e:
         print(str(e), file=sys.stderr)
         return 1
-    print("usage: shipwright worktree new KEY --repo NAME [--branch B] | list [--repo NAME] | clean [--repo NAME] [--yes]", file=sys.stderr)
+    print("usage: shipwright worktree new KEY --repo NAME [--item ID] [--base REF] [--branch B] | list [--repo NAME] | clean [--repo NAME] [--yes]", file=sys.stderr)
     return 1
 
 

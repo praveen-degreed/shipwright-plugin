@@ -33,5 +33,5 @@ step and showed the bad case cannot happen · 4 you ran it (a script or test cal
 - **Risks:** how it breaks, `file:line`, likelihood and cost, how to check.
 - **Cleared:** what you checked and why it is fine.
 - **Before merge:** the cheapest test that would catch the real bug, including any script you wrote.
-Then `shipwright task blast-radius --file .shipwright/blast-radius.md --level N [--unproven]`. An unproven safety fact goes to the
-human at the hand-off; it is never hidden.
+Then `shipwright task blast-radius --file .shipwright/blast-radius.md --level N [--unproven]`. An unproven safety fact is listed in
+the PR and the hand-off; it is never hidden.

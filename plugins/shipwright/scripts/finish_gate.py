@@ -44,7 +44,20 @@ def recent_task(max_age_s: int = 1200, now: float = None, session_id: str = ""):
 
 def decide(event: dict):
     if event.get("stop_hook_active"):
-        return None
+        # a stop right after a hold is let through, except a breakdown still moving: held again while an item finished since the last hold
+        # (the fifth epic run, 2026-11-21, delivered W0 and W1 and then stopped by choice with three items ready)
+        try:
+            import sw
+            why = sw.surfaces_hold(str(event.get("session_id") or ""), repeat=True)
+        except Exception:  # noqa: BLE001
+            why = ""
+        return {"decision": "block", "reason": why} if why else None
+    try:   # the question round is with the person: the session waits for the answers (never pushed on past them)
+        import journey
+        if journey.waiting_for_person(str(event.get("session_id") or "")):
+            return None
+    except Exception:  # noqa: BLE001
+        pass
     try:
         _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
     except taskstate.TaskStateError as e:
@@ -57,6 +70,12 @@ def decide(event: dict):
             why = checklist.session_hold(str(event.get("session_id") or ""))
         except ImportError:
             why = ""
+        if not why:
+            try:   # a breakdown this session split and reviewed (an epic, or a story or task split into items), with an item ready: keep going
+                import sw
+                why = sw.surfaces_hold(str(event.get("session_id") or ""))
+            except Exception:  # noqa: BLE001
+                why = ""
         return {"decision": "block", "reason": why} if why else None
     if any(n.get("class") in REAL_STOPS for n in taskstate.open_needs(t)):
         return None
@@ -69,6 +88,13 @@ def decide(event: dict):
     taskstate.refresh_repo_review(t, _root)
     reasons = taskstate.unmet(t)
     if not reasons:
+        if t.get("breakdown"):   # the item's task is done; the breakdown is not: record the item and go on to the next
+            try:
+                import sw
+                why = sw.surfaces_hold(str(event.get("session_id") or ""))
+            except Exception:  # noqa: BLE001
+                why = ""
+            return {"decision": "block", "reason": why} if why else None
         return None
     ph, nxt = taskstate.phase(t)
     return {"decision": "block", "reason": "Shipwright task %s is not finished (phase: %s):\n- %s\nNext: %s\nIf you are truly stuck (an ask-class decision with no safe default), run `shipwright task need-human --class stuck --question Q --default D --evidence E`, finish the independent parts and then stop; otherwise continue with the next step." % (t.get("ticket", "?"), ph, "\n- ".join(reasons), nxt)}

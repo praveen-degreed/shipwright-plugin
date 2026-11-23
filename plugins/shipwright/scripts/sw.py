@@ -20,7 +20,6 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright browser plan|check|login [--done]          sign-in preflight (Playwright); `login` opens a visible window where a person signs in once, `--done` saves it
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
-    shipwright delivery init|status|contract|done   one ticket across several repos, one repo task each
     shipwright route --kind K --text TICKET.md    the decision layer: which steps this ticket needs (also: task init --route FILE, task route --escalate CLASS --reason T)
     shipwright capabilities [--match KEY|FILE] [--local]   the agents and skills each repo carries in its own .claude, found at run time, matched to a ticket
     shipwright doctor [--json]                    is this machine ready: required and optional tools, logins, repo clones (never prints a secret)
@@ -559,6 +558,25 @@ def _failed_ids(text: str) -> list:
     return sorted(set(ids))
 
 
+def _findings(text: str, root: str = "") -> list:
+    """Findings a linter or type checker reports, without line numbers (a change moves them): ruff, flake8, pylint and mypy `path:line[:col]:
+    message`, and eslint's stylish format (a path line, then `line:col  error|warning  message  rule`). Each is `path|message`."""
+    out, cur = [], ""
+    pre = (str(root).rstrip("/") + "/") if root else ""
+    for line in (text or "").splitlines():
+        m = re.match(r"^(\S+?\.[A-Za-z]{1,5}):\d+(?::\d+)?:\s*(.+)$", line)
+        if m:
+            out.append("%s|%s" % (m.group(1).replace(pre, "", 1), " ".join(m.group(2).split())))
+            continue
+        if re.match(r"^(/|\.?\w).*\.[A-Za-z]{1,5}$", line.strip()) and not line.startswith(" "):
+            cur = line.strip().replace(pre, "", 1)
+            continue
+        m = re.match(r"^\s+\d+:\d+\s+(error|warning)\s+(.+)$", line)
+        if m and cur:
+            out.append("%s|%s %s" % (cur, m.group(1), " ".join(m.group(2).split())))
+    return out
+
+
 TEST_RUNNER = re.compile(r"(?:^|[;&|(]\s*|\bnpx\s+|\buv run\s+|\bpython3?\s+-m\s+|/)(jest|pytest|vitest|dotnet test|nx (?:run-many -t |affected -t )?test|npm (?:run )?test|playwright test)\b")
 CODE_FILE = re.compile(r"\.(ts|tsx|js|jsx|html|py|cs|sql)$")
 TEST_FILE = re.compile(r"(\.spec\.|\.test\.|(^|/)tests?/|(^|/)test_[^/]+\.py$|Tests?\.cs$|\.Tests?/)")
@@ -586,7 +604,22 @@ def baseline_check(root, base: str, real: str, out: str, env: dict):
     import tempfile
     ids = _failed_ids(out)
     if not ids:
-        return None
+        # a linter or type checker that also fails on the base: judged on new findings only (the sixth epic run, 2026-11-21, could not finish
+        # W2 over 29 lint findings already on main, the same count before and after its change)
+        found = _findings(out, str(root))
+        if not found:
+            return None
+        try:
+            import checklist
+            copy = checklist.base_copy(str(root))
+            r = subprocess.run(real, shell=True, cwd=str(copy), capture_output=True, text=True, env=env, timeout=1800)
+        except Exception:  # noqa: BLE001
+            return None
+        from collections import Counter
+        on_base = Counter(_findings(r.stdout + r.stderr, str(copy)))
+        new = Counter(found) - on_base
+        return {"ok": not new, "base": base, "failures": sorted(set(found)), "also_failing_on_base": sorted(set(found) & set(on_base)),
+                "new": sorted(new), "kind": "findings"}
     if "pytest" not in real:                      # Jest, dotnet: the same command on a copy of the base, with the clone's node_modules
         try:
             import checklist
@@ -634,7 +667,7 @@ def cover_change(t: dict, root, cmds: dict, files: list, extra: str = "") -> str
     out = r.stdout + r.stderr
     n = tests_ran(out)
     ok = r.returncode == 0 and n > 0
-    t["gates"][name] = {"cmd": extra, "exit": 0 if ok else (r.returncode or 1), "at": int(time.time()), "tests": n, "tail": redact.text(out[-400:])}
+    t["gates"][name] = {"cmd": extra, "exit": 0 if ok else (r.returncode or 1), "at": int(time.time()), "tests": n, "tail": scrub_dev_values(redact.text(out[-400:]), root)}
     telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, tests=n, **{"pass": ok})
     return "%s: %s (%d test(s) ran)" % (name, "pass" if ok else "FAIL" + (" (no test ran)" if n == 0 else " (exit %d)" % r.returncode), n)
 
@@ -732,6 +765,50 @@ def review_run(t: dict, root, run=subprocess.run, base: str = "origin/main") -> 
     return {"ok": True, "verdict": sr["verdict"], "file": str(f), "text": "independent review: %s (%s)" % (sr["verdict"], f)}
 
 
+GATE_ENV_FAIL = re.compile(r"unrecognized arguments: .*|command not found.*|No module named \S+|: not found\s*$", re.M)
+
+
+def gate_env_failure(code: int, out: str) -> str:
+    """Why a gate failed because its tool is missing in the person's environment (an unknown option such as pytest's --timeout without
+    pytest-timeout, a command not found), or ''. Not a code failure: the person fixes their environment, the run never installs around it
+    (the story run of 2026-11-21 retried exit 4 four times, then built its own venv)."""
+    if code == 0:
+        return ""
+    m = GATE_ENV_FAIL.search(out or "")
+    return m.group(0).strip()[:200] if m else ("command not found (exit 127)" if code == 127 else "")
+
+
+def gate_word(g: dict) -> str:
+    g = g or {}
+    if g.get("exit") == 0:
+        return "pass"
+    if g.get("env"):
+        return "unverified (ENV: %s; the person fixes their environment)" % g["env"]
+    if _gate_ok(g):
+        return "pass (baseline: %d pre-existing failure(s) on the base branch)" % len((g.get("baseline") or {}).get("failures", []))
+    return "FAIL"
+
+
+def gate_probe(clone, run=subprocess.run) -> list:
+    """Can each change-scoped gate of a repo start? Runs it on a test file that does not exist, in the gate's environment, and keeps only an
+    environment failure: [(gate, why)]. Fast (nothing is collected); used by the question round, before any work."""
+    pb = playbook_for(clone) or {}
+    out = []
+    for g in pb.get("gates") or []:
+        cmd = g.get("cmd") or ""
+        if not g.get("auto") or "{changed:" not in cmd:
+            continue
+        real = re.sub(r"\{changed:[^}]+\}", "shipwright_probe_no_such_test.py", cmd)
+        try:
+            r = run(real, shell=True, cwd=str(Path(clone) / (g.get("cwd") or ".")), capture_output=True, text=True, env=gate_env(clone), timeout=180)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        why = gate_env_failure(r.returncode, (r.stdout or "") + (r.stderr or ""))
+        if why:
+            out.append((g.get("name") or "gate", why))
+    return out
+
+
 def gate_env(root) -> dict:
     """The environment gates run in: a Python repo's own venv (in the worktree or in the person's clone) first on PATH, so a bare `pytest` is the repo's and not "command not found" (exit 127)."""
     env = dict(os.environ)
@@ -748,7 +825,35 @@ def gate_env(root) -> dict:
     local_bin = Path(root) / "node_modules" / ".bin"  # like an npm script: the repo's own nx, jest and eslint, not "command not found" (exit 127)
     if local_bin.is_dir():
         env["PATH"] = str(local_bin) + os.pathsep + env.get("PATH", "")
+    env.update(dev_env_values(root))                 # the env file a person marked dev keys only: model checks and evals can run
     return env
+
+
+def _repo_name(root) -> str:
+    repo = (playbook_for(root) or {}).get("repo") or ""
+    if repo:
+        return repo
+    r = subprocess.run(["git", "-C", str(root), "config", "--get", "remote.origin.url"], capture_output=True, text=True)
+    return re.sub(r"\.git$", "", (r.stdout.strip().rstrip("/").split("/")[-1].split(":")[-1])) if r.returncode == 0 else ""
+
+
+def dev_env_values(root) -> dict:
+    """The values of the env file a person marked dev keys only for this repo (`shipwright profile dev-env`), read from their clone (the file
+    is not in git, so a worktree has none). The seventh epic run (2026-11-21) blocked five items as stuck for "no model credentials" while the
+    person had marked coach-builder's dev keys; only the bug route's replay used them. {} when nothing is marked. Values are never printed."""
+    try:
+        import checklist
+        path, _names = checklist.dev_env_for(_repo_name(root))
+        return checklist._env_values(path) if path and Path(path).is_file() else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def scrub_dev_values(text: str, root) -> str:
+    """Gate output kept in the task never carries a marked value."""
+    for v in sorted({v for v in dev_env_values(root).values() if len(v) >= 6}, key=len, reverse=True):
+        text = text.replace(v, "[dev-key]")
+    return text
 
 
 def repo_experts_problem(plan_text: str, playbook: dict) -> str:
@@ -997,7 +1102,37 @@ def _task_cmd(a: list) -> int:
             route = rt.decide(kind, Path(rfile).read_text(), repos=[pb["repo"]] if pb else [])
             if route["class"] == "trivial-safe" and not _arg(a, "--verify") and "--ui" not in a:
                 mode = "none"
+        item = _arg(a, "--item", "")
+        if item:
+            prev = ts.find_task(Path.cwd())[1]
+            if prev and prev.get("item") and prev.get("item") != item:
+                # a whole PR: the repo's items share one worktree and branch; the earlier item's record is kept for the PR's evidence
+                arch = Path(_git_toplevel(Path.cwd()) or Path.cwd()) / ".shipwright" / "items" / ("%s.json" % prev["item"])
+                arch.parent.mkdir(parents=True, exist_ok=True)
+                arch.write_text(json.dumps(prev, indent=1))
         t = ts.new_task(a[2], kind, scope, gates, "--ui" in a, mode)
+        sprog = _surface_progress(_surface_paths(a[2])[1])
+        for q in sprog.get("questions") or []:                # a breakdown's questions travel with each item, into each PR, with their answers
+            if q.get("status") in ("open", "answered", "default"):
+                t.setdefault("need_human", []).append(dict(q, n=len(t.get("need_human") or []) + 1, epic=True))
+        if item:
+            try:
+                sdoc = json.loads(_surface_paths(a[2])[0].read_text())
+            except (OSError, ValueError):
+                raise ValueError("--item %s: no breakdown for %s (`shipwright surface check`)" % (item, a[2]))
+            it = next((x for x in sdoc.get("work_items") or [] if x.get("id") == item), None)
+            if not it:
+                raise ValueError("no work item %r in %s's breakdown" % (item, a[2]))
+            t["item"], t["breakdown"] = item, a[2]
+            if it.get("criteria"):
+                t["criteria"] = {"text": "\n".join("AC%d: %s" % (n, c) for n, c in enumerate(it["criteria"], 1)),
+                                 "approved_by": "breakdown review", "words": "the reviewed breakdown's criteria for %s" % item}
+            rv = sprog.get("review") or {}
+            if rv.get("verdict") in ("pass", "findings_addressed"):
+                t["plan_review"] = {"verdict": rv["verdict"], "file": rv.get("file", ""), "of": "breakdown"}
+            branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=Path.cwd(), capture_output=True, text=True).stdout.strip()
+            import journey
+            journey.record_start(a[2], item, _git_toplevel(Path.cwd()) or Path.cwd(), branch, it.get("repo") or (pb or {}).get("repo", ""))
         if route:
             t["route"] = route
             if route["tier"] == "small":
@@ -1011,7 +1146,7 @@ def _task_cmd(a: list) -> int:
             t["base"] = json.loads((Path(_git_toplevel(Path.cwd()) or Path.cwd()) / ".shipwright" / "base.json").read_text())
         except (OSError, ValueError):
             pass
-            t["repo_review_skills"] = repo_review_skills(pb, Path.cwd())
+        t["repo_review_skills"] = repo_review_skills(pb, Path.cwd())
         ts.save(Path.cwd(), t)
         print("task %s (%s) started in %s; scope %s; gates %s%s; end-to-end verification: %s" % (a[2], kind, Path.cwd(), scope or "any", sorted(gates) or "none", "; playbook %s" % pb["repo"] if pb else "; no playbook for this repo", ts.verify_mode(t) or "not required"))
         return 0
@@ -1183,7 +1318,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
     elif sub == "access":
         by, env_url = _arg(a, "--by"), _arg(a, "--env")
         if not by or not env_url:
-            raise ValueError("access needs --by NAME (the human who arranged it) and --env URL (local or staging)")
+            raise ValueError("access needs --by NAME (the person who arranged it) and --env URL (the local stack or the served branch; staging only reproduces a bug before the fix)")
         note = " ".join([_arg(a, "--profile", ""), _arg(a, "--note", ""), _arg(a, "--session", "")])
         if any(w in note.lower() for w in SECRET_WORDS) or re.search(r"(password|passwd|token|secret)\s*[=:]", note, re.IGNORECASE):
             raise ValueError("access records no credentials: name the profile or browser session, never a password or token")
@@ -1297,7 +1432,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
         if result == "unverified":
             ev = _arg(a, "--reason", "") or ev
             if not ev.strip():
-                raise ValueError("unverified needs --reason TEXT: why it could not be checked (for example: no signed-in browser session in a headless run)")
+                raise ValueError("unverified needs --reason TEXT: %s" % ts.UNVERIFIED_HELP)
             br = t.get("browser_ready") or {}
             local_blocked = [o for o in br.get("origins") or [] if o.get("status") != "ready" and (o.get("origin") == "(served branch)" or _local_env(t, o.get("origin", "")))]
             if ts.verify_mode(t) in ("ui", "full-stack") and not ev.startswith("ENV: hardware") and not local_blocked:
@@ -1305,6 +1440,8 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
                                  "and opens it). Unverified is recorded only when that attempt reports the local origin blocked (or for hardware: --reason \"ENV: hardware ...\")")
             if local_blocked:
                 ev = "%s [the CLI's browser ready: %s]" % (ev, "; ".join("%s %s" % (o["origin"], o["status"]) for o in local_blocked))
+            if not ts.unverified_ok(ev):
+                raise ValueError("unverified needs %s, with what you tried. Anything else is checked on the local stack" % ts.UNVERIFIED_HELP)
             if ts.verify_mode(t) in ("ui", "full-stack") and t.get("local_env") and not (t.get("stack") or {}).get("url") and not (t.get("local_attempt") or {}).get("reason"):
                 raise ValueError("before a criterion is recorded unverified, try the next surface: the local stack (`shipwright stack use`, or `shipwright stack up`). "
                                  "If it cannot start or be reached, `shipwright task local-attempt --reason TEXT` first; then unverified, with what both surfaces showed")
@@ -1337,7 +1474,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
         t["ux_review"] = {"verdict": v, "file": _arg(a, "--file", "")}
     elif sub == "gates":
         pb = playbook_for(root) or {}
-        base = "origin/%s" % (pb.get("base_branch") or "main")
+        base = diff_base(root, pb)
         cmds, notes = effective_gate_cmds(t.get("gate_cmds", {}), pb)
         for note in notes:
             print("note: " + note, file=sys.stderr)
@@ -1351,7 +1488,14 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
                 continue
             genv = gate_env(root)
             r = subprocess.run(real, shell=True, cwd=root, capture_output=True, text=True, env=genv)
-            t["gates"][name] = {"cmd": real, "exit": r.returncode, "at": int(time.time()), "tail": (r.stdout + r.stderr)[-400:]}
+            t["gates"][name] = {"cmd": real, "exit": r.returncode, "at": int(time.time()), "tail": scrub_dev_values((r.stdout + r.stderr)[-400:], root)}
+            envwhy = gate_env_failure(r.returncode, r.stdout + r.stderr)
+            if envwhy:
+                t["gates"][name]["env"] = envwhy
+                telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, env=envwhy, **{"pass": False})
+                print("%s: %s. Do not install anything to get past it: it is listed as not verified, and the tests the change touches still run "
+                      "(`shipwright task gates --tests CMD`, the repo's own venv)" % (name, gate_word(t["gates"][name])))
+                continue
             if r.returncode != 0:
                 bl = baseline_check(root, base, real, r.stdout + r.stderr, genv)
                 if bl:
@@ -1361,7 +1505,8 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             if r.returncode == 0:
                 print("%s: pass" % name)
             elif bl and bl["ok"]:
-                print("%s: pass with baseline (%d failing test(s), all also failing on %s; none new)" % (name, len(bl["failures"]), bl["base"]))
+                print("%s: pass with baseline (%d failing %s, all also failing on %s; none new)" % (
+                    name, len(bl["failures"]), "finding(s)" if bl.get("kind") == "findings" else "test(s)", bl["base"]))
             else:
                 print("%s: FAIL (exit %d)%s" % (name, r.returncode, (" (%d of %d failing test(s) are new on this branch)" % (len(set(bl["failures"]) - set(bl["also_failing_on_base"])), len(bl["failures"]))) if bl else ""))
         all_files = changed_files(root, base)
@@ -1381,7 +1526,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
         if gates_failed:
             print("gates failed: %s" % ", ".join(gates_failed), file=sys.stderr)
     elif sub == "integrity":
-        findings = integrity.check(root, "origin/%s" % ((playbook_for(root) or {}).get("base_branch") or "main"))
+        findings = integrity.check(root, diff_base(root))
         if "--allow-weaker-tests" in a:
             why = (_arg(a, "--reason", "") or "").strip()
             if not why:
@@ -1389,7 +1534,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             t["integrity_override"] = {"reason": why, "findings": findings, "at": int(time.time())}
             print("recorded: weaker tests allowed (%s); %d finding(s) listed in the PR body" % (why, len(findings)))
         else:
-            print(_integrity_gate(root, t, "origin/%s" % ((playbook_for(root) or {}).get("base_branch") or "main"), save=False))
+            print(_integrity_gate(root, t, diff_base(root), save=False))
     elif sub == "review":
         v = _arg(a, "--verdict")
         if v not in ("pass", "findings_addressed"):
@@ -1443,6 +1588,9 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             cls, q, dflt, evidence = ts.ask_class(_arg(a, "--class")), _arg(a, "--question"), _arg(a, "--default"), (_arg(a, "--evidence", "") or "").strip()
             if cls not in ts.NEED_CLASSES:
                 raise ValueError("--class is one of: %s (stuck = the fix rounds are used up; access-unrecoverable only when no route around the access exists)" % ", ".join(ts.NEED_CLASSES))
+            if cls not in ("stuck", "access-unrecoverable"):
+                import journey
+                journey.no_new_questions(t.get("breakdown") or t.get("ticket"), "a new question")
             if not q or not dflt or not evidence:
                 raise ValueError("need-human needs --question TEXT, --default TEXT (what you will do meanwhile) and --evidence TEXT (what you checked or tried first)")
             n = len(t.get("need_human") or []) + 1
@@ -1454,10 +1602,12 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             pb = playbook_for(root)
             globs = ((pb or {}).get("ask_classes") or {}).get(cls) or []
             if globs:
-                files = changed_files(root, "origin/%s" % ((pb or {}).get("base_branch") or "main"))
+                files = changed_files(root, diff_base(root, pb))
                 if files and not any(ts.in_scope(x, globs) for x in files):
                     print("note: no changed file is in the %s paths of this repo's playbook (%s); if the code can settle it, take a default instead" % (cls, ", ".join(globs[:3])), file=sys.stderr)
-            print("need-human %d recorded (%s). Write this question once, in one message, and keep working on the default. Apply the answer when it arrives." % (n, cls))
+            print("need-human %d recorded (%s). %s" % (n, cls, "It is the one thing this item stops on; record what you tried, finish every independent part, then the run goes on to the next item."
+                                                       if cls in ("stuck", "access-unrecoverable") else
+                                                       "It goes in the question round: `shipwright ask open %s` asks the person every open question at once, before the work." % t.get("ticket")))
     elif sub == "pr-update":
         print(pr_update(t, root, _arg(a, "--by", "") or current_user(), "--push" in a))
         if "--push" in a:
@@ -1466,7 +1616,9 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
         return 0
     elif sub == "pr":
         by = _arg(a, "--by", "") or current_user()
-        url = open_draft_pr(t, root, by, _arg(a, "--title", ""), _arg(a, "--base", "main"), body_file=_arg(a, "--body-file", ""))
+        db_ = diff_base(root)                                  # a stacked item's PR targets the branch it was cut from
+        url = open_draft_pr(t, root, by, _arg(a, "--title", ""), _arg(a, "--base", "") or (db_ if not db_.startswith("origin/") else db_[len("origin/"):]),
+                            body_file=_arg(a, "--body-file", ""))
         print(url)
         t["pr_url"] = str(url).strip().splitlines()[-1] if str(url).strip() else ""
         t["pr_head"] = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()   # the last commit the factory pushed
@@ -1505,7 +1657,7 @@ def changed_ui_files(t: dict, root, run=subprocess.run) -> list:
     marks = pb.get("ui_paths") or []
     if not marks:
         return []
-    base = "origin/%s" % pb.get("base_branch", "main")
+    base = diff_base(root, pb)
     r = run(["git", "diff", "--name-only", "%s...HEAD" % base], cwd=root, capture_output=True, text=True)
     return [f for f in r.stdout.splitlines() if any(m in f for m in marks)]
 
@@ -1564,7 +1716,7 @@ def final_handoff(t: dict, day: str) -> str:
     out += ["", "**Needs you**"] + (needs or ["- nothing"])
     out += ["", "**Verified**"]
     gates = t.get("gates") or {}
-    out += ["- gates: " + (", ".join("%s %s" % (n, ("pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if _gate_ok(g) else "FAIL"))) for n, g in sorted(gates.items())) or "none run")]
+    out += ["- gates: " + (", ".join("%s %s" % (n, gate_word(g)) for n, g in sorted(gates.items())) or "none run")]
     ok = [(k, v) for k, v in sorted(checks.items()) if (v or {}).get("result") in ("pass", "fail")]
     out += ["- criteria: " + (", ".join("AC%s %s on %s" % (k, v["result"], v.get("env", "?")) for k, v in ok) or "none checked end to end")]
     rv = {k: (t.get(k) or {}).get("verdict", "") for k in ("claim_check", "plan_review", "review", "ux_review")}
@@ -1578,7 +1730,7 @@ def final_handoff(t: dict, day: str) -> str:
 def pr_body(t: dict) -> str:
     c = t.get("criteria") or {}
     lines = ["Ticket: %s" % t["ticket"], "", "## Acceptance criteria (approved by %s)" % c.get("approved_by", "?"), c.get("text", ""), "", "## Gates"]
-    lines += ["- %s: %s" % (n, "pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) also on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if _gate_ok(g) else "FAIL")) for n, g in sorted((t.get("gates") or {}).items())] or ["- none configured"]
+    lines += ["- %s: %s" % (n, gate_word(g)) for n, g in sorted((t.get("gates") or {}).items())] or ["- none configured"]
     lines += ["", "## Review", "- independent review: %s" % (t.get("review") or {}).get("verdict", "none")]
     if t.get("repro_test"):
         lines += ["", "## Failing test first", "- %s" % t["repro_test"]]
@@ -1627,7 +1779,7 @@ def evidence_block(t: dict, sha: str) -> str:
         lines += ["", "**Not verified**"] + ["- AC%s: %s" % (k, v.get("evidence", "")) for k, v in sorted(checks.items()) if v.get("result") == "unverified"] if any(v.get("result") == "unverified" for v in checks.values()) else []
     gates = t.get("gates") or {}
     if gates:
-        lines += ["", "**Gates**"] + ["- %s: %s" % (n, ("pass" if g.get("exit") == 0 else ("pass (baseline: %d pre-existing failure(s) on the base branch)" % len((g.get("baseline") or {}).get("failures", [])) if _gate_ok(g) else "FAIL"))) for n, g in sorted(gates.items())]
+        lines += ["", "**Gates**"] + ["- %s: %s" % (n, gate_word(g)) for n, g in sorted(gates.items())]
     br = t.get("blast_radius") or {}
     if br.get("file"):
         lines += ["", "**Blast radius:** safety fact proven to level %s%s" % (br.get("level"), " (UNPROVEN: needs a human look)" if br.get("unproven") else "")]
@@ -1849,9 +2001,26 @@ def _surface_progress(f: Path) -> dict:
         return {"done": [], "review": {}}
 
 
+def _ready(doc: dict, prog: dict) -> list:
+    """A breakdown's items that can start now: not done, not blocked on a decision, every dependency done."""
+    done, blocked = set(prog.get("done") or []), set(prog.get("blocked") or {})
+    return [it for it in doc.get("work_items") or [] if it["id"] not in done | blocked and all(d in done for d in it.get("depends_on") or [])]
+
+
+LOCAL_END = ("local only (SHIPWRIGHT_LOCAL_ONLY): no PR and no ticket key needed; the item is finished after its gates, review, `shipwright stack use` "
+             "and each criterion checked on the stack, `shipwright task done` and `shipwright task handoff --final`, then `shipwright surface done %s %s`")
+
+JOURNEY = ("Each item: worktree, the failing test first, the change (behind an off-by-default switch when a decision turns it on), "
+           "`shipwright task gates`, the independent review and the repo's own review, `shipwright stack use` (this branch and the breakdown's finished "
+           "branches of the other repos go on the running stack), each criterion checked against the stack URL with the verifier agent "
+           "(api-verifier for a backend criterion, acceptance-verifier for a UI one) and recorded with `shipwright task criteria-check`, "
+           "`shipwright task done`, then `shipwright surface done KEY ITEM`. Then the next item.")
+
+
 def surface_cmd(a: list) -> str:
-    """`surface review|done|next KEY ...`: the breakdown's progress. Writes only next to the surfaces file in $SHIPWRIGHT_HOME, never to Jira or a repo."""
+    """`surface review|question|block|next|done|verify KEY ...`: the breakdown's progress. Writes only next to the surfaces file in $SHIPWRIGHT_HOME, never to Jira or a repo."""
     import taskstate as ts
+    import journey
     sub_, key = a[1], (a[2] if len(a) > 2 else "")
     sf, pf = _surface_paths(key)
     try:
@@ -1860,39 +2029,184 @@ def surface_cmd(a: list) -> str:
         raise ValueError("no surfaces file for %s at %s (write it with shipwright:surface-map and check it with `shipwright surface check`)" % (key, sf))
     prog = _surface_progress(pf)
     items = {it["id"]: it for it in doc.get("work_items") or []}
+    if sub_ == "question":
+        # a breakdown's questions, recorded before any item's task exists; they are asked in the one round (`shipwright ask open`) before item 1
+        journey.no_new_questions(key, "a new breakdown question")
+        cls, q, dflt, ev = ts.ask_class(_arg(a, "--class")), _arg(a, "--question"), _arg(a, "--default"), (_arg(a, "--evidence", "") or "").strip()
+        if cls not in ts.NEED_CLASSES:
+            raise ValueError("--class is one of: %s" % ", ".join(ts.NEED_CLASSES))
+        if not q or not dflt or not ev:
+            raise ValueError("surface question needs --question TEXT, --default TEXT (what is built if the person takes the default) and --evidence TEXT")
+        prog.setdefault("session", os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+        qs = prog.setdefault("questions", [])
+        qs.append({"n": len(qs) + 1, "class": cls, "question": q, "default": dflt, "evidence": ev, "at": int(time.time()), "status": "open"})
+        ts._atomic_write(pf, json.dumps(prog, indent=1))
+        return ("%s: question %d recorded (%s). When every question is recorded, ask them all at once: `shipwright ask open %s`" % (key, len(qs), cls, key))
     if sub_ == "review":
         v, rf = _arg(a, "--verdict"), _arg(a, "--file")
         if v not in ("pass", "findings_addressed"):
             raise ValueError("--verdict pass|findings_addressed (the plan-reviewer's verdict on the breakdown)")
         if not rf or not Path(rf).is_file() or not Path(rf).read_text().strip():
             raise ValueError("--file FILE: the plan-reviewer's report on the breakdown")
-        prog["review"] = {"verdict": v, "file": str(Path(rf).resolve()), "at": int(time.time())}
+        prog["review"] = {"verdict": v, "file": str(Path(rf).resolve()), "at": int(time.time()),
+                          "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}
+        prog.setdefault("session", prog["review"]["session"])
         ts._atomic_write(pf, json.dumps(prog, indent=1))
-        return "%s: breakdown review recorded (%s)" % (key, v)
+        nq = len(journey.unresolved(key))
+        return "%s: breakdown review recorded (%s). %s" % (key, v, ("Next, the question round: `shipwright ask open %s` (%d open)" % (key, nq)) if nq
+                                                             else "No open questions: `shipwright ask close %s`, then `shipwright surface next %s`" % (key, key))
+    if sub_ == "block":
+        # an item that cannot be built: its build or tests fail after every attempt, or an access cannot be had (decisions were asked up front)
+        item, cls, why = (a[3] if len(a) > 3 else ""), ts.ask_class(_arg(a, "--class")), " ".join((_arg(a, "--reason") or "").split())
+        if item not in items:
+            raise ValueError("no work item %r in %s (items: %s)" % (item, key, ", ".join(items)))
+        if cls not in ts.NEED_CLASSES or len(why) < 20:
+            raise ValueError("surface block KEY ITEM --class one of %s --reason TEXT" % ", ".join(ts.NEED_CLASSES))
+        if cls in ts.ASK_CLASSES:
+            journey.no_new_questions(key, "a decision on %s" % item)
+        tried = " ".join((_arg(a, "--attempts") or "").split())
+        if cls == "stuck" and len(tried) < 40:
+            raise ValueError("stuck means the build or its tests fail after every attempt: give --attempts TEXT (what you ran and what failed). An "
+                             "item that cannot be measured here is not stuck: build it behind its switch (off by default), run what can run (the "
+                             "gates carry the dev keys a person marked: `shipwright task gates --tests CMD` for a model check or eval), and record "
+                             "each criterion you could not check as unverified with its allowed reason (`shipwright task criteria-check`)")
+        off = " ".join((_arg(a, "--why-not-off") or "").split())
+        if cls in ts.ASK_CLASSES and len(off) < 20:
+            raise ValueError("a decision gates switching new work on, not building it: build %s behind a switch that is off by default (a flag, a "
+                             "setting, a route nobody reaches), and go on. Block it only when even building it off would decide (a migration that "
+                             "runs, data deleted or rewritten, a behaviour that is on today changed): say which with --why-not-off TEXT" % item)
+        prog.setdefault("blocked", {})[item] = {"class": cls, "reason": why, "why_not_off": off, "attempts": tried, "at": int(time.time())}
+        ts._atomic_write(pf, json.dumps(prog, indent=1))
+        journey._emit("item_blocked", key=key, item=item, cls=cls)
+        nxt = [it["id"] for it in _ready(doc, prog)]
+        return "%s: %s blocked (%s); %s" % (key, item, cls, ("ready now: %s; start with `shipwright surface next %s`" % (", ".join(nxt), key))
+                                             if nxt else "nothing else is ready: the run ends, with the blocked items and what was tried in its final report")
     if sub_ == "done":
         item = a[3] if len(a) > 3 else ""
         if item not in items:
             raise ValueError("no work item %r in %s (items: %s)" % (item, key, ", ".join(items)))
+        summ = journey.done_gate(key, item, prog, stack_root())
         prog["done"] = sorted(set(prog.get("done") or []) | {item})
+        (prog.get("blocked") or {}).pop(item, None)
+        rec = prog.setdefault("items", {}).setdefault(item, {})
+        rec.update({"done_at": int(time.time()), "passed": summ["passed"], "unit": summ.get("unit", 0), "unverified": summ["unverified"], "criteria": summ["criteria"], "stack": summ["stack"],
+                    "verified": summ.get("verified", True)})
         ts._atomic_write(pf, json.dumps(prog, indent=1))
-        return "%s: %s done (%d of %d)" % (key, item, len(prog["done"]), len(items))
+        journey._emit("item_done", key=key, item=item, passed=summ["passed"], unverified=summ["unverified"], criteria=summ["criteria"],
+                      stack=summ["stack"], verified=summ.get("verified", True), minutes=round((time.time() - (summ["started_at"] or time.time())) / 60, 1))
+        left = [i for i in items if i not in prog["done"]]
+        return "%s: %s %s (%d of %d; %d of %d criteria passed on the stack%s%s)%s" % (
+            key, item, "done" if summ.get("verified", True) else "built, NOT verified", len(prog["done"]), len(items), summ["passed"], summ["criteria"],
+            ", %d by tests only" % summ["unit"] if summ.get("unit") else "",
+            "" if summ.get("verified", True) else "; the final report says so: %s" % ", ".join(summ.get("reasons") or []),
+            "; next: `shipwright surface next %s`" % key if left else
+            "; every item is done. Last, the whole-ticket check: put every branch on the stack (`shipwright stack use` in the last item's worktree), "
+            "check the breakdown's top-level criteria end to end, and record it with `shipwright surface verify %s --file REPORT --env STACK_URL`" % key)
+    if sub_ == "verify":
+        left = [i for i in items if i not in set(prog.get("done") or [])]
+        if left:
+            raise ValueError("the whole-ticket check runs after every item is done; not done: %s" % ", ".join(left))
+        rf, env = _arg(a, "--file"), _arg(a, "--env", "")
+        if not rf or not Path(rf).is_file() or not Path(rf).read_text().strip():
+            raise ValueError("--file FILE: what was checked end to end on the stack, each top-level criterion with its result and evidence")
+        if not re.match(r"(https?://)?(localhost|127\.0\.0\.1)\b", env):
+            raise ValueError("--env URL: the local stack it ran on (a localhost URL); the whole ticket is checked with every branch on the running stack")
+        on_stack = [i for i in items if ((prog.get("items") or {}).get(i) or {}).get("verified", True)]
+        prog["final_check"] = {"file": str(Path(rf).resolve()), "env": env, "at": int(time.time()), "verified": bool(on_stack)}
+        ts._atomic_write(pf, json.dumps(prog, indent=1))
+        if not on_stack:
+            journey._emit("ticket_checked", key=key, items=len(items), verified=False)
+            return ("%s: recorded, but NOT verified: no item passed a criterion on the stack (every pass was a test, or every criterion is unverified). "
+                    "The work is built, not verified; lead the final report with that and with what the person must do for it to be checked "
+                    "(a sign-in on the stack, its network)." % key)
+        journey._emit("ticket_verified", key=key, items=len(items))
+        return "%s: the whole ticket was checked on %s; the work is complete. Write the final report: each item, its branch and PR (or local commits), its criteria, the answers and defaults" % (key, env)
     if sub_ == "next":
         if not doc.get("ticket_kind"):
             raise ValueError("%s's surfaces file is not a breakdown (no `ticket_kind`); `surface next` is for epics and large stories" % key)
         if (prog.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
             raise ValueError("the breakdown has not been through the plan-reviewer: run it on the surfaces file, then `shipwright surface review %s --verdict pass|findings_addressed --file REPORT`" % key)
+        if not journey.batch_closed(key):
+            if journey.unresolved(key):
+                raise ValueError("the questions come first: `shipwright ask open %s` asks the person all of them at once, then `shipwright ask close %s`. "
+                                 "No item starts before that" % (key, key))
+            raise ValueError("close the question round first: `shipwright ask close %s` (no open questions were recorded)" % key)
+        busy = journey.in_progress(prog)
+        if busy:
+            return ("%s: %s is in progress: finish it before the next item (it is checked on the stack before anything builds on it). %s"
+                    % (key, ", ".join(busy), JOURNEY.replace("KEY ITEM", "%s %s" % (key, busy[0]))))
         done = set(prog.get("done") or [])
-        ready = [it for it in doc.get("work_items") or [] if it["id"] not in done and all(d in done for d in it.get("depends_on") or [])]
+        ready = _ready(doc, prog)
         if not ready:
             left = [i for i in items if i not in done]
-            return "%s: all %d items are done" % (key, len(items)) if not left else "%s: nothing is ready; waiting on: %s" % (key, ", ".join(left))
-        out = []
-        for it in ready if "--all" in a else ready[:1]:
-            out.append("%s %s: %s\n  repo %s, layer %s%s\n  criteria:\n%s\n  start: shipwright worktree new %s --repo %s; shipwright task init %s --kind feature --route TICKET.md; approve with these criteria and put `%s: %s` in the PR body" % (
-                key, it["id"], it.get("title", ""), it.get("repo"), it.get("layer"), "; after " + ", ".join(it["depends_on"]) if it.get("depends_on") else "",
-                "\n".join("    AC%d: %s" % (n, c) for n, c in enumerate(it.get("criteria") or [], 1)), key, it.get("repo"), key, key, it["id"]))
+            blocked = prog.get("blocked") or {}
+            if not left:
+                return ("%s: all %d items are done%s" % (key, len(items), "; the whole ticket was checked" if prog.get("final_check") else
+                        "; run the whole-ticket check and record it with `shipwright surface verify %s --file REPORT --env STACK_URL`" % key))
+            return "%s: nothing is ready; blocked: %s; waiting on: %s" % (
+                key, ", ".join("%s (%s)" % (i, b["class"]) for i, b in blocked.items()) or "none", ", ".join(i for i in left if i not in blocked))
+        it = ready[0]
+        out = ["%s %s: %s\n  repo %s, layer %s%s\n  criteria (they become the task's criteria at `task init --item`):\n%s\n  %s" % (
+            key, it["id"], it.get("title", ""), it.get("repo"), it.get("layer"), "; after " + ", ".join(it["depends_on"]) if it.get("depends_on") else "",
+            "\n".join("    AC%d: %s" % (n, c) for n, c in enumerate(it.get("criteria") or [], 1)), journey.start_lines(key, doc, prog, it))]
+        out.append("  " + JOURNEY.replace("KEY ITEM", "%s %s" % (key, it["id"])))
+        if os.environ.get("SHIPWRIGHT_LOCAL_ONLY"):
+            out.append("  " + LOCAL_END % (key, it["id"]))
+        ans = [q for q in prog.get("questions") or [] if q.get("status") in ("answered", "default")]
+        if ans:
+            out.append("answers and defaults from the question round (apply them):\n" + "\n".join(
+                "  %d [%s] %s -> %s" % (q["n"], q["class"], q["question"], q.get("answer") or "default: %s" % q["default"]) for q in ans))
         return "\n\n".join(out)
-    raise ValueError("surface review|done|next KEY")
+    raise ValueError("surface review|question|block|next|done|verify KEY")
+
+
+def surfaces_hold(session_id: str, repeat: bool = False) -> str:
+    """Why this session may not stop yet: a breakdown it works on has its questions unasked, an item in progress or ready, or no whole-ticket
+    check. "" when it may stop (no breakdown of its own, or the ticket is complete, or what is left is blocked)."""
+    if not session_id:
+        return ""
+    import journey
+    for pf in sorted((home() / "surfaces").glob("*.progress.json")):
+        prog = _surface_progress(pf)
+        if session_id not in (prog.get("session"), (prog.get("review") or {}).get("session")):
+            continue
+        key = pf.name[:-len(".progress.json")]
+        if not (prog.get("review") or {}).get("verdict"):
+            return ("%s is split but its review is not recorded: run the plan-reviewer on the breakdown in the FOREGROUND (never in the background: "
+                    "a run that ends its turn to wait for a background agent ends), record its verdict with `shipwright surface review %s --verdict "
+                    "pass|findings_addressed --file REPORT`, then the question round (`shipwright ask open %s`)" % (key, key, key))
+        if not journey.batch_closed(key):
+            b = journey.load_batch(key)
+            if b.get("status") == "open" and not journey.unattended():
+                continue        # the questions are with the person: the session waits for the answers
+            return ("%s: the questions come before the work: `shipwright ask open %s`, ask the person, record the answers, `shipwright ask close %s`%s"
+                    % (key, key, key, " (unattended: close takes the defaults)" if journey.unattended() else ""))
+        try:
+            doc = json.loads((pf.parent / ("%s.json" % key)).read_text())
+        except (OSError, ValueError):
+            continue
+        busy = journey.in_progress(prog)
+        ready = [it["id"] for it in _ready(doc, prog)]
+        items = [it["id"] for it in doc.get("work_items") or []]
+        all_done = items and all(i in set(prog.get("done") or []) for i in items)
+        state = (sorted(prog.get("done") or []), sorted(busy))
+        if repeat and prog.get("held_at") == [state[0], state[1]]:
+            continue                       # held before and nothing moved since: let it go (never an endless loop)
+        why = ""
+        if busy:
+            why = "%s: %s is in progress; finish it: %s" % (key, ", ".join(busy), JOURNEY.replace("KEY ITEM", "%s %s" % (key, busy[0])))
+        elif ready:
+            why = ("%s: %d item(s) ready: %s. Start the next with `shipwright surface next %s`. The work runs to completion: there is no session limit "
+                   "(context is compacted automatically). %s" % (key, len(ready), ", ".join(ready), key, JOURNEY.replace("KEY ITEM", "%s ITEM" % key)))
+        elif all_done and not prog.get("final_check"):
+            why = ("%s: every item is done; the whole-ticket check is left: every branch on the stack (`shipwright stack use`), the breakdown's "
+                   "top-level criteria checked end to end, `shipwright surface verify %s --file REPORT --env STACK_URL`" % (key, key))
+        if why:
+            prog["held_at"] = [state[0], state[1]]
+            import taskstate as ts
+            ts._atomic_write(pf, json.dumps(prog, indent=1))
+            return why + (" " + LOCAL_END % (key, "ITEM") if os.environ.get("SHIPWRIGHT_LOCAL_ONLY") and (busy or ready) else "")
+    return ""
 
 
 def _lessons_file() -> Path:
@@ -1955,6 +2269,18 @@ def not_its_worktree(d, key: str, run=subprocess.run) -> str:
     return ""
 
 
+def diff_base(root, pb=None) -> str:
+    """What this branch's own change is measured against: origin/<base branch>, or, for a stacked item, the previous item's branch it was cut from
+    (`worktree new --base`), so the gates, integrity and scope see only this item's change."""
+    try:
+        ref = json.loads((Path(root) / ".shipwright" / "base.json").read_text()).get("base_ref", "")
+    except (OSError, ValueError):
+        ref = ""
+    if ref and not ref.startswith("origin/"):
+        return ref
+    return "origin/%s" % ((pb if pb is not None else (playbook_for(root) or {})).get("base_branch") or "main")
+
+
 def _git_toplevel(d) -> Path:
     r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=d, capture_output=True, text=True)
     return Path(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
@@ -2011,11 +2337,36 @@ def _stack_prepare(t: dict, root, sd, ref_layer: str, run) -> tuple:
     primary = stack_root() / repo
     if not (primary / ".git").exists():
         raise ValueError(stack_not_set_up(primary, repo))
-    ref = "shipwright/%s" % t["ticket"].lower()
+    ref = "shipwright/%s" % ("%s-%s" % (t["ticket"], t["item"]) if t.get("item") else t["ticket"]).lower()   # one ref per item: two items of a repo never overwrite each other
     f = run(["git", "-C", str(primary.resolve()), "fetch", "-q", str(Path(root).resolve()), "+HEAD:refs/heads/%s" % ref], capture_output=True, text=True)
     if f.returncode != 0:
         raise ValueError("could not hand the task commit to the stack's clone: %s" % (f.stderr or f.stdout).strip()[-200:])
     return repo, layer, ref
+
+
+def _breakdown_layers(t: dict, repo: str, run) -> list:
+    """The other layers an item is checked against: for every other repo of its breakdown, the newest finished item's branch, handed to the stack's
+    clone like the item's own. A frontend item is then checked against the .NET and Python work it builds on, not against main."""
+    key = t.get("breakdown")
+    if not key:
+        return []
+    prog = _surface_progress(_surface_paths(key)[1])
+    done, out = set(prog.get("done") or []), []
+    latest = {}
+    for item, rec in (prog.get("items") or {}).items():
+        if item in done and rec.get("repo") and rec.get("repo") != repo and rec.get("worktree"):
+            if rec.get("done_at", 0) >= latest.get(rec["repo"], {}).get("done_at", -1):
+                latest[rec["repo"]] = dict(rec, item=item)
+    for other, rec in sorted(latest.items()):
+        flag, primary = STACK_LAYER.get(other), stack_root() / other
+        if not flag or not (primary / ".git").exists():
+            continue
+        ref = "shipwright/%s-%s" % (key.lower(), rec["item"].lower())
+        f = run(["git", "-C", str(primary.resolve()), "fetch", "-q", str(Path(rec["worktree"]).resolve()), "+%s:refs/heads/%s" % (rec.get("branch") or "HEAD", ref)],
+                capture_output=True, text=True)
+        if f.returncode == 0:
+            out += [flag, ref]
+    return out
 
 
 def stack_up(t: dict, root, name: str, by: str, db: str = "dev", ref_layer: str = "", run=subprocess.run, find=None) -> dict:
@@ -2028,7 +2379,8 @@ def stack_up(t: dict, root, name: str, by: str, db: str = "dev", ref_layer: str 
     if not sd:
         raise ValueError("no local-stack tool found (the plugin ships one under tools/local-stack; see docs/local-stack-setup.md)")
     repo, layer, ref = _stack_prepare(t, root, sd, ref_layer, run)
-    r = _stack(sd, ["up", name, layer, ref, "--db", db], run)
+    others = _breakdown_layers(t, repo, run)
+    r = _stack(sd, ["up", name, layer, ref] + others + ["--db", db], run)
     tail = (r.stdout + r.stderr).strip()[-600:]
     if r.returncode not in (0, 2):  # 2 = the stack is up but python is degraded: reported, not hidden
         raise ValueError("stack up failed (exit %s): %s" % (r.returncode, tail))
@@ -2037,7 +2389,7 @@ def stack_up(t: dict, root, name: str, by: str, db: str = "dev", ref_layer: str 
         row = next(x for x in json.loads(ls.stdout) if x["name"] == name)
     except (ValueError, StopIteration):
         raise ValueError("the stack was created but `ls --json` does not list it: %s" % tail)
-    t["stack"] = {"name": name, "url": row["url"], "db": row.get("db"), "layer": layer, "ref": ref, "dir": str(sd), "degraded": r.returncode == 2}
+    t["stack"] = {"name": name, "url": row["url"], "db": row.get("db"), "layer": layer, "ref": ref, "dir": str(sd), "degraded": r.returncode == 2, "others": others}
     t["access"] = {"env": row["url"], "profile": "local-stack:%s" % name, "session": "", "confirmed_by": by,
                    "note": "local full stack on the SHARED remote %s database; read-only unless the human allows writes; one browser session per stack (cookies are per host)" % db}
     return t["stack"]
@@ -2062,6 +2414,7 @@ def stack_use(t: dict, root, by: str, name: str = "", db: str = "", run=subproce
     if not sd:
         raise ValueError("no local-stack tool found: set SHIPWRIGHT_LOCAL_STACK to its checkout")
     repo, layer, ref = _stack_prepare(t, root, sd, "", run)
+    others = _breakdown_layers(t, repo, run)
     ls = _stack(sd, ["ls", "--json"], run, timeout=120)
     try:
         rows = json.loads(ls.stdout)
@@ -2069,19 +2422,20 @@ def stack_use(t: dict, root, by: str, name: str = "", db: str = "", run=subproce
         raise ValueError("`stack ls --json` did not return a list: %s" % (ls.stderr or ls.stdout).strip()[-200:])
     claims = _claims()
     mine = t["ticket"]
+    only = os.environ.get("SHIPWRIGHT_STACK_ONLY", "")       # e.g. "sw-": a person's own stacks on the same machine are never switched
     free = [r for r in rows if r.get("running") and r.get("http") == 200 and (not name or r["name"] == name) and (not db or r.get("db") == db)
-            and claims.get(r["name"], {}).get("ticket", mine) == mine]
+            and claims.get(r["name"], {}).get("ticket", mine) == mine and (name or not only or r["name"].startswith(only))]
     if not free:
         taken = ", ".join("%s (%s)" % (n, c.get("ticket")) for n, c in claims.items() if c.get("ticket") != mine) or "none"
         raise ValueError("no running stack is free to use (answering and not claimed by another ticket; claimed: %s): start another with `shipwright stack up`, which is the case for a second feature verified at the same time" % taken)
     row = free[0]
-    r = _stack(sd, ["set", row["name"], layer, ref], run)   # never --force: it would discard someone's uncommitted work
+    r = _stack(sd, ["set", row["name"], layer, ref] + others, run)   # never --force: it would discard someone's uncommitted work
     if r.returncode not in (0, 2):
         raise ValueError("stack set failed (exit %s): %s" % (r.returncode, (r.stdout + r.stderr).strip()[-400:]))
     claims[row["name"]] = {"ticket": mine, "by": by, "at": int(__import__("time").time())}
     _claims_file().parent.mkdir(parents=True, exist_ok=True)
     _claims_file().write_text(json.dumps(claims, indent=2))
-    t["stack"] = {"name": row["name"], "url": row["url"], "db": row.get("db"), "layer": layer, "ref": ref, "dir": str(sd), "degraded": r.returncode == 2, "reused": True}
+    t["stack"] = {"name": row["name"], "url": row["url"], "db": row.get("db"), "layer": layer, "ref": ref, "dir": str(sd), "degraded": r.returncode == 2, "reused": True, "others": others}
     t["access"] = {"env": row["url"], "profile": "local-stack:%s" % row["name"], "session": "", "confirmed_by": by,
                    "note": "an already running local stack on the SHARED remote %s database; read-only unless the human allows writes; claimed by %s until `shipwright stack release`" % (row.get("db") or "dev", mine)}
     return t["stack"]
@@ -2186,7 +2540,7 @@ def _stack_cmd(a: list) -> int:
         root, t = _tk().find_task(from_dir)
         if not t:
             raise ValueError("no task here: run `shipwright stack up` inside the task's worktree")
-        info = stack_up(t, root, _arg(a, "--name") or t["ticket"].lower(), _arg(a, "--approved-by", ""), _arg(a, "--db", "dev"))
+        info = stack_up(t, root, _arg(a, "--name") or os.environ.get("SHIPWRIGHT_STACK_ONLY", "") + t["ticket"].lower(), _arg(a, "--approved-by", ""), _arg(a, "--db", "dev"))
         _tk().save(root, t)
         print("stack %s is up: %s (shared %s database%s)\nrecorded in the task as access: %s" % (info["name"], info["url"], info["db"], "; python layer DEGRADED, see `stack status`" if info["degraded"] else "", t["access"]["profile"]))
         return 0
@@ -2198,74 +2552,6 @@ def _tk():
     import taskstate
 
     return taskstate
-
-
-def _delivery_file(key: str) -> Path:
-    return home() / "deliveries" / key.lower() / "delivery.json"
-
-
-def delivery_status(d: dict, find=None) -> list:
-    """One line per repo: its task phase (from the repo task's own state) and whether the delivery may finish."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import taskstate as ts
-
-    find = find or ts.find_task
-    rows = []
-    for r in d["repos"]:
-        _root, t = find(r["worktree"]) if r.get("worktree") else (None, None)
-        r["phase"] = "no task yet" if not t else ("done" if t.get("status") == "done" else ts.phase(t)[0])
-        rows.append(r)
-    return rows
-
-
-def delivery_ready_to_start(d: dict, rows: list) -> list:
-    """Repos whose predecessors are all done and that are not done themselves, in the declared order."""
-    done = {r["name"] for r in rows if r["phase"] == "done"}
-    return [r["name"] for r in rows if r["name"] not in done and all(x in done for x in r.get("after", []))]
-
-
-def _delivery_cmd(a: list) -> int:
-    sub = a[1] if len(a) > 1 else ""
-    if sub == "init" and len(a) >= 3:
-        key = a[2]
-        repos = []
-        for i, x in enumerate(a):
-            if i and a[i - 1] == "--repo":
-                name, _, rest = x.partition("=")
-                wt, _, after = rest.partition("@after:")
-                repos.append({"name": name, "worktree": wt, "after": [y for y in after.split(",") if y]})
-        if not repos:
-            raise ValueError("delivery init KEY --kind bug|feature --repo name=WORKTREE[@after:other,...] ...")
-        f = _delivery_file(key)
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps({"ticket": key, "kind": _arg(a, "--kind", "feature"), "contract": "", "repos": repos}, indent=2))
-        print("delivery %s: %s" % (key, ", ".join(r["name"] for r in repos)))
-        return 0
-    if len(a) < 3 or not _delivery_file(a[2]).is_file():
-        print("no such delivery: shipwright delivery init KEY ...", file=sys.stderr)
-        return 1
-    f = _delivery_file(a[2])
-    d = json.loads(f.read_text())
-    if sub == "contract":
-        d["contract"] = _arg(a, "--text", d.get("contract", ""))
-        f.write_text(json.dumps(d, indent=2))
-        print(d["contract"] or "(no contract recorded)")
-        return 0
-    rows = delivery_status(d)
-    if sub == "status":
-        for r in rows:
-            print("%-22s %-14s %s" % (r["name"], r["phase"], "after " + ",".join(r["after"]) if r["after"] else ""))
-        print("next to start: %s" % (", ".join(delivery_ready_to_start(d, rows)) or "none"))
-        return 0
-    if sub == "done":
-        left = [r["name"] for r in rows if r["phase"] != "done"]
-        if left:
-            print("not done: %s" % ", ".join(left), file=sys.stderr)
-            return 1
-        print("every repo task is done")
-        return 0
-    print(__doc__, file=sys.stderr)
-    return 2
 
 
 def split_globs(values: list) -> list:
@@ -2446,7 +2732,11 @@ def main(argv: list) -> int:
             return _task_cmd(a)
         if a[:1] == ["stack"]:
             return _stack_cmd(a)
-        if a[:2] in (["surface", "review"], ["surface", "done"], ["surface", "next"]) and len(a) >= 3:
+        if a[:1] == ["ask"]:
+            import journey
+            return journey.main(a)
+        if a[:2] in (["surface", "review"], ["surface", "done"], ["surface", "next"], ["surface", "question"], ["surface", "block"],
+                     ["surface", "verify"]) and len(a) >= 3:
             print(surface_cmd(a))
             return 0
         if a[:2] in (["pack", "check"], ["pack", "status"], ["surface", "check"]) and len(a) >= 3:
@@ -2488,6 +2778,16 @@ def main(argv: list) -> int:
                             shas[sf["repo"]] = h.stdout.strip()
                 doc["commits"] = shas
                 Path(a[2]).write_text(json.dumps(doc, indent=2))
+            if a[0] == "surface" and doc.get("ticket_kind") and KEY_RE.fullmatch(str(doc.get("ticket") or "")):
+                try:   # a breakdown belongs to the session that checked it: the Stop hook holds that session until its items are delivered
+                    import taskstate as ts
+                    pf = _surface_paths(doc["ticket"])[1]
+                    prog = _surface_progress(pf)
+                    prog.setdefault("session", os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+                    pf.parent.mkdir(parents=True, exist_ok=True)
+                    ts._atomic_write(pf, json.dumps(prog, indent=1))
+                except (OSError, ValueError):
+                    pass
             print("accepted: %s" % (doc.get("area") or doc.get("ticket")))
             return 0
         if a[:2] == ["playbook", "check"] and len(a) >= 3:
@@ -2554,8 +2854,6 @@ def main(argv: list) -> int:
         if a[:2] == ["lesson", "list"]:
             print("\n".join(read_lessons(int(_arg(a, "--limit", "15")))) or "no lessons yet")
             return 0
-        if a[:1] == ["delivery"]:
-            return _delivery_cmd(a)
         if a[:1] == ["worktree"]:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import worktree

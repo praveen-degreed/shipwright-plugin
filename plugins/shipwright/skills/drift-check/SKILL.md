@@ -20,5 +20,4 @@ implement, what the approved plan and criteria say.
    - code the plan never mentioned (an unplanned file or behaviour: also drift, and a scope violation if outside the approved scope).
 4. **Report** to `.shipwright/drift.md`: per plan section a bullet list of divergences, or "No drift detected". Be rigorous: a named
    object that is missing in the code is reportable.
-5. Each divergence goes back to the implementer as a fix brief, or to the human if the plan itself should change (only the human changes the
-   approved criteria).
+5. Each divergence goes back to the implementer as a fix brief. Where the plan itself should change, the divergence goes back into the plan before more work (a corrected plan, reviewed again), or, when the code is the better choice and no criterion changes, it is a default recorded with `shipwright task default` and listed in the PR. Criteria change only with the person's answer from the question round.

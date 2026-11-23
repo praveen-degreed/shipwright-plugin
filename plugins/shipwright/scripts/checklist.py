@@ -1116,8 +1116,14 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
         why = source_check_missing(s)
         if why:
             raise StepError(why)
+    if n == 9 and (((s.get("phase1") or {}).get("answers") or {}).get("questions")):
+        import journey
+        if journey.unresolved(key):
+            k = key
+            raise StepError("the questions come before the build: `shipwright ask open %s` asks the person all of them at once (and waits for the "
+                            "answers), then `shipwright ask close %s`. A question answered there no longer blocks" % (k, k))
     if n == 9 and clarify_needed(s):
-        raise StepError("a question that changes the fix is open: %s. Clarify first: `shipwright step block 9 --ask clarify --reason TEXT` with the "
+        raise StepError("a question that changes the fix is open and nobody answered it (an unattended run): %s. Clarify first: `shipwright step block 9 --ask clarify --reason TEXT` with the "
                         "question, what you checked and the default you would take; nothing is built on a guess about where the fix goes"
                         % "; ".join(clarify_needed(s)))
     if n == 9 and source_left(s):
@@ -1477,7 +1483,7 @@ def not_fixing_rule(data: dict, out: dict) -> list:
 def clarify_needed(s: dict) -> list:
     """The questions that change the fix: the run clarifies before it builds."""
     ans = ((s.get("phase1") or {}).get("answers") or {})
-    return [q.get("question", "")[:160] for q in ans.get("questions") or [] if q.get("changes_fix")]
+    return [q.get("question", "")[:160] for q in ans.get("questions") or [] if q.get("changes_fix") and not q.get("answer")]
 
 
 def _same_file(a: dict, b: dict) -> bool:
@@ -1485,7 +1491,7 @@ def _same_file(a: dict, b: dict) -> bool:
 
 
 def source_rule(data: dict, out: dict, run=subprocess.run) -> list:
-    """Fix the source the run found (docs/reasoning-plan.md 3b). `else.source` is the cited code that produces the wrong value (it may be where the
+    """Fix the source the run found (the reasoning plan's step 3b, 0.19.0). `else.source` is the cited code that produces the wrong value (it may be where the
     symptom shows), or {"outside": why} when it comes from outside the repos. The fix_place cites must include that file; a check where the value
     shows may be added, never instead. Leaving the source unchanged needs `fix_place.source_left` = {"ask": a guarded class, "why"}: changing it is
     an undecided decision, so item 9 blocks with that class instead of shipping the downstream check. Naming the source in prose does not count.
