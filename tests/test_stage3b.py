@@ -1,4 +1,4 @@
-"""Stage 3b of the redesign (docs/redesign-todo.md): gates judged against main, changed code run by a test, the PR's proof written by the CLI.
+"""Stage 3b of the redesign: gates judged against main, changed code run by a test, the PR's proof written by the CLI.
 
 PD-138652: the only automatic Jest gate covered apps/lxp, the change was in a library, the gate said "skipped" and counted as a pass, and no gate ran a
 unit test at all."""

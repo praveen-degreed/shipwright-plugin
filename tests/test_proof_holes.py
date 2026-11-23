@@ -1,4 +1,4 @@
-"""Proof the agent cannot fake: the holes the 2026-11-18 audit found (docs/research/audit-2026-11-18.md), and two flaws of the PD-138652 rerun.
+"""Proof the agent cannot fake: the holes the 2026-11-18 audit found , and two flaws of the PD-138652 rerun.
 
 - `task gates` exited 0 with a red gate, so bug item 12 closed on `--run "shipwright task gates" --expect pass` whatever the gates said.
 - The guard protected `.shipwright/task.json` only: the checklist that holds the evidence could be edited by hand or by inline code.

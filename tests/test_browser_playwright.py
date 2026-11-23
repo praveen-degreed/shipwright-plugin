@@ -1,4 +1,4 @@
-"""The browser is Playwright's playwright-cli (stage 3 of docs/redesign-todo.md): agent-browser is retired.
+"""The browser is Playwright's playwright-cli (stage 3 of the redesign, 0.15): agent-browser is retired.
 
 A person signs in once in a visible window on a persistent profile; runs reuse it headless; the plugin types nothing and stores no password."""
 

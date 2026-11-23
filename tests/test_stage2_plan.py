@@ -1,4 +1,4 @@
-"""Stage 2 of the redesign (docs/redesign-todo.md): a plan for each ticket, and the bug confirmed in a browser on staging first.
+"""Stage 2 of the redesign: a plan for each ticket, and the bug confirmed in a browser on staging first.
 
 - Items 4, 6, 7 and 8 run only when a fact the CLI reads calls for them: a slow red run, a regression in the ticket's words, a cause no run has shown.
   The plan can grow (`step need N`), and a refuted claim brings the steps back; it never shrinks on the agent's say-so.

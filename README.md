@@ -41,6 +41,6 @@ Version 0.20.3: the one-question-round flow (see `CHANGELOG.md`). The tests and 
 
 ## More
 
-`docs/reference.md` (commands, hooks, state, layout) · `docs/design.md` · `docs/local-stack-setup.md` · `docs/reasoning-plan.md` · `CHANGELOG.md` · `docs/archive/` (old plans and logs) · `managed-settings/`
+`docs/reference.md` (commands, hooks, state, layout) · `docs/design.md` · `docs/local-stack-setup.md` · `docs/backlog.md` · `CHANGELOG.md` · `managed-settings/`
 
 Internal to Degreed's engineering; kept private.

@@ -156,7 +156,7 @@ def test_a_static_red_is_not_repeated_at_item_11():
 
 
 def test_a_report_found_not_valid_ends_the_run_and_is_not_built(repo, tmp_path, capsys):
-    """Step 1 of docs/reasoning-plan.md: is the report right? 5086 run 1 took "capped at 4" as given."""
+    """Step 1 of the reasoning plan: is the report right? 5086 run 1 took "capped at 4" as given."""
     close_until(8, repo, tmp_path)
     record_phase1(repo)
     s = state()
@@ -181,7 +181,7 @@ def _src_answers(repo):
 
 
 def test_the_fix_changes_the_source_the_else_answer_names(repo):
-    """Step 1b of docs/reasoning-plan.md: 5086's runs found the author prompt and the generator, then clamped in the editor."""
+    """Step 1b of the reasoning plan: 5086's runs found the author prompt and the generator, then clamped in the editor."""
     data, out = _src_answers(repo)
     errs = cl.source_rule(data, out)
     assert errs and "no fix_place cite is in that file" in errs[0]

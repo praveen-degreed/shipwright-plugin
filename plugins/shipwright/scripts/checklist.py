@@ -1491,7 +1491,7 @@ def _same_file(a: dict, b: dict) -> bool:
 
 
 def source_rule(data: dict, out: dict, run=subprocess.run) -> list:
-    """Fix the source the run found (docs/reasoning-plan.md 3b). `else.source` is the cited code that produces the wrong value (it may be where the
+    """Fix the source the run found (the reasoning plan's step 3b, 0.19.0). `else.source` is the cited code that produces the wrong value (it may be where the
     symptom shows), or {"outside": why} when it comes from outside the repos. The fix_place cites must include that file; a check where the value
     shows may be added, never instead. Leaving the source unchanged needs `fix_place.source_left` = {"ask": a guarded class, "why"}: changing it is
     an undecided decision, so item 9 blocks with that class instead of shipping the downstream check. Naming the source in prose does not count.
