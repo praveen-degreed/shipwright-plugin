@@ -124,12 +124,35 @@ def _bench(monkeypatch, tmp_path):
 def test_the_bench_sees_progress_and_a_waiting_question_round(tmp_path, monkeypatch):
     bench = _bench(monkeypatch, tmp_path)
     home = tmp_path / "home"
-    assert bench.progress(home) == (0, 0, 0, ())
+    assert bench.progress(home) == (0, 0, 0, (), 0, 0)
     (home / "surfaces").mkdir(parents=True)
     (home / "surfaces" / "PD-9.progress.json").write_text(json.dumps({"done": ["W1"], "items": {"W1": {}, "W2": {}}}))
     (home / "questions").mkdir()
     (home / "questions" / "PD-9.json").write_text(json.dumps({"key": "PD-9", "status": "open", "questions": [{"n": 1, "question": "q", "status": "open"}]}))
     assert bench.progress(home)[:3] == (0, 2, 1) and bench.waiting_batch(home)["key"] == "PD-9"
+
+
+def test_work_inside_an_item_is_progress_but_a_gate_failing_again_is_not(tmp_path, monkeypatch):
+    # the epic run of 2026-11-23 was stopped 45 minutes into W1, a minute after its gates passed and its reviewer finished
+    bench = _bench(monkeypatch, tmp_path)
+    home = tmp_path / "home"
+    (home / "telemetry").mkdir(parents=True)
+    log = home / "telemetry" / "events-2026-11.jsonl"
+
+    def add(*rows):
+        with log.open("a") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows))
+    add({"event": "gate_result", "key": "PD-9", "gate": "build", "pass": False})
+    before = bench.progress(home)
+    add({"event": "gate_result", "key": "PD-9", "gate": "build", "pass": False})
+    assert bench.progress(home) == before
+    add({"event": "gate_result", "key": "PD-9", "gate": "build", "pass": True})
+    after_gate = bench.progress(home)
+    assert after_gate != before
+    add({"event": "gate_result", "key": "PD-9", "gate": "build", "pass": True})
+    assert bench.progress(home) == after_gate
+    add({"event": "subagent_end", "type": "shipwright:independent-reviewer"})
+    assert bench.progress(home) != after_gate
 
 
 def test_a_stalled_run_writes_where_it_stopped_and_why(tmp_path, monkeypatch):

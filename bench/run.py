@@ -207,7 +207,22 @@ def progress(home: Path) -> tuple:
             batches.append((f.stem, b.get("status"), sum(1 for q in b.get("questions") or [] if q.get("status") != "open")))
         except (OSError, ValueError):
             pass
-    return closed, started, done, tuple(batches)
+    # the work inside one item moves too: the epic run of 2026-11-23 was stopped 45 minutes into W1 a minute after its gates passed and its
+    # reviewer finished, because only items started and done counted. A gate that newly passes, a review recorded and a helper that finished
+    # are progress; a gate failing again and again is not
+    passed, steps = set(), 0
+    for f in (home / "telemetry").glob("events-*.jsonl"):
+        try:
+            for line in f.read_text().splitlines():
+                e = json.loads(line)
+                kind = e.get("event") or e.get("type")
+                if kind == "gate_result" and e.get("pass"):
+                    passed.add((e.get("key"), e.get("gate"), e.get("item")))
+                elif kind in ("review_run", "subagent_end", "criteria_check"):
+                    steps += 1
+        except (OSError, ValueError):
+            pass
+    return closed, started, done, tuple(batches), len(passed), steps
 
 
 def waiting_batch(home: Path) -> dict:
@@ -232,7 +247,7 @@ def stall_report(run_dir: Path, home: Path, why: str) -> str:
             pass
     rows.sort(key=lambda r: r.get("ts", ""))
     lines = ["# Stall report: %s" % run_dir.name, "", why, "",
-             "progress (checklist items closed, breakdown items started, done, question rounds): %s" % (progress(home),), "", "## Last steps"]
+             "progress (checklist items closed, breakdown items started, done, question rounds, gates newly passed, reviews and helpers finished): %s" % (progress(home),), "", "## Last steps"]
     lines += ["- %s %s %s" % (r.get("ts"), r.get("event"), {k: v for k, v in r.items() if k not in ("ts", "event", "session")})
               for r in [r for r in rows if r.get("event") not in ("usage_mark", "hint")][-12:]]
     for title, ev in (("Refused evidence", "evidence_rejected"), ("Guard denials", "guard_denied"), ("Stop holds", "stop_blocked")):
@@ -383,7 +398,7 @@ def drive(run_dir, cmd, start, env, home, case, name, version, model, stop_after
             if max_minutes and time.time() - began > max_minutes * 60:
                 why = "time limit of %s minutes: stopped by the harness" % max_minutes
             elif stall_minutes and time.time() - last_move > stall_minutes * 60:
-                why = "stalled: no progress for %s minutes (no item closed, no breakdown item started or done, no question round moved)" % stall_minutes
+                why = "stalled: no progress for %s minutes (no item closed, no breakdown item started or done, no question round moved, no gate newly passed, no review or helper finished)" % stall_minutes
             elif stop_after and reached(home, stop_after):
                 why = "item %d closed or blocked: stopped by the harness (the run was told nothing)" % stop_after
             if why:
