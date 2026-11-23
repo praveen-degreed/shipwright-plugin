@@ -185,6 +185,24 @@ def test_a_stack_that_needs_the_vpn_is_a_person_step():
     assert journey.unreachable([("10.66.37.200", 50051)], lambda a: None) == []
 
 
+def test_the_vpn_step_reads_the_startup_line_of_a_long_stack_log(tmp_path, monkeypatch):
+    # the epic run of 2026-11-23: the endpoint was line 4 of a 12.8 MB log and the round read only its last 2 MB, so no VPN step was asked
+    home = Path(sw.home())
+    (home / "surfaces").mkdir(parents=True, exist_ok=True)
+    (home / "surfaces" / "PD-78.json").write_text(json.dumps({"work_items": []}))
+    logs = tmp_path / "stack" / "logs" / "sw-a"
+    logs.mkdir(parents=True)
+    (logs / "dotnet.log").write_text("[07:19:53 INF] Program - Configuring SpiceDB authorization services with endpoint http://10.66.37.200:50051\n"
+                                     + "[07:20:00 INF] request served\n" * 150000)
+    monkeypatch.setenv("SHIPWRIGHT_STACK_HOME", str(tmp_path / "stack"))
+    monkeypatch.setenv("SHIPWRIGHT_STACK_ONLY", "sw-")
+    def refuse(a):
+        raise OSError("no route")
+    steps = journey.readiness("PD-78", probe=lambda c, r: [], stacks=lambda k: [{"name": "sw-a", "url": "https://localhost:44340"}],
+                              check=lambda u: {"signed_in": True}, connect=refuse)
+    assert len(steps) == 1 and "VPN" in steps[0]["question"] and "10.66.37.200:50051" in steps[0]["question"]
+
+
 def test_a_pass_from_tests_is_not_a_pass_on_the_stack(tmp_path, monkeypatch):
     import taskstate as ts
     t = {"ticket": "PD-9", "item": "W1", "criteria": {"text": "1. a\n2. b"}, "stack": {"url": "https://localhost:44340"},

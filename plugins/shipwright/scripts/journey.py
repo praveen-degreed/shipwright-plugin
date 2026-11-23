@@ -163,7 +163,10 @@ def readiness(key: str, run=None, probe=None, stacks=None, check=None, connect=N
         url = rows[0]["url"].rstrip("/")
         log = Path(os.environ.get("SHIPWRIGHT_STACK_HOME") or Path.home() / ".ai-native") / "logs" / str(rows[0].get("name", "")) / "dotnet.log"
         try:
-            text = log.read_text(errors="replace")[-2000000:] if log.is_file() else ""
+            # the endpoints are logged once, at startup, and the log grows for days after (12.8 MB on 2026-11-23, the line was line 4):
+            # keep only the lines that name an endpoint, from the whole file, instead of its tail
+            with log.open(errors="replace") as f:
+                text = "".join(l for l in f if "endpoint" in l)
         except OSError:
             text = ""
         bad = unreachable(private_endpoints(text), connect)
