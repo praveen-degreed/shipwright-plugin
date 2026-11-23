@@ -51,8 +51,7 @@ def preflight(case: dict) -> list:
     for c in CLONES:
         r = subprocess.run(["git", "-C", str(REPOS / c), "branch", "--list", "shipwright/NEW-*"], capture_output=True, text=True)
         leftovers += ["%s branch %s" % (c, b) for b in r.stdout.split() if b not in ("*", "+")]
-        r = subprocess.run(["git", "-C", str(REPOS / c), "ls-remote", "--heads", "origin", "shipwright/NEW-*"], capture_output=True, text=True, timeout=60)
-        leftovers += ["%s pushed branch %s (a person deletes it on GitHub)" % (c, l.split("refs/heads/")[-1]) for l in r.stdout.splitlines() if l.strip()]
+        # a pushed NEW-n branch (draft PRs a person keeps, 2026-11-23) no longer blocks: a pasted run's key skips every NEW-n a branch holds
     if leftovers:
         errs.append("leftovers from an earlier pasted run: %s (`python3 bench/run.py --clean` removes them)" % ", ".join(leftovers))
     if key:

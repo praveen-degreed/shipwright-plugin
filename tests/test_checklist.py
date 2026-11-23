@@ -292,6 +292,15 @@ def test_a_pasted_report_becomes_a_redacted_ticket_with_a_local_key(tmp_path, ca
     assert "[email]" in t["description"] and "jane.doe" not in t["description"]
     assert t["steps_to_reproduce"] and t["source"] == "pasted text"
     assert sw.next_local_key() == "NEW-2"
+    # a branch of an earlier pasted run, local or pushed, holds its number too (the bench's fresh home restarted at NEW-1 on 2026-11-23)
+    clone = Path(os.environ["SHIPWRIGHT_REPOS_ROOT"]) / "fe"
+    (clone / ".git").mkdir(parents=True)
+    seen = []
+    def fake(cmd, **kw):
+        seen.append(cmd)
+        out = "abc\trefs/heads/shipwright/NEW-7-W12\n" if "ls-remote" in cmd else "refs/heads/shipwright/NEW-3\n"
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+    assert sw.next_local_key(run=fake) == "NEW-8" and len(seen) == 2
 
 
 def test_a_jira_ticket_closes_item_2_only_when_its_discussion_brief_checks(repo, tmp_path, capsys, monkeypatch):
