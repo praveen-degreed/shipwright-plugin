@@ -124,7 +124,7 @@ def _bench(monkeypatch, tmp_path):
 def test_the_bench_sees_progress_and_a_waiting_question_round(tmp_path, monkeypatch):
     bench = _bench(monkeypatch, tmp_path)
     home = tmp_path / "home"
-    assert bench.progress(home) == (0, 0, 0, (), 0, 0)
+    assert bench.progress(home) == (0, 0, 0, (), 0, 0, ())
     (home / "surfaces").mkdir(parents=True)
     (home / "surfaces" / "PD-9.progress.json").write_text(json.dumps({"done": ["W1"], "items": {"W1": {}, "W2": {}}}))
     (home / "questions").mkdir()
@@ -149,10 +149,37 @@ def test_work_inside_an_item_is_progress_but_a_gate_failing_again_is_not(tmp_pat
     add({"event": "gate_result", "key": "PD-9", "gate": "build", "pass": True})
     after_gate = bench.progress(home)
     assert after_gate != before
+    # the next item's gates carry the same epic key and gate names (the rerun of 2026-11-23 stalled in W9 when they stopped counting)
     add({"event": "gate_result", "key": "PD-9", "gate": "build", "pass": True})
-    assert bench.progress(home) == after_gate
+    after_second = bench.progress(home)
+    assert after_second != after_gate
     add({"event": "subagent_end", "type": "shipwright:independent-reviewer"})
-    assert bench.progress(home) != after_gate
+    assert bench.progress(home) != after_second
+
+
+def test_code_changing_in_the_runs_worktree_is_progress(tmp_path, monkeypatch):
+    # W9 of the 2026-11-23 rerun: 26 files changed in review fixes, no gate or helper finished for 45 minutes, and the bench stopped it
+    import os
+    import subprocess
+    bench = _bench(monkeypatch, tmp_path)
+    wt = tmp_path / "worktrees" / "NEW-1-W9-fe"
+    wt.mkdir(parents=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(wt)]
+    subprocess.run(git + ["init", "-q"], check=True)
+    (wt / "a.ts").write_text("a")
+    subprocess.run(git + ["add", "."], check=True)
+    subprocess.run(git + ["commit", "-qm", "a"], check=True)
+    home = tmp_path / "home"
+    before = bench.progress(home, ["NEW-*"])
+    assert before[-1] and before[-1][0][0] == "NEW-1-W9-fe"
+    (wt / "a.ts").write_text("b")
+    os.utime(wt / "a.ts", (2000000000, 2000000000))
+    edited = bench.progress(home, ["NEW-*"])
+    assert edited != before
+    assert bench.progress(home, ["NEW-*"]) == edited          # nothing moved since: no progress
+    subprocess.run(git + ["commit", "-qam", "b"], check=True)
+    assert bench.progress(home, ["NEW-*"]) != edited
+    assert bench.progress(home, ["PD-1"]) == bench.progress(home)   # another case's worktrees are not this run's
 
 
 def test_a_stalled_run_writes_where_it_stopped_and_why(tmp_path, monkeypatch):
