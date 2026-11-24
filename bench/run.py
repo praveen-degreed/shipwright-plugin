@@ -500,9 +500,9 @@ def resume(run_dir: Path, answers_file: str, max_minutes: float, stall_minutes: 
     answers = json.loads(Path(answers_file).read_text()) if answers_file and not cont else {}
     words = "\n".join("%s: %s" % (n, text) for n, text in sorted(answers.items(), key=lambda kv: int(kv[0])))
     prompt = ("The person's answers to your questions, in their words:\n%s\n\nRecord each with `shipwright ask answer %s N --text ...`, close the "
-              "round, and carry on to the end." % (words, s["waiting_for_answers"])) if answers else (
+              "round, and carry on to the end." % (words, s.get("waiting_for_answers"))) if answers else (
               "Nobody answered your questions: this run is now unattended. `shipwright ask close %s` takes each stated default; list them in the "
-              "final report, and carry on to the end." % s["waiting_for_answers"])
+              "final report, and carry on to the end." % s.get("waiting_for_answers"))
     if cont:
         prompt = ("Your run stopped before every item was done: the harness misjudged a stall, or a rule you could not meet has been fixed in the "
                   "plugin since. Your worktrees and records are as you left them. Carry on exactly where you stopped (`shipwright surface show` and "
