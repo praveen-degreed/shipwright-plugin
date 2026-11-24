@@ -326,14 +326,33 @@ def test_ui_task_needs_every_criterion_verified_and_a_ux_review():
     assert not any("access" in x for x in taskstate.unmet(t))   # no access question: the person running it, on their own machine
     assert len([x for x in taskstate.unmet(t) if "browser" in x]) == 2 and any("UX review" in x for x in taskstate.unmet(t))
     assert taskstate.phase(t)[0] == "verify-ui"
-    t["criteria_checks"] = {"1": {"result": "pass"}, "2": {"result": "fail"}}
+    stack = "https://localhost:44340"           # a UI pass is recorded only against the local stack (criteria-check refuses another env)
+    t["criteria_checks"] = {"1": {"result": "pass", "env": stack}, "2": {"result": "fail", "env": stack}}
     assert any("criterion 2 is fail" in x for x in taskstate.unmet(t))
-    t["criteria_checks"]["2"] = {"result": "pass"}
+    t["criteria_checks"]["2"] = {"result": "pass", "env": stack}
     assert taskstate.phase(t)[0] == "ux-review"
     t["ux_review"] = {"verdict": "pass"}
     assert any("blast-radius" in x for x in taskstate.unmet(t))
     t["blast_radius"] = {"file": "b.md", "level": 4}
     assert taskstate.unmet(t) == []
+
+
+def test_a_ui_item_nobody_can_sign_in_for_ends_built_not_verified_without_a_ux_review():
+    # W10 of the epic of 2026-11-24: the person left browser testing for now; the specs passed, the browser criterion could not run, and the old
+    # rule still asked for a UX review in a browser, so the run stopped as access-unrecoverable instead of finishing the epic
+    t = _ok_task()
+    t["verify"] = "ui"
+    t["surfaces"] = "s.json"
+    t["plan_review"] = {"verdict": "pass"}
+    t["blast_radius"] = {"file": "b.md", "level": 4}
+    t["criteria"]["text"] = "AC1: the card renders\nAC2: nothing changes for existing users"
+    missing = [x for x in taskstate.unmet(t) if "criterion 2" in x]
+    assert missing and "needs-person-sign-in" in missing[0]          # the message says how to record it instead of stopping
+    t["criteria_checks"] = {"1": {"result": "pass", "env": "unit-test", "evidence": "spec output"},
+                            "2": {"result": "unverified", "evidence": "needs-person-sign-in: nobody is signed in on https://localhost:44340"}}
+    assert taskstate.unmet(t) == []                                    # no UX review asked for: no browser could run
+    t["criteria_checks"]["1"] = {"result": "pass", "env": "https://localhost:44340"}
+    assert any("UX review" in x for x in taskstate.unmet(t))          # a browser did run: the UX review is due
 
 
 def test_criteria_items_parsing():
@@ -477,7 +496,7 @@ def test_phase_walks_the_levels_with_the_right_trigger():
     step(criteria={"text": "x", "approved_by": "Pat"})
     step(repro_test="t.py")
     step(gates={"unit": {"exit": 0}})
-    step(criteria_checks={"1": {"result": "pass"}})
+    step(criteria_checks={"1": {"result": "pass", "env": "http://localhost:4200"}})
     step(ux_review={"verdict": "pass"})
     step(blast_radius={"file": "b.md", "level": 4})
     step(review={"verdict": "pass"})

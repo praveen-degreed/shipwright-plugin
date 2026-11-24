@@ -244,6 +244,23 @@ def worktree_activity(patterns) -> tuple:
     return tuple(out)
 
 
+def items_left(home: Path) -> list:
+    """Breakdown items not done when the run ended. A run that ends its turn with items left is kept like a stalled one: the epic of
+    2026-11-24 ended at W10 (a done rule it could not meet) and the cleanup removed every worktree, so it could not be continued."""
+    left = []
+    for f in (home / "surfaces").glob("*.json"):
+        if f.name.endswith(".progress.json"):
+            continue
+        try:
+            items = [w.get("id") for w in json.loads(f.read_text()).get("work_items") or []]
+            prog = home / "surfaces" / (f.stem + ".progress.json")
+            done = set(json.loads(prog.read_text()).get("done") or []) if prog.is_file() else set()
+        except (OSError, ValueError):
+            continue
+        left += [i for i in items if i and i not in done]
+    return left
+
+
 def waiting_batch(home: Path) -> dict:
     """The question round a run left open for the person, or {}."""
     for f in sorted((home / "questions").glob("*.json")):
@@ -450,13 +467,16 @@ def drive(run_dir, cmd, start, env, home, case, name, version, model, stop_after
     progress_made = any(progress(home)[:3])
     if stopped.startswith("stalled") or (not progress_made and not s.get("pr")):
         print(stall_report(run_dir, home, stopped or "the run ended with no progress"))
-    if stopped.startswith("stalled") and progress_made and s.get("session_id"):
-        # keep the home and the worktrees: a stall can be the harness's own misjudgement, and a cleaned run loses hours of work (the rerun
+    left = items_left(home)
+    if s.get("session_id") and progress_made and (stopped.startswith("stalled") or left):
+        # keep the home and the worktrees when it stalled or ended with items left: a stall can be the harness's own misjudgement, a stop can be a
+        # rule to fix, and a cleaned run loses hours of work (the rerun
         # of 2026-11-23 lost W9's uncommitted review fixes after 8.7 hours). The person decides: --continue it, or --clean it
         s["resumable"] = True
+        s["items_left"] = left
         (run_dir / "summary.json").write_text(json.dumps(s, indent=1))
-        print("kept for the person: the home and worktrees are untouched. Continue the same session:\n"
-              "python3 bench/run.py --resume %s --continue\nor remove it: python3 bench/run.py --clean" % run_dir)
+        print("kept for the person (%s): the home and worktrees are untouched. Continue the same session:\n"
+              "python3 bench/run.py --resume %s --continue\nor remove it: python3 bench/run.py --clean" % (stopped or "items left: " + ", ".join(left), run_dir))
         return 0
     s["cleaned"] = clean(keys_of(case), save_to=run_dir)        # the run's diff is kept in run_dir; PRs it opened are left for the person
     (run_dir / "summary.json").write_text(json.dumps(s, indent=1))
@@ -484,9 +504,9 @@ def resume(run_dir: Path, answers_file: str, max_minutes: float, stall_minutes: 
               "Nobody answered your questions: this run is now unattended. `shipwright ask close %s` takes each stated default; list them in the "
               "final report, and carry on to the end." % s["waiting_for_answers"])
     if cont:
-        prompt = ("The harness stopped you on a stall rule that misjudged your progress; nothing you did caused it. Your worktrees and records are as "
-                  "you left them. Carry on exactly where you stopped (`shipwright surface show` and `git status` in the current item's worktree tell "
-                  "you where), and on to the end.")
+        prompt = ("Your run stopped before every item was done: the harness misjudged a stall, or a rule you could not meet has been fixed in the "
+                  "plugin since. Your worktrees and records are as you left them. Carry on exactly where you stopped (`shipwright surface show` and "
+                  "`git status` in the current item's worktree tell you where), and on to the end.")
     case = cases()[meta["case"]]
     plugin, model, home, start = meta["plugin"], meta["model"], Path(meta["home"]), Path(meta["start_dir"])
     env = dict(os.environ, **meta.get("env", {}), PATH=path_for(plugin))

@@ -479,7 +479,8 @@ def ui_unmet(t: dict) -> list:
     for n, item in enumerate(items, 1):
         c = checks.get(str(n))
         if not c:
-            out.append("criterion %d has not been verified %s: %s (shipwright task criteria-check --ac %d ...)" % (n, how, item[:70], n))
+            out.append("criterion %d has not been verified %s: %s (shipwright task criteria-check --ac %d ...; when no browser can sign in on the "
+                       "stack, record it --result unverified with \"needs-person-sign-in: what you tried\": that is not a stop)" % (n, how, item[:70], n))
         elif c.get("result") == "unverified" and unverified_ok(c.get("evidence") or ""):
             continue                  # a check the local stack truly cannot do, with an allowed reason: listed as not verified in the PR, not a block
         elif c.get("result") == "unverified":
@@ -490,7 +491,13 @@ def ui_unmet(t: dict) -> list:
             continue                  # a criterion proved by a unit test that runs the real code, when no live request is possible: allowed, and the PR says "unit tests only"
         elif mode in ("api", "full-stack") and not re.match(r"(https?://)?(localhost|127\.0\.0\.1|local)\b", (c.get("env") or "").lower()):
             out.append("criterion %d passed on %r, not on the local stack: a local label alone is not evidence, record the check with the request made against the local stack (or, for logic a unit test runs for real, `--env unit-test` with the test output as evidence)" % (n, (c.get("env") or "")[:40]))
-    no_browser = mode in ("ui", "full-stack") and bool(checks) and all((c or {}).get("result") == "unverified" for c in checks.values())
+    # no browser ran: no criterion passed against the local stack. Unit-test passes do not count as a browser, so a UI item whose criteria passed by
+    # specs and whose browser check is unverified for an allowed reason needs no UX review in a browser nobody can open (W10 of the epic of
+    # 2026-11-24 stopped as "access-unrecoverable" after the person said to leave browser testing: its specs passed, so the old test, "every
+    # criterion unverified", failed and the UX review was still asked for)
+    no_browser = mode in ("ui", "full-stack") and bool(checks) and not any(
+        (c or {}).get("result") == "pass" and re.match(r"(https?://)?(localhost|127\.0\.0\.1|\[::1\])\b", (c.get("env") or "").lower())
+        for c in checks.values())
     if mode in ("ui", "full-stack") and not no_browser and t.get("figma") and not (t.get("design_check") or {}).get("file"):
         out.append("the ticket has a Figma design, and the match has not been verified (figma-verify, then shipwright task design-check)")
     if mode in ("ui", "full-stack") and not no_browser and bug_checklist(t) is None and (t.get("ux_review") or {}).get("verdict") not in ("pass", "findings_addressed"):

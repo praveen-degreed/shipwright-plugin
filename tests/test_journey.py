@@ -182,6 +182,19 @@ def test_code_changing_in_the_runs_worktree_is_progress(tmp_path, monkeypatch):
     assert bench.progress(home, ["PD-1"]) == bench.progress(home)   # another case's worktrees are not this run's
 
 
+def test_the_bench_knows_which_breakdown_items_are_left(tmp_path, monkeypatch):
+    # the epic of 2026-11-24 ended its turn at W10 with W11 not started, and the cleanup removed the worktrees: a run with items left is kept
+    bench = _bench(monkeypatch, tmp_path)
+    home = tmp_path / "home"
+    (home / "surfaces").mkdir(parents=True)
+    (home / "surfaces" / "NEW-2.json").write_text(json.dumps({"work_items": [{"id": "W1"}, {"id": "W10"}, {"id": "W11"}]}))
+    assert bench.items_left(home) == ["W1", "W10", "W11"]
+    (home / "surfaces" / "NEW-2.progress.json").write_text(json.dumps({"done": ["W1"], "items": {"W1": {}, "W10": {}}}))
+    assert bench.items_left(home) == ["W10", "W11"]
+    (home / "surfaces" / "NEW-2.progress.json").write_text(json.dumps({"done": ["W1", "W10", "W11"]}))
+    assert bench.items_left(home) == []
+
+
 def test_a_stalled_run_writes_where_it_stopped_and_why(tmp_path, monkeypatch):
     bench = _bench(monkeypatch, tmp_path)
     home, run_dir = tmp_path / "home", tmp_path / "run"
