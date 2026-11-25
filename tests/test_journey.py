@@ -195,6 +195,21 @@ def test_the_bench_knows_which_breakdown_items_are_left(tmp_path, monkeypatch):
     assert bench.items_left(home) == []
 
 
+def test_the_bench_sees_a_session_stuck_on_a_model_api_error(tmp_path, monkeypatch):
+    # the continued epic of 2026-11-25 printed a model API error and waited 45 minutes for the stall rule
+    bench = _bench(monkeypatch, tmp_path)
+    stream = tmp_path / "stream-3.jsonl"
+
+    def say(text):
+        return json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+    stream.write_text("\n".join([say("Now the gates."), say("API Error: could not load the Azure login for the model")]) + "\n")
+    assert bench.api_error(stream).startswith("API Error: could not load")
+    with stream.open("a") as f:
+        f.write(say("Retrying: the gates pass.") + "\n")
+    assert bench.api_error(stream) == ""
+    assert bench.api_error(tmp_path / "missing.jsonl") == ""
+
+
 def test_a_stalled_run_writes_where_it_stopped_and_why(tmp_path, monkeypatch):
     bench = _bench(monkeypatch, tmp_path)
     home, run_dir = tmp_path / "home", tmp_path / "run"

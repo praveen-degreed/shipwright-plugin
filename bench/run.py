@@ -225,6 +225,29 @@ def progress(home: Path, patterns=None) -> tuple:
     return closed, started, done, tuple(batches), passed, steps, worktree_activity(patterns)
 
 
+def api_error(stream: Path) -> str:
+    """The model API error a session is stuck on, or ''. The continued epic of 2026-11-25 printed an "API Error" about loading the Azure
+    login for the model and then waited 45 minutes for the stall rule, though the error had cleared within minutes."""
+    try:
+        with open(stream, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 20000))
+            tail = f.read().decode("utf-8", "replace").splitlines()[1:]
+    except OSError:
+        return ""
+    for line in reversed(tail):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("type") == "assistant":
+            for c in e.get("message", {}).get("content", []):
+                if c.get("type") == "text":
+                    return c["text"].strip() if c["text"].strip().startswith("API Error") else ""
+            return ""
+    return ""
+
+
 def worktree_activity(patterns) -> tuple:
     """The run's code moving: each of its worktrees' commit and the newest change to a file it changed. Edits, test runs that rewrite files
     and commits are progress even while no gate or helper has finished (W9 of the 2026-11-23 rerun: 26 files changed in review fixes)."""
@@ -435,6 +458,8 @@ def drive(run_dir, cmd, start, env, home, case, name, version, model, stop_after
                 why = "time limit of %s minutes: stopped by the harness" % max_minutes
             elif stall_minutes and time.time() - last_move > stall_minutes * 60:
                 why = "stalled: no progress for %s minutes (no item closed, no breakdown item started or done, no question round moved, no gate newly passed, no review or helper finished)" % stall_minutes
+            elif api_error(stream) and time.time() - stream.stat().st_mtime > 300:
+                why = "api-error: %s (the session stopped on a model API error; the harness continues it)" % api_error(stream)[:160]
             elif stop_after and reached(home, stop_after):
                 why = "item %d closed or blocked: stopped by the harness (the run was told nothing)" % stop_after
             if why:
@@ -468,7 +493,7 @@ def drive(run_dir, cmd, start, env, home, case, name, version, model, stop_after
     if stopped.startswith("stalled") or (not progress_made and not s.get("pr")):
         print(stall_report(run_dir, home, stopped or "the run ended with no progress"))
     left = items_left(home)
-    if s.get("session_id") and progress_made and (stopped.startswith("stalled") or left):
+    if s.get("session_id") and progress_made and (stopped.startswith(("stalled", "api-error")) or left):
         # keep the home and the worktrees when it stalled or ended with items left: a stall can be the harness's own misjudgement, a stop can be a
         # rule to fix, and a cleaned run loses hours of work (the rerun
         # of 2026-11-23 lost W9's uncommitted review fixes after 8.7 hours). The person decides: --continue it, or --clean it
@@ -489,7 +514,7 @@ def drive(run_dir, cmd, start, env, home, case, name, version, model, stop_after
     return 0
 
 
-def resume(run_dir: Path, answers_file: str, max_minutes: float, stall_minutes: float) -> int:
+def resume(run_dir: Path, answers_file: str, max_minutes: float, stall_minutes: float, attempt: int = 0) -> int:
     """Phase 2: the person's answers go to the same session, in their words, and the run goes on to the end."""
     meta = json.loads((run_dir / "meta.json").read_text())
     s = json.loads((run_dir / "summary.json").read_text())
@@ -518,7 +543,13 @@ def resume(run_dir: Path, answers_file: str, max_minutes: float, stall_minutes: 
            "--settings", json.dumps({"enabledPlugins": plugins_off()}),
            "--permission-mode", "dontAsk", "--allowedTools", TOOLS, "--output-format", "stream-json", "--verbose"]
     phase = str(next(n for n in range(2, 99) if not (run_dir / ("stream-%d.jsonl" % n)).exists()))   # a continue after phase 2 is phase 3
-    return drive(run_dir, cmd, start, env, home, case, meta["case"], meta["version"], model, 0, max_minutes, stall_minutes, phase=phase)
+    rc = drive(run_dir, cmd, start, env, home, case, meta["case"], meta["version"], model, 0, max_minutes, stall_minutes, phase=phase)
+    after = json.loads((run_dir / "summary.json").read_text())
+    if str(after.get("stopped", "")).startswith("api-error") and after.get("resumable") and attempt < 3:
+        print("model API error: continuing the same session in 2 minutes (attempt %d of 3)" % (attempt + 1))
+        time.sleep(120)
+        return resume(run_dir, "--continue", max_minutes, stall_minutes, attempt + 1)
+    return rc
 
 
 if __name__ == "__main__":
