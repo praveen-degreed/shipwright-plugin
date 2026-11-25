@@ -30,4 +30,4 @@ The flow is written once, in `plugins/shipwright/skills/ship/SKILL.md`:
 - **Breakdown** (an epic, or a story or task split into items): surface map with per-repo items and `pr_strategy` -> plan-reviewer -> `surface review` -> the question round -> one item at a time (`surface next`, build, verify on the stack with every repo's newest finished branch, `surface done`) -> the whole-ticket check (`surface verify`).
 
 ## Not built or not proven
-The one-question-round flow and the breakdown items are covered by the suite and the bench (`bench/RUNLOG.md`), not yet by runs on many real tickets. Not built: parallel delivery of items, creating Jira child tickets for an epic. Whether Claude follows the skill text is measured by the behaviour evals in `evals/` and the bench, not by the suite.
+The one-question-round flow and the breakdown items are covered by the suite and the bench (`bench/LEARNINGS.md`), not yet by runs on many real tickets. Not built: parallel delivery of items, creating Jira child tickets for an epic. Whether Claude follows the skill text is measured by the behaviour evals in `evals/` and the bench, not by the suite.
