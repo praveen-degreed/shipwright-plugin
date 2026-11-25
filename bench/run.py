@@ -2,7 +2,7 @@
 """Benchmark harness: run Shipwright on one real case, completely fresh, and record what it did. Stdlib only.
 
     python3 bench/run.py CASE --plugin-dir PATH [--label NAME] [--model ID] [--stop-after N] [--max-minutes N] [--stall-minutes N] [--local-only] [--unattended] [--dry-run]
-    python3 bench/run.py --resume RUN_DIR --answers FILE|--defaults [--max-minutes N] [--stall-minutes N]
+    python3 bench/run.py --resume RUN_DIR --answers FILE|--defaults|--continue [--max-minutes N] [--stall-minutes N]
     python3 bench/run.py --list
 
 Two phases, like a person at the keyboard: the run reads the ticket and every repo, opens its one question round (`shipwright ask open`) and
@@ -51,8 +51,7 @@ def preflight(case: dict) -> list:
     for c in CLONES:
         r = subprocess.run(["git", "-C", str(REPOS / c), "branch", "--list", "shipwright/NEW-*"], capture_output=True, text=True)
         leftovers += ["%s branch %s" % (c, b) for b in r.stdout.split() if b not in ("*", "+")]
-        r = subprocess.run(["git", "-C", str(REPOS / c), "ls-remote", "--heads", "origin", "shipwright/NEW-*"], capture_output=True, text=True, timeout=60)
-        leftovers += ["%s pushed branch %s (a person deletes it on GitHub)" % (c, l.split("refs/heads/")[-1]) for l in r.stdout.splitlines() if l.strip()]
+        # a pushed NEW-n branch (draft PRs a person keeps, 2026-11-23) no longer blocks: a pasted run's key skips every NEW-n a branch holds
     if leftovers:
         errs.append("leftovers from an earlier pasted run: %s (`python3 bench/run.py --clean` removes them)" % ", ".join(leftovers))
     if key:
@@ -185,7 +184,7 @@ def reached(home: Path, n: int) -> bool:
     return False
 
 
-def progress(home: Path) -> tuple:
+def progress(home: Path, patterns=None) -> tuple:
     """What a run has moved so far: checklist items closed, breakdown items started and done, question rounds and their state."""
     closed = done = started = 0
     for f in (home / "tasks").glob("*/checklist.json"):
@@ -207,7 +206,82 @@ def progress(home: Path) -> tuple:
             batches.append((f.stem, b.get("status"), sum(1 for q in b.get("questions") or [] if q.get("status") != "open")))
         except (OSError, ValueError):
             pass
-    return closed, started, done, tuple(batches)
+    # the work inside one item moves too: the epic run of 2026-11-23 was stopped 45 minutes into W1 a minute after its gates passed and its
+    # reviewer finished, because only items started and done counted. A gate run that passes, a review recorded and a helper that finished
+    # are progress; a gate failing again and again is not. Every passing run counts: the gates of all items carry the epic's key and no item,
+    # so counting each gate once (the first fix) stopped counting after the first item (the rerun of the same day, stalled in W9)
+    passed, steps = 0, 0
+    for f in (home / "telemetry").glob("events-*.jsonl"):
+        try:
+            for line in f.read_text().splitlines():
+                e = json.loads(line)
+                kind = e.get("event") or e.get("type")
+                if kind == "gate_result" and e.get("pass"):
+                    passed += 1
+                elif kind in ("review_run", "subagent_end", "criteria_check"):
+                    steps += 1
+        except (OSError, ValueError):
+            pass
+    return closed, started, done, tuple(batches), passed, steps, worktree_activity(patterns)
+
+
+def api_error(stream: Path) -> str:
+    """The model API error a session is stuck on, or ''. The continued epic of 2026-11-25 printed an "API Error" about loading the Azure
+    login for the model and then waited 45 minutes for the stall rule, though the error had cleared within minutes."""
+    try:
+        with open(stream, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 20000))
+            tail = f.read().decode("utf-8", "replace").splitlines()[1:]
+    except OSError:
+        return ""
+    for line in reversed(tail):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("type") == "assistant":
+            for c in e.get("message", {}).get("content", []):
+                if c.get("type") == "text":
+                    return c["text"].strip() if c["text"].strip().startswith("API Error") else ""
+            return ""
+    return ""
+
+
+def worktree_activity(patterns) -> tuple:
+    """The run's code moving: each of its worktrees' commit and the newest change to a file it changed. Edits, test runs that rewrite files
+    and commits are progress even while no gate or helper has finished (W9 of the 2026-11-23 rerun: 26 files changed in review fixes)."""
+    out = []
+    for pat in patterns or []:
+        for wt in sorted((REPOS / "worktrees").glob("%s-*" % pat)):
+            head = subprocess.run(["git", "-C", str(wt), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            st = subprocess.run(["git", "-C", str(wt), "status", "--porcelain", "-uall"], capture_output=True, text=True).stdout
+            newest = 0.0
+            for line in st.splitlines():
+                f = wt / line[3:].split(" -> ")[-1].strip('"')
+                try:
+                    newest = max(newest, f.stat().st_mtime)
+                except OSError:
+                    pass
+            out.append((wt.name, head, int(newest)))
+    return tuple(out)
+
+
+def items_left(home: Path) -> list:
+    """Breakdown items not done when the run ended. A run that ends its turn with items left is kept like a stalled one: the epic of
+    2026-11-24 ended at W10 (a done rule it could not meet) and the cleanup removed every worktree, so it could not be continued."""
+    left = []
+    for f in (home / "surfaces").glob("*.json"):
+        if f.name.endswith(".progress.json"):
+            continue
+        try:
+            items = [w.get("id") for w in json.loads(f.read_text()).get("work_items") or []]
+            prog = home / "surfaces" / (f.stem + ".progress.json")
+            done = set(json.loads(prog.read_text()).get("done") or []) if prog.is_file() else set()
+        except (OSError, ValueError):
+            continue
+        left += [i for i in items if i and i not in done]
+    return left
 
 
 def waiting_batch(home: Path) -> dict:
@@ -232,7 +306,7 @@ def stall_report(run_dir: Path, home: Path, why: str) -> str:
             pass
     rows.sort(key=lambda r: r.get("ts", ""))
     lines = ["# Stall report: %s" % run_dir.name, "", why, "",
-             "progress (checklist items closed, breakdown items started, done, question rounds): %s" % (progress(home),), "", "## Last steps"]
+             "progress (checklist items closed, breakdown items started, done, question rounds, gates newly passed, reviews and helpers finished): %s" % (progress(home),), "", "## Last steps"]
     lines += ["- %s %s %s" % (r.get("ts"), r.get("event"), {k: v for k, v in r.items() if k not in ("ts", "event", "session")})
               for r in [r for r in rows if r.get("event") not in ("usage_mark", "hint")][-12:]]
     for title, ev in (("Refused evidence", "evidence_rejected"), ("Guard denials", "guard_denied"), ("Stop holds", "stop_blocked")):
@@ -314,7 +388,7 @@ def main(a: list) -> int:
         print("\n".join(clean(["NEW-*"])) or "nothing to clean")
         return 0
     if "--resume" in a:
-        return resume(Path(arg("--resume")), "" if "--defaults" in a else arg("--answers"), float(arg("--max-minutes", "0") or 0), float(arg("--stall-minutes", "45") or 45))
+        return resume(Path(arg("--resume")), "--continue" if "--continue" in a else "" if "--defaults" in a else arg("--answers"), float(arg("--max-minutes", "0") or 0), float(arg("--stall-minutes", "45") or 45))
     if "--list" in a or not a:
         for k, c in allc.items():
             print("%-18s %-5s %s  expect %s" % (k, c["input"], c.get("key") or c.get("file"), c["expect"]))
@@ -370,20 +444,22 @@ def drive(run_dir, cmd, start, env, home, case, name, version, model, stop_after
     """Run one phase of a case and record it. The home is kept while a question round waits for the person (phase 2 resumes there)."""
     began = time.time()
     stopped = ""
-    last_move, seen = time.time(), progress(home)
+    last_move, seen = time.time(), progress(home, keys_of(case))
     stream = run_dir / ("stream.jsonl" if phase == "1" else "stream-%s.jsonl" % phase)
     with open(stream, "w") as out, open(run_dir / "stderr.log", "a") as err:
         proc = subprocess.Popen(cmd, cwd=str(start), env=env, stdout=out, stderr=err, start_new_session=True)
         while proc.poll() is None:
             time.sleep(10)
-            now = progress(home)
+            now = progress(home, keys_of(case))
             if now != seen:
                 seen, last_move = now, time.time()
             why = ""
             if max_minutes and time.time() - began > max_minutes * 60:
                 why = "time limit of %s minutes: stopped by the harness" % max_minutes
             elif stall_minutes and time.time() - last_move > stall_minutes * 60:
-                why = "stalled: no progress for %s minutes (no item closed, no breakdown item started or done, no question round moved)" % stall_minutes
+                why = "stalled: no progress for %s minutes (no item closed, no breakdown item started or done, no question round moved, no gate newly passed, no review or helper finished)" % stall_minutes
+            elif api_error(stream) and time.time() - stream.stat().st_mtime > 300:
+                why = "api-error: %s (the session stopped on a model API error; the harness continues it)" % api_error(stream)[:160]
             elif stop_after and reached(home, stop_after):
                 why = "item %d closed or blocked: stopped by the harness (the run was told nothing)" % stop_after
             if why:
@@ -416,6 +492,17 @@ def drive(run_dir, cmd, start, env, home, case, name, version, model, stop_after
     progress_made = any(progress(home)[:3])
     if stopped.startswith("stalled") or (not progress_made and not s.get("pr")):
         print(stall_report(run_dir, home, stopped or "the run ended with no progress"))
+    left = items_left(home)
+    if s.get("session_id") and progress_made and (stopped.startswith(("stalled", "api-error")) or left):
+        # keep the home and the worktrees when it stalled or ended with items left: a stall can be the harness's own misjudgement, a stop can be a
+        # rule to fix, and a cleaned run loses hours of work (the rerun
+        # of 2026-11-23 lost W9's uncommitted review fixes after 8.7 hours). The person decides: --continue it, or --clean it
+        s["resumable"] = True
+        s["items_left"] = left
+        (run_dir / "summary.json").write_text(json.dumps(s, indent=1))
+        print("kept for the person (%s): the home and worktrees are untouched. Continue the same session:\n"
+              "python3 bench/run.py --resume %s --continue\nor remove it: python3 bench/run.py --clean" % (stopped or "items left: " + ", ".join(left), run_dir))
+        return 0
     s["cleaned"] = clean(keys_of(case), save_to=run_dir)        # the run's diff is kept in run_dir; PRs it opened are left for the person
     (run_dir / "summary.json").write_text(json.dumps(s, indent=1))
     shutil.rmtree(home, ignore_errors=True)
@@ -427,30 +514,42 @@ def drive(run_dir, cmd, start, env, home, case, name, version, model, stop_after
     return 0
 
 
-def resume(run_dir: Path, answers_file: str, max_minutes: float, stall_minutes: float) -> int:
+def resume(run_dir: Path, answers_file: str, max_minutes: float, stall_minutes: float, attempt: int = 0) -> int:
     """Phase 2: the person's answers go to the same session, in their words, and the run goes on to the end."""
     meta = json.loads((run_dir / "meta.json").read_text())
     s = json.loads((run_dir / "summary.json").read_text())
-    if not s.get("waiting_for_answers") or not s.get("session_id"):
-        print("%s is not waiting for answers" % run_dir, file=sys.stderr)
+    cont = answers_file == "--continue"
+    if not s.get("session_id") or not (s.get("waiting_for_answers") or (cont and s.get("resumable"))):
+        print("%s is not waiting for answers or kept after a stall" % run_dir, file=sys.stderr)
         return 1
-    answers = json.loads(Path(answers_file).read_text()) if answers_file else {}
+    answers = json.loads(Path(answers_file).read_text()) if answers_file and not cont else {}
     words = "\n".join("%s: %s" % (n, text) for n, text in sorted(answers.items(), key=lambda kv: int(kv[0])))
     prompt = ("The person's answers to your questions, in their words:\n%s\n\nRecord each with `shipwright ask answer %s N --text ...`, close the "
-              "round, and carry on to the end." % (words, s["waiting_for_answers"])) if answers else (
+              "round, and carry on to the end." % (words, s.get("waiting_for_answers"))) if answers else (
               "Nobody answered your questions: this run is now unattended. `shipwright ask close %s` takes each stated default; list them in the "
-              "final report, and carry on to the end." % s["waiting_for_answers"])
+              "final report, and carry on to the end." % s.get("waiting_for_answers"))
+    if cont:
+        prompt = ("Your run stopped before every item was done: the harness misjudged a stall, or a rule you could not meet has been fixed in the "
+                  "plugin since. Your worktrees and records are as you left them. Carry on exactly where you stopped (`shipwright surface show` and "
+                  "`git status` in the current item's worktree tell you where), and on to the end.")
     case = cases()[meta["case"]]
     plugin, model, home, start = meta["plugin"], meta["model"], Path(meta["home"]), Path(meta["start_dir"])
     env = dict(os.environ, **meta.get("env", {}), PATH=path_for(plugin))
     env.pop("SHIPWRIGHT_TASK_ANYWHERE", None)
-    if not answers:
+    if not answers and not cont:
         env["SHIPWRIGHT_UNATTENDED"] = "1"                       # --defaults: the round closes on the stated defaults
     (run_dir / "answers.json").write_text(json.dumps(answers, indent=1))
     cmd = ["caffeinate", "-i", "claude", "-p", prompt, "--resume", s["session_id"], "--model", model, "--plugin-dir", plugin,
            "--settings", json.dumps({"enabledPlugins": plugins_off()}),
            "--permission-mode", "dontAsk", "--allowedTools", TOOLS, "--output-format", "stream-json", "--verbose"]
-    return drive(run_dir, cmd, start, env, home, case, meta["case"], meta["version"], model, 0, max_minutes, stall_minutes, phase="2")
+    phase = str(next(n for n in range(2, 99) if not (run_dir / ("stream-%d.jsonl" % n)).exists()))   # a continue after phase 2 is phase 3
+    rc = drive(run_dir, cmd, start, env, home, case, meta["case"], meta["version"], model, 0, max_minutes, stall_minutes, phase=phase)
+    after = json.loads((run_dir / "summary.json").read_text())
+    if str(after.get("stopped", "")).startswith("api-error") and after.get("resumable") and attempt < 3:
+        print("model API error: continuing the same session in 2 minutes (attempt %d of 3)" % (attempt + 1))
+        time.sleep(120)
+        return resume(run_dir, "--continue", max_minutes, stall_minutes, attempt + 1)
+    return rc
 
 
 if __name__ == "__main__":

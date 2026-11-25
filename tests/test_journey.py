@@ -51,6 +51,20 @@ def test_a_stacked_item_is_cut_from_the_previous_items_branch_and_measured_again
         assert "not a branch" in str(e)
 
 
+def test_what_crosses_a_repo_boundary_has_a_producer():
+    # the epic of 2026-11-24: the frontend's confirmation card calls a .NET confirm-write route no item built; found only in the final report
+    items = [{"id": "W1", "repo": "Degreed"}, {"id": "W3", "repo": "cb", "depends_on": ["W1"]}, {"id": "W10", "repo": "fe", "depends_on": ["W3"]}]
+    assert any("contracts missing" in p for p in checks.lint_contracts({}, {}, items))
+    assert checks.lint_contracts({}, {}, [{"id": "W1", "repo": "cb"}, {"id": "W2", "repo": "cb"}]) == []     # one repo: nothing crosses
+    gap = {"contracts": [{"name": "POST /api/maestro/confirm-write", "kind": "route", "consumers": ["W10"]}]}
+    assert any("no producer" in p for p in checks.lint_contracts(gap, {}, items))
+    built = {"contracts": [{"name": "X-Maestro-Mcp-Token", "kind": "header", "producer": "W1", "consumers": ["W3", "W10"]}]}
+    assert checks.lint_contracts(built, {}, items) == []                      # W10 needs W1 through W3
+    loose = {"contracts": [{"name": "tool_call event", "kind": "event", "producer": "W10", "consumers": ["W3"]}]}
+    assert any("does not depend on W10" in p for p in checks.lint_contracts(loose, {}, items))
+    assert any("consumers must be" in p for p in checks.lint_contracts({"contracts": [{"name": "e", "kind": "event", "producer": "W1", "consumers": ["W9"]}]}, {}, items))
+
+
 def test_the_plan_chooses_stacked_or_whole_per_repo():
     doc = {"work_items": [{"id": "W%d" % i, "repo": "cb"} for i in range(3)] + [{"id": "F1", "repo": "fe"}]}
     assert journey.pr_strategy(doc, "cb") == "stacked" and journey.pr_strategy(doc, "fe") == "whole"
@@ -124,12 +138,90 @@ def _bench(monkeypatch, tmp_path):
 def test_the_bench_sees_progress_and_a_waiting_question_round(tmp_path, monkeypatch):
     bench = _bench(monkeypatch, tmp_path)
     home = tmp_path / "home"
-    assert bench.progress(home) == (0, 0, 0, ())
+    assert bench.progress(home) == (0, 0, 0, (), 0, 0, ())
     (home / "surfaces").mkdir(parents=True)
     (home / "surfaces" / "PD-9.progress.json").write_text(json.dumps({"done": ["W1"], "items": {"W1": {}, "W2": {}}}))
     (home / "questions").mkdir()
     (home / "questions" / "PD-9.json").write_text(json.dumps({"key": "PD-9", "status": "open", "questions": [{"n": 1, "question": "q", "status": "open"}]}))
     assert bench.progress(home)[:3] == (0, 2, 1) and bench.waiting_batch(home)["key"] == "PD-9"
+
+
+def test_work_inside_an_item_is_progress_but_a_gate_failing_again_is_not(tmp_path, monkeypatch):
+    # the epic run of 2026-11-23 was stopped 45 minutes into W1, a minute after its gates passed and its reviewer finished
+    bench = _bench(monkeypatch, tmp_path)
+    home = tmp_path / "home"
+    (home / "telemetry").mkdir(parents=True)
+    log = home / "telemetry" / "events-2026-11.jsonl"
+
+    def add(*rows):
+        with log.open("a") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows))
+    add({"event": "gate_result", "key": "PD-9", "gate": "build", "pass": False})
+    before = bench.progress(home)
+    add({"event": "gate_result", "key": "PD-9", "gate": "build", "pass": False})
+    assert bench.progress(home) == before
+    add({"event": "gate_result", "key": "PD-9", "gate": "build", "pass": True})
+    after_gate = bench.progress(home)
+    assert after_gate != before
+    # the next item's gates carry the same epic key and gate names (the rerun of 2026-11-23 stalled in W9 when they stopped counting)
+    add({"event": "gate_result", "key": "PD-9", "gate": "build", "pass": True})
+    after_second = bench.progress(home)
+    assert after_second != after_gate
+    add({"event": "subagent_end", "type": "shipwright:independent-reviewer"})
+    assert bench.progress(home) != after_second
+
+
+def test_code_changing_in_the_runs_worktree_is_progress(tmp_path, monkeypatch):
+    # W9 of the 2026-11-23 rerun: 26 files changed in review fixes, no gate or helper finished for 45 minutes, and the bench stopped it
+    import os
+    import subprocess
+    bench = _bench(monkeypatch, tmp_path)
+    wt = tmp_path / "worktrees" / "NEW-1-W9-fe"
+    wt.mkdir(parents=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(wt)]
+    subprocess.run(git + ["init", "-q"], check=True)
+    (wt / "a.ts").write_text("a")
+    subprocess.run(git + ["add", "."], check=True)
+    subprocess.run(git + ["commit", "-qm", "a"], check=True)
+    home = tmp_path / "home"
+    before = bench.progress(home, ["NEW-*"])
+    assert before[-1] and before[-1][0][0] == "NEW-1-W9-fe"
+    (wt / "a.ts").write_text("b")
+    os.utime(wt / "a.ts", (2000000000, 2000000000))
+    edited = bench.progress(home, ["NEW-*"])
+    assert edited != before
+    assert bench.progress(home, ["NEW-*"]) == edited          # nothing moved since: no progress
+    subprocess.run(git + ["commit", "-qam", "b"], check=True)
+    assert bench.progress(home, ["NEW-*"]) != edited
+    assert bench.progress(home, ["PD-1"]) == bench.progress(home)   # another case's worktrees are not this run's
+
+
+def test_the_bench_knows_which_breakdown_items_are_left(tmp_path, monkeypatch):
+    # the epic of 2026-11-24 ended its turn at W10 with W11 not started, and the cleanup removed the worktrees: a run with items left is kept
+    bench = _bench(monkeypatch, tmp_path)
+    home = tmp_path / "home"
+    (home / "surfaces").mkdir(parents=True)
+    (home / "surfaces" / "NEW-2.json").write_text(json.dumps({"work_items": [{"id": "W1"}, {"id": "W10"}, {"id": "W11"}]}))
+    assert bench.items_left(home) == ["W1", "W10", "W11"]
+    (home / "surfaces" / "NEW-2.progress.json").write_text(json.dumps({"done": ["W1"], "items": {"W1": {}, "W10": {}}}))
+    assert bench.items_left(home) == ["W10", "W11"]
+    (home / "surfaces" / "NEW-2.progress.json").write_text(json.dumps({"done": ["W1", "W10", "W11"]}))
+    assert bench.items_left(home) == []
+
+
+def test_the_bench_sees_a_session_stuck_on_a_model_api_error(tmp_path, monkeypatch):
+    # the continued epic of 2026-11-25 printed a model API error and waited 45 minutes for the stall rule
+    bench = _bench(monkeypatch, tmp_path)
+    stream = tmp_path / "stream-3.jsonl"
+
+    def say(text):
+        return json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+    stream.write_text("\n".join([say("Now the gates."), say("API Error: could not load the Azure login for the model")]) + "\n")
+    assert bench.api_error(stream).startswith("API Error: could not load")
+    with stream.open("a") as f:
+        f.write(say("Retrying: the gates pass.") + "\n")
+    assert bench.api_error(stream) == ""
+    assert bench.api_error(tmp_path / "missing.jsonl") == ""
 
 
 def test_a_stalled_run_writes_where_it_stopped_and_why(tmp_path, monkeypatch):

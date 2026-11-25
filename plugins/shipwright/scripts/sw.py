@@ -2571,10 +2571,24 @@ def split_globs(values: list) -> list:
     return [x for x in out if x]
 
 
-def next_local_key() -> str:
-    """NEW-n for a report pasted as text: one more than the highest NEW-n already used under $SHIPWRIGHT_HOME."""
+def next_local_key(run=None) -> str:
+    """NEW-n for a report pasted as text: one more than the highest NEW-n already used, under $SHIPWRIGHT_HOME and by a `shipwright/NEW-n`
+    branch in the repos (local or pushed). A fresh home started at NEW-1 again while the branches of an earlier pasted run were still pushed
+    with open draft PRs (2026-11-23): a new run would have pushed over the code under review."""
     used = [int(m.group(1)) for d in ("triage", "tasks", "investigations") for p in (home() / d).glob("*")
             for m in [re.match(r"^new-(\d+)$", p.name, re.IGNORECASE)] if m]
+    run = run or subprocess.run
+    base = Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
+    for clone in sorted(base.iterdir()) if base.is_dir() else []:
+        if not (clone / ".git").exists():
+            continue
+        for cmd in (["git", "-C", str(clone), "for-each-ref", "--format=%(refname)", "refs/heads/shipwright/", "refs/remotes/origin/shipwright/"],
+                    ["git", "-C", str(clone), "ls-remote", "--heads", "origin", "shipwright/NEW-*"]):
+            try:
+                out = run(cmd, capture_output=True, text=True, timeout=20).stdout
+            except (OSError, subprocess.SubprocessError):
+                continue
+            used += [int(m.group(1)) for m in re.finditer(r"shipwright/NEW-(\d+)", out or "", re.IGNORECASE)]
     return "NEW-%d" % (max(used, default=0) + 1)
 
 

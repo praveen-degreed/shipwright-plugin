@@ -22,6 +22,7 @@ Check, in this order, and open the code behind every claim:
 6. **Facts:** every file, symbol or behaviour the plan relies on exists as described (open it). Every "modify" file exists; every "create" does not.
 7. **Testability:** each acceptance criterion is a numbered, observable sentence a verifier could check in a browser or with a request.
 8. **Scope:** the plan's file list is complete and no larger than needed.
+9. **Contracts (a breakdown across repos):** for each item that calls another repo (a route a screen posts to, an event it listens for, a header or tool it reads), open the consumer's planned code path and find the producer: code on main (open it) or an earlier item the consumer depends on. A call with no producer is a blocking finding: name the missing item.
 
 Report findings ranked **blocking** (the implementer would have to guess or the plan is wrong) or **minor**, each with where, what, why and a suggested fix, with
 `file:line` for anything about the code. No finding without evidence. End with `VERDICT: pass` (no blocking) or `VERDICT: findings`. The chief sends blocking findings

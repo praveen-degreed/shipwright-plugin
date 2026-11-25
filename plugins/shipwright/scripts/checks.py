@@ -396,6 +396,49 @@ def lint_breakdown(r: dict, roots: dict, items: list, surfaces: list) -> list:
     return p
 
 
+def lint_contracts(r: dict, roots: dict, items: list) -> list:
+    """What crosses a repo boundary: every route, event, header or tool one item calls in another repo has a producer, either code on main (a
+    cite) or an earlier item the caller depends on. The epic of 2026-11-24 built eleven items and found only in its final report that the
+    frontend's confirmation card calls a .NET route no item built; the plan review never saw a list of what each side expects of the other."""
+    p = []
+    repos = {it.get("repo") for it in items if it.get("repo")}
+    contracts = r.get("contracts")
+    if contracts is None:
+        if len(repos) > 1:
+            p.append("contracts missing: the items span %s, so list what crosses between them, each {name, kind (route, event, header, tool), "
+                     "producer (the item that builds it, or a cite of where it exists on main), consumers (the items that call it)}" % ", ".join(sorted(repos)))
+        return p
+    by_id = {it.get("id"): it for it in items}
+
+    def needs(a, b, seen=None):
+        """a depends on b, directly or through others."""
+        seen = seen or set()
+        for d in (by_id.get(a) or {}).get("depends_on") or []:
+            if d == b or (d not in seen and needs(d, b, seen | {d})):
+                return True
+        return False
+
+    for i, c in enumerate(contracts if isinstance(contracts, list) else []):
+        w = "contract %d (%s)" % (i, c.get("name") or "no name")
+        if not c.get("name") or c.get("kind") not in ("route", "event", "header", "tool"):
+            p.append("%s: needs a name and a kind (route, event, header or tool)" % w)
+        consumers = c.get("consumers") or []
+        if not consumers or any(x not in by_id for x in consumers):
+            p.append("%s: consumers must be work item ids" % w)
+        prod = c.get("producer")
+        if isinstance(prod, dict):
+            p += _check_ref({"repo": prod.get("repo"), "path": prod.get("path", ""), "line": prod.get("line")}, roots, w + " producer")
+        elif prod in by_id:
+            for x in consumers:
+                if x in by_id and x != prod and not needs(x, prod):
+                    p.append("%s: %s calls it but does not depend on %s, which builds it" % (w, x, prod))
+        else:
+            p.append("%s: no producer: name the item that builds it, or cite where it exists on main; if nothing builds it, add the item" % w)
+    if not isinstance(contracts, list):
+        p.append("contracts must be a list")
+    return p
+
+
 def lint_surfaces(r: dict, roots: dict) -> list:
     """Ticket -> surfaces it changes, work items with dependencies, and open questions answered from code or handed to the human."""
     p = []
@@ -455,6 +498,7 @@ def lint_surfaces(r: dict, roots: dict) -> list:
     if any(cyc(i) for i in ids):
         p.append("work items have a dependency cycle")
     p += lint_breakdown(r, roots, items, surfaces)
+    p += lint_contracts(r, roots, items)
     for i, q in enumerate(r.get("open_questions") or []):
         w = "question %d" % i
         if not q.get("question"):
