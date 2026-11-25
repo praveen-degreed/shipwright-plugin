@@ -160,8 +160,8 @@ def readiness(key: str, run=None, probe=None, stacks=None, check=None, connect=N
                                     "pytest plugin: `%s/venv/bin/pip install <the plugin>`), then answer \"done\"." % (repo, gate, why, clone),
                         "default": "not fixed: the gate is listed as not verified (ENV) and the tests the change touches run by hand",
                         "evidence": why, "changes_fix": False})
-    # the epic run of 2026-11-23 changed prompts in two repos whose playbooks carry live-model evals, never asked for dev keys, measured no
-    # prompt change and tried twice to read a secrets file: keys the work will need are asked for up front, like the sign-in
+    # live-model evals need dev keys, and only the person can mark an env file as dev keys only: a repo of the work with evals and no marked
+    # file is asked about up front, like the sign-in. It covers missing keys only: a repo already marked is not asked about
     try:
         import profiles
         marked = profiles.dev_envs()

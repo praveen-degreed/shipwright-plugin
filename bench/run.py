@@ -47,8 +47,13 @@ def preflight(case: dict) -> list:
     """Why this case cannot start fresh, or []."""
     errs = []
     key = case.get("key", "")
-    # a NEW-n worktree or branch an earlier pasted run left (draft PRs a person keeps, 2026-11-23) no longer blocks: since 0.20.4 a pasted run's
-    # key skips every NEW-n a local or remote branch holds, so the new run is NEW-(n+1) and collides with nothing
+    leftovers = sorted(str(w) for w in (REPOS / "worktrees").glob("NEW-*"))     # a pasted case is NEW-1 in a fresh home: an old one would collide
+    for c in CLONES:
+        r = subprocess.run(["git", "-C", str(REPOS / c), "branch", "--list", "shipwright/NEW-*"], capture_output=True, text=True)
+        leftovers += ["%s branch %s" % (c, b) for b in r.stdout.split() if b not in ("*", "+")]
+        # a pushed NEW-n branch (draft PRs a person keeps, 2026-11-23) no longer blocks: a pasted run's key skips every NEW-n a branch holds
+    if leftovers:
+        errs.append("leftovers from an earlier pasted run: %s (`python3 bench/run.py --clean` removes them)" % ", ".join(leftovers))
     if key:
         wt = list((REPOS / "worktrees").glob("%s-*" % key))
         if wt:
