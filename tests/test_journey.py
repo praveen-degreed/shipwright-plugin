@@ -266,6 +266,22 @@ def test_the_question_round_asks_for_what_only_the_person_can_do(tmp_path, monke
                              check=lambda u: {"signed_in": True}) == []
 
 
+def test_the_question_round_asks_for_dev_keys_when_the_work_has_live_model_evals(tmp_path, monkeypatch):
+    import profiles
+    home = Path(sw.home())
+    (home / "surfaces").mkdir(parents=True, exist_ok=True)
+    (home / "surfaces" / "PD-79.json").write_text(json.dumps({"work_items": [{"id": "W1", "repo": "cb"}, {"id": "W2", "repo": "fe"}]}))
+    for r in ("cb", "fe"):
+        (tmp_path / r / ".git").mkdir(parents=True)
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(tmp_path))
+    monkeypatch.setattr(profiles, "dev_envs", lambda: {})
+    kw = dict(probe=lambda c, r: [], stacks=lambda k: [], evals=lambda r: r == "cb")
+    steps = journey.readiness("PD-79", **kw)
+    assert len(steps) == 1 and steps[0]["ref"] == "dev-keys:cb" and "profile dev-env --repo cb" in steps[0]["question"]
+    monkeypatch.setattr(profiles, "dev_envs", lambda: {"cb": {"file": ".env.dev"}})
+    assert journey.readiness("PD-79", **kw) == []
+
+
 def test_a_stack_that_needs_the_vpn_is_a_person_step():
     log = "[22:26:02 INF] Program - Configuring SpiceDB authorization services with endpoint http://10.66.37.200:50051\n" \
           "[06:13:23 INF] Factory - Configured gRPC channel for endpoint: http://10.66.37.200:50051 with resilience pipeline\n" \

@@ -37,7 +37,7 @@ First time on a machine: `/shipwright:setup`, or `shipwright doctor`. Needs Pyth
 
 ## Status
 
-Version 0.20.6: the one-question-round flow (see `CHANGELOG.md`). The tests and CI pass on Python 3.9 and 3.12. Benchmark runs on real tickets are logged in `bench/RUNLOG.md`.
+Version 0.20.7: the one-question-round flow (see `CHANGELOG.md`). The tests and CI pass on Python 3.9 and 3.12. Benchmark runs on real tickets are logged in `bench/RUNLOG.md`.
 
 ## More
 

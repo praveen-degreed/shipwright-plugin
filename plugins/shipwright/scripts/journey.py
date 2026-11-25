@@ -133,7 +133,14 @@ def unreachable(endpoints: list, connect=None) -> list:
     return bad
 
 
-def readiness(key: str, run=None, probe=None, stacks=None, check=None, connect=None) -> list:
+def _has_llm_evals(repo: str) -> bool:
+    try:
+        return bool(json.loads((Path(__file__).resolve().parent.parent / "playbooks" / ("%s.json" % repo)).read_text()).get("llm_evals"))
+    except (OSError, ValueError):
+        return False
+
+
+def readiness(key: str, run=None, probe=None, stacks=None, check=None, connect=None, evals=None) -> list:
     """What only the person can DO before the work, asked in the same round as what only they can decide: a sign-in on the running local
     stack (without it every criterion is unverified and "verify each item on the stack" verifies nothing) and a gate whose tool is missing in
     their environment. The story run of 2026-11-21 built both items and verified none, and stalled 45 minutes on pytest's --timeout with no
@@ -153,6 +160,22 @@ def readiness(key: str, run=None, probe=None, stacks=None, check=None, connect=N
                                     "pytest plugin: `%s/venv/bin/pip install <the plugin>`), then answer \"done\"." % (repo, gate, why, clone),
                         "default": "not fixed: the gate is listed as not verified (ENV) and the tests the change touches run by hand",
                         "evidence": why, "changes_fix": False})
+    # the epic run of 2026-11-23 changed prompts in two repos whose playbooks carry live-model evals, never asked for dev keys, measured no
+    # prompt change and tried twice to read a secrets file: keys the work will need are asked for up front, like the sign-in
+    try:
+        import profiles
+        marked = profiles.dev_envs()
+    except Exception:  # noqa: BLE001
+        marked = {}
+    needs = [r for r in _repos_of(key) if (base / r / ".git").exists() and r not in marked and (evals or _has_llm_evals)(r)]
+    if needs:
+        out.append({"source": "ready", "ref": "dev-keys:%s" % ",".join(needs), "class": "person-step",
+                    "question": "%s carr%s live-model evals and no env file is marked dev keys only, so no prompt or agent change can be measured "
+                                "against the real model. If you have a dev-only env file, mark it in your own terminal (the plugin never reads the "
+                                "keys): %s; answer \"done\"." % (", ".join(needs), "ies" if len(needs) == 1 else "y",
+                                                                 "; ".join("`shipwright profile dev-env --repo %s --file PATH --by NAME`" % r for r in needs)),
+                    "default": "no dev keys: the evals are listed not run and every prompt change is built, not measured",
+                    "evidence": "llm_evals in the playbook of %s; no dev_envs row" % ", ".join(needs), "changes_fix": False})
     only = os.environ.get("SHIPWRIGHT_STACK_ONLY", "")
     try:
         rows = (stacks or sw.running_stacks)(key)
