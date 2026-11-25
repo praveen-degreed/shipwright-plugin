@@ -51,6 +51,20 @@ def test_a_stacked_item_is_cut_from_the_previous_items_branch_and_measured_again
         assert "not a branch" in str(e)
 
 
+def test_what_crosses_a_repo_boundary_has_a_producer():
+    # the epic of 2026-11-24: the frontend's confirmation card calls a .NET confirm-write route no item built; found only in the final report
+    items = [{"id": "W1", "repo": "Degreed"}, {"id": "W3", "repo": "cb", "depends_on": ["W1"]}, {"id": "W10", "repo": "fe", "depends_on": ["W3"]}]
+    assert any("contracts missing" in p for p in checks.lint_contracts({}, {}, items))
+    assert checks.lint_contracts({}, {}, [{"id": "W1", "repo": "cb"}, {"id": "W2", "repo": "cb"}]) == []     # one repo: nothing crosses
+    gap = {"contracts": [{"name": "POST /api/maestro/confirm-write", "kind": "route", "consumers": ["W10"]}]}
+    assert any("no producer" in p for p in checks.lint_contracts(gap, {}, items))
+    built = {"contracts": [{"name": "X-Maestro-Mcp-Token", "kind": "header", "producer": "W1", "consumers": ["W3", "W10"]}]}
+    assert checks.lint_contracts(built, {}, items) == []                      # W10 needs W1 through W3
+    loose = {"contracts": [{"name": "tool_call event", "kind": "event", "producer": "W10", "consumers": ["W3"]}]}
+    assert any("does not depend on W10" in p for p in checks.lint_contracts(loose, {}, items))
+    assert any("consumers must be" in p for p in checks.lint_contracts({"contracts": [{"name": "e", "kind": "event", "producer": "W1", "consumers": ["W9"]}]}, {}, items))
+
+
 def test_the_plan_chooses_stacked_or_whole_per_repo():
     doc = {"work_items": [{"id": "W%d" % i, "repo": "cb"} for i in range(3)] + [{"id": "F1", "repo": "fe"}]}
     assert journey.pr_strategy(doc, "cb") == "stacked" and journey.pr_strategy(doc, "fe") == "whole"
