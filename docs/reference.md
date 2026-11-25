@@ -95,7 +95,7 @@ Per ticket: `~/.shipwright/tasks/KEY/` (append-only `scratchpad.md`, `handoff.md
 plugins/shipwright/   skills/ agents/ hooks/ scripts/ checklists/ tools/local-stack/ bin/ knowledge/ playbooks/
 tests/                the suite (code, hooks, wording locks, hygiene scan)
 evals/                behaviour evals run headless on fixtures
-bench/                benchmark runs on real tickets (bench/RUNLOG.md)
+bench/                the benchmark harness, and what its runs taught (bench/LEARNINGS.md)
 docs/                 design, reference, local-stack setup, reasoning plan, research, archive/
 managed-settings/     example managed settings for an organisation rollout
 ```

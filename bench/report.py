@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bench report: one row per run, from what each run left in ~/.shipwright-bench/runs/<case>-<label>-<time>/ (summary, checklist, telemetry).
-Stdlib only. It replaces the comparison tables typed by hand in RUNLOG.md.
+Stdlib only. It replaces the comparison tables typed by hand in a run log.
 
     python3 bench/report.py [--case NAME] [--label PREFIX] [--items] [--json]
 

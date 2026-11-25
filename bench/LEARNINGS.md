@@ -1,0 +1,86 @@
+# Learnings
+
+What the benchmark runs taught, as general rules about how the plugin should reason, verify and be tested. One line each. Numbers are stable: code and the changelog cite them.
+Run history (cases, dates, branches, results) is not kept in this repo; each person's is in `~/.shipwright-bench/RUNLOG.md`, next to the run folders.
+
+A new learning is general, names no ticket, customer, person, branch, PR or address, and says only what its run showed.
+
+## Finding the fix
+
+- **1.** Finding the cause is not the hard part; choosing where the fix goes is.
+- **2.** The fix choice follows the question the run is made to answer. Better questions, not more steps.
+- **3.** Ask a person only after the thinking.
+- **4.** A rule a model can satisfy loosely will be satisfied loosely. Say what a non-answer looks like.
+- **5.** A screen is not one thing: settings on one page belong to different features. Reason per member.
+- **10.** Ask who reads a value, for each member; that finds the right fix.
+- **15.** Copying a failing check moves its rule somewhere else. Ask for the switch that turns the feature on.
+- **19.** A cite proves a quote is on a line, not that it is the whole rule. Quote a switch's whole condition.
+- **21.** Ask from both directions: who reads the value, and what else the switch that shows it turns on.
+- **35.** Finding the source of a bad value and fixing it there are different steps.
+- **37.** A run can call the place a value shows "the source". The source is a claim; try to prove it wrong.
+- **39.** Where a run searches decides what it finds. Search every clone and name what was searched.
+- **46.** When a fix spans two repos, a run drops the half in the other repo, and says so.
+
+## Review and evidence
+
+- **8.** Strict output formats lose real work. Validate fields, not prose.
+- **22.** A decided design must reach the reviewer; a finding against it goes back to the reasoning, not into the code.
+- **38.** A string check on a reason is satisfied loosely. Fix the definition the reason relies on.
+- **40.** A rule that checks something was cited is met without weighing evidence. Account for each matching line.
+- **41.** A fresh context finds what the run's own anchoring misses.
+- **44.** A round limit that opens the build lets a run skip the review. Every listed place needs a response first.
+- **45.** "Incomplete" with nothing uncovered is a confirmation: the verdict follows the places.
+- **47.** One reason given for many places is a copied reason.
+- **65.** A named producer is not proof that the consumer can reach it: a contract needs every hop between them.
+
+## Proof
+
+- **9.** A test environment cannot show every customer's setup. Say so and prove the cause another way.
+- **26.** A model-behaviour bug is proven by a replay, and a replay needs its environment provisioned first.
+- **27.** Provision the environment and draw the ask boundary, and the run can prove its fix.
+- **29.** A test of prompt text should not be a string match.
+- **30.** The fix repeats; the proof does not. Required proof is checked by the CLI, not left to text.
+- **31.** Test a new kind of evidence through the command that records it.
+- **32.** A rule keyed on the run's own choice is not a rule.
+- **33.** A static red cannot be repeated green.
+- **53.** A gate that fails on main is judged against main, whatever it checks.
+- **54.** End to end is not verified end to end.
+- **55.** Say what could not be verified on this machine and what a person must set up.
+- **58.** "Verified on the stack" depends on where the check ran; a unit-test pass is not one.
+
+## Asking, deciding and environment
+
+- **11.** Everything the PR needs must be known before the build.
+- **12.** Every environment a check needs is provisioned up front.
+- **24.** Findings must outlive a run that stops short.
+- **25.** An ask class needs a boundary: test data is not a production prompt.
+- **28.** Say how a run uses a secret, not only that it must not read it.
+- **34 (open).** A copied saved sign-in can go stale within hours; suspected cause: session rotation on use.
+- **51.** For new work, a decision gates switching it on, not building it.
+- **52.** When the decision gates the switch, the next stop is about size: the session has no item limit.
+- **56.** Design the whole flow once. When a run does not move, stop and present.
+- **57.** Ask first for what only the person can do, not only what only they can decide.
+- **59.** A readiness check reads where the fact is written, not the newest part of a file.
+- **61.** "Without guidance" is not "without questions": the question round is where the person's judgement enters.
+- **63.** A person declining a step closes the same way for every kind of item.
+
+## Running and state
+
+- **6.** Verify the test bench before trusting a result.
+- **7.** Long work is owned by the CLI, not backgrounded by the model.
+- **13.** A command that works in one folder must refuse elsewhere.
+- **14.** A job the CLI owns needs a wait the CLI owns.
+- **16.** Once it is known that a PR cannot open, push nothing.
+- **17.** Using the plugin must not need its source.
+- **18.** Task state belongs to its run and worktree, never to a shared folder.
+- **20.** Hooks act only for the session that owns the task.
+- **23.** A method tuned on one bug is tested on a different one, with only the plugin under test loaded.
+- **36.** State and pin the model before comparing runs.
+- **42.** The CLI's own words drive the run.
+- **43.** The bench must survive its own stop and the machine's mess.
+- **48.** A breakdown needs its own state: nothing a task provides reaches it.
+- **49.** Every wait a run can end its turn on must be held.
+- **50.** A blocked item must be recorded on the breakdown, so the run moves to the next ready one.
+- **60.** Progress inside an item is progress.
+- **62.** A harness must not judge progress more narrowly than the work, nor destroy what it stops.
+- **64.** A harness keeps what is unfinished, and tells an outside failure from a stuck run.
