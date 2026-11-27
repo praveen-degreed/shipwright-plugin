@@ -89,3 +89,5 @@ A new learning is general, names no ticket, customer, person, branch, PR or addr
 - **68.** Hooks only see events, so a run that hangs is invisible to them: keep a heartbeat and what the run waits on, and let something outside the session notice the silence.
 - **69.** A long command must not hold a lock other commands need, and must have a limit that stops its children too; a test runner's default workers can fill a machine's memory.
 - **70.** Telemetry nobody is shown is not telemetry: the report leads with where the run was weakest, and a background agent is timed when it ends, not when it starts.
+- **71.** Measure cost where the work is cut, not where the checklist is: a mark at each phase change and item end (with the agents the work started) gives the cost per item for every kind of ticket, where marks on bug-checklist steps gave it for bugs only.
+- **72.** Time is only explained when every second lands in one bucket: split it at each hook (model, tools, agents, the person, stalled) by the same rules the stall check uses, or the two disagree about what a quiet run was doing.

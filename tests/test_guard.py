@@ -95,7 +95,7 @@ def test_garbage_input_never_blocks():
 def test_the_hooks_file_has_the_wrapper_a_tool_name_matcher_and_the_plugin_root_path():
     data = json.loads((ROOT / "plugins/shipwright/hooks/hooks.json").read_text())
     entry = data["hooks"]["PreToolUse"][0]
-    assert set(entry["matcher"].split("|")) >= {"Bash", "Write", "Edit", "Read"}
+    assert entry["matcher"] == "*" or set(entry["matcher"].split("|")) >= {"Bash", "Write", "Edit", "Read"}   # 0.20.9: every tool, for the heartbeat
     assert "${CLAUDE_PLUGIN_ROOT}/scripts/guard.py" in entry["hooks"][0]["command"]
 
 

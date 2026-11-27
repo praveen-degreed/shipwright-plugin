@@ -128,6 +128,7 @@ def main() -> int:
             telemetry.emit("stop_blocked", key=key, reason=str(out.get("reason") or out.get("decision") or ""))
         u = telemetry.usage(event.get("transcript_path") or "")
         if u:
+            telemetry.context(str(event.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or ""), model=u.get("model", ""))
             telemetry.emit("session_usage", key=key, **u)        # cumulative for the session; the summary keeps the latest line per session
         try:   # how the run stands at this stop: the last one per session is its outcome
             import checklist
@@ -144,7 +145,10 @@ def main() -> int:
             health.beat(event, "stop held: %s" % str(out.get("reason") or "")[:80], phase="post")
             health.mark(str(event.get("session_id") or ""), shipwright=True)       # Shipwright held this session: it is a Shipwright run
         else:
-            health.turn_ended(event)          # the turn ended: the run waits on the person, or on background work it started
+            split = health.turn_ended(event)          # the turn ended: the run waits on the person, or on background work it started
+            if split and health.load(str(event.get("session_id") or "")).get("shipwright"):
+                import telemetry
+                telemetry.emit("time_split", session=str(event.get("session_id") or ""), **split)    # cumulative; the report keeps the latest
     except Exception:  # noqa: BLE001
         pass
     if out:

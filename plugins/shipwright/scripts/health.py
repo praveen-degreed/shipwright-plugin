@@ -87,6 +87,48 @@ def _is_shipwright(event: dict) -> bool:
     return "shipwright" in text.lower()
 
 
+BUCKETS = ("model_working", "tools", "agents", "waiting_on_you", "stalled")
+QUIET_TOOLS = ("Bash", "Agent", "Task")       # tools that may run long on their own; any other tool open past the stall limit waited on a prompt
+
+
+def _tick(d: dict, now: float, new: str) -> None:
+    """Close the interval since the last change into its bucket and start NEW (0.20.9: where a run's time goes). Model time past the stall limit
+    is stalled, or background agents' time when one is alive; a tool other than Bash or an agent open that long waited on a permission prompt, so on the person."""
+    t0, cur = float(d.get("bucket_since") or 0), d.get("bucket") or ""
+    split = d.setdefault("split", {})
+    if cur in BUCKETS and t0 and now > t0:
+        span, lim = now - t0, stall_min() * 60
+        if cur == "agents" and not _live_work(d, now):
+            # the work the run waited on ended during the interval: its time up to then, the rest waited on the person (a gates job that ended
+            # without a word, or an agent past its limit, ends at the last moment it was known alive)
+            ends = [float(d.get("work_ended_at") or 0)] + [float(w.get("since") or 0) + AGENT_MAX_MIN * 60 for w in d.get("waits") or []
+                                                          if w.get("kind") == "agent"]
+            end = min(max(max(ends), t0), now)
+            split["agents"] = split.get("agents", 0) + end - t0
+            split["waiting_on_you"] = split.get("waiting_on_you", 0) + now - end
+        elif cur == "model_working" and span > lim:
+            quiet = "agents" if _live_work(d, now) else "stalled"   # the same rule as state()
+            split["model_working"] = split.get("model_working", 0) + lim
+            split[quiet] = split.get(quiet, 0) + span - lim
+        elif cur == "tools" and span > lim and (d.get("open_tool") or {}).get("tool") not in QUIET_TOOLS:
+            split["waiting_on_you"] = split.get("waiting_on_you", 0) + span
+        else:
+            split[cur] = split.get(cur, 0) + span
+    d["bucket"], d["bucket_since"] = new, now
+
+
+def _live_work(d: dict, now: float) -> list:
+    return [w for w in live_waits(d, now) if w.get("kind") != "person"]
+
+
+def split(d: dict, now: float = None) -> dict:
+    """Seconds per bucket so far, the open interval included (rounded)."""
+    x = dict(d)
+    x["split"] = dict(d.get("split") or {})
+    _tick(x, now or time.time(), x.get("bucket") or "")
+    return {k: int(round(x["split"].get(k, 0))) for k in BUCKETS}
+
+
 def beat(event: dict, what: str, now: float = None, phase: str = "pre") -> None:
     """A sign of life from a hook: the turn is open and working. phase pre (a tool is about to run: it may wait on a permission prompt), post (it
     returned) or prompt (the person spoke: what waited on them is cleared). A subagent's own tool calls are its work, not the session's turn, and
@@ -101,6 +143,7 @@ def beat(event: dict, what: str, now: float = None, phase: str = "pre") -> None:
             d.update({"session": sid, "cwd": (event or {}).get("cwd") or d.get("cwd") or os.getcwd(), "last_at": now, "last": what[:120], "turn": "open"})
             if _is_shipwright(event):
                 d["shipwright"] = True
+            _tick(d, now, "tools" if phase == "pre" else "model_working")
             if phase == "pre":
                 d["open_tool"] = {"tool": what[:60], "since": now}
             else:
@@ -123,30 +166,35 @@ def mark(sid: str, **fields) -> None:
         _save(sid, d)
 
 
-def turn_ended(event: dict, now: float = None) -> None:
-    """The Stop hook let the turn end: the run now waits for the person, or for background work it started."""
+def turn_ended(event: dict, now: float = None) -> dict:
+    """The Stop hook let the turn end: the run now waits for the person, or for background work it started. Returns the time split so far."""
     try:
         sid = _sid(event)
         if not sid or (event or {}).get("agent_id"):
-            return
+            return {}
+        now = now or time.time()
         with _locked(sid):
             d = load(sid)
-            d.update({"session": sid, "turn": "ended", "ended_at": now or time.time(), "last_at": now or time.time(), "last": "turn ended"})
+            _tick(d, now, "agents" if _live_work(d, now) else "waiting_on_you")
+            d.update({"session": sid, "turn": "ended", "ended_at": now, "last_at": now, "last": "turn ended"})
             d.pop("open_tool", None)
             _save(sid, d)
+            return split(d, now)
     except Exception:  # noqa: BLE001
-        pass
+        return {}
 
 
-def wait(sid: str, kind: str, what: str, ref: str = "", pid: int = 0, now: float = None) -> None:
-    """Record what the run waits on: kind agent (a background subagent), gates (the gates job's pid) or person."""
+def wait(sid: str, kind: str, what: str, ref: str = "", pid: int = 0, now: float = None, work: str = "") -> None:
+    """Record what the run waits on: kind agent (a background subagent), gates (the gates job's pid) or person. WORK is the task or item that
+    started it, so a background agent's tokens are booked to it when it ends."""
     if not sid:
         return
     with _locked(sid):
         d = load(sid)
         d.setdefault("session", sid)
         d["shipwright"] = d.get("shipwright") or kind == "gates"
-        d.setdefault("waits", []).append({"kind": kind, "what": what[:120], "ref": str(ref or ""), "pid": int(pid or 0), "since": now or time.time()})
+        d.setdefault("waits", []).append({"kind": kind, "what": what[:120], "ref": str(ref or ""), "pid": int(pid or 0), "since": now or time.time(),
+                                          "work": work[:80]})
         _save(sid, d)
 
 
@@ -162,6 +210,10 @@ def done(sid: str, kind: str, ref: str = "", what: str = "") -> dict:
         if pick:
             ws.remove(pick)
             d["waits"] = ws
+            now = time.time()
+            d["work_ended_at"] = now
+            if d.get("turn") == "ended" and d.get("bucket") == "agents" and not _live_work(d, now):
+                _tick(d, now, "waiting_on_you")          # the last background work ended with the turn closed: from now on the run waits on the person
             _save(sid, d)
         return pick or {}
 
@@ -314,7 +366,8 @@ def subagent_stop(event: dict, now: float = None) -> None:
             import telemetry
             u = telemetry.usage(str(event.get("agent_transcript_path") or ""))
             telemetry.emit("subagent_end", session=sid, type=w.get("what"), background=True, seconds=round((now or time.time()) - float(w.get("since") or 0)),
-                           total_tokens=sum(int(u.get(k) or 0) for k in telemetry.TOKEN_KEYS), **{k: u[k] for k in telemetry.TOKEN_KEYS if k in u})
+                           total_tokens=sum(int(u.get(k) or 0) for k in telemetry.TOKEN_KEYS), work=w.get("work", ""), model=u.get("model", ""),
+                           **{k: u[k] for k in telemetry.TOKEN_KEYS if k in u})
     except Exception:  # noqa: BLE001
         pass
 
