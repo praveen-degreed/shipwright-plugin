@@ -69,6 +69,7 @@ design-compare --expected F --actual B        Figma values against computed valu
 ```
 resume [KEY] [--json]       unfinished or cut-off work and how to continue
 status [--json] [--all]     where the work stands (what the live mod shows), with each run's health first
+dashboard [KEY] [--live]    one local page: live runs, run summary, items, where the time went, weakest steps, versions (--live serves it on 127.0.0.1)
 health [--json]             each recent run: working, waiting on you, waiting on its work (what, since when), or stalled
 outcome KEY                 whether the PR merged and whether anyone edited it after the last push
 telemetry [KEY] [report]    what runs cost and where they stalled; the report gives the cost per piece of work and phase, and where the time went

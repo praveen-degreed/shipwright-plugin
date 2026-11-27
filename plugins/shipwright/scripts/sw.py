@@ -3055,6 +3055,9 @@ def main(argv: list) -> int:
         if a[:1] == ["health"]:
             import health
             return health.main(a[1:])
+        if a[:1] == ["dashboard"]:
+            import dashboard
+            return dashboard.main(a[1:])
         if a[:1] == ["repos"]:
             for n, p in find_repos().items():
                 print("%s\t%s" % (n, p))

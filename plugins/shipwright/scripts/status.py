@@ -106,6 +106,18 @@ def _ago(sec: int) -> str:
 def main(a: list) -> int:
     tasks = collect("--all" in a)
     if "--json" in a:
+        try:   # each task's run health, for the mod's one line: the newest run that worked on the ticket
+            import health
+            runs = health.runs()
+            on = lambda r, k: str((r.get("now") or {}).get("work") or "").split(" ")[0] == k  # noqa: E731
+            for t in tasks:
+                # the run working on the ticket now; a run that only worked on it earlier, and works on nothing it names now, after that
+                r = next((r for r in runs if on(r, t.get("ticket"))), None) or next(
+                    (r for r in runs if not (r.get("now") or {}).get("work") and any(str(w).split(" ")[0] == t.get("ticket") for w in (r.get("phases") or {}))), None)
+                if r:
+                    t["health"] = {"state": r["state"], "detail": r["detail"][:200]}
+        except Exception:  # noqa: BLE001
+            pass
         print(json.dumps(tasks))
         return 0
     try:   # each run's health first: working, waiting on you, waiting on its work, or stalled

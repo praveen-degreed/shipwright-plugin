@@ -20,6 +20,7 @@ export type TaskView = {
   unverified: number
   age_s: number
   checklist?: { kind: string; closed: number; total: number; item: number; blocked: boolean; now: string }
+  health?: { state: string; detail: string }   // the run's state from the heartbeat (0.21.0)
 }
 
 declare module 'claude-code' {

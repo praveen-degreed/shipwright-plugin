@@ -378,6 +378,14 @@ def _stop_why(reason: str) -> str:
     return (reason or "?").split(":")[0][:70] if re.match(r"^[A-Z]+-\d+:", reason or "") is None else re.sub(r"^[A-Z]+-\d+: ", "", reason)[:70]
 
 
+def _f(v) -> float:
+    """A recorded number, or 0 for a missing or malformed one: one bad line never takes a report down."""
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _weak_parts(rs: list) -> dict:
     """Where a run spent its time and where it fought the plugin: minutes per phase, gate seconds and failures, Stop-hook holds by reason, guard
     denials, background agents' time, the items' minutes and the share of criteria checked on the stack (0.20.8: the report never showed any of it)."""
@@ -406,15 +414,16 @@ def _weak_parts(rs: list) -> dict:
             a["n"] += 1
             a["seconds"] += float(r.get("seconds") or 0)
             a["tokens"] += int(r.get("total_tokens") or 0)
-    items = {r.get("item"): float(r.get("minutes") or 0) for r in rs if r["event"] == "item_done"}
-    crit = [r for r in rs if r["event"] == "item_done"]
+    last_done = {r.get("item"): r for r in rs if r["event"] == "item_done"}      # an item done again replaces its earlier result
+    items = {k: _f(r.get("minutes")) for k, r in last_done.items()}
+    crit = list(last_done.values())
     return {"phase_minutes": {k: round(v, 1) for k, v in phase.items()},
             "gates": {k: dict(v, seconds=round(v["seconds"])) for k, v in gates.items()},
             "stops": dict(Counter(_stop_why(r.get("reason", "")) for r in rs if r["event"] == "stop_blocked")),
             "denials": dict(Counter((r.get("reason") or "?")[:90] for r in rs if r["event"] == "guard_denied")),
             "agents": {k: dict(v, seconds=round(v["seconds"])) for k, v in agents.items()},
             "item_minutes": items,
-            "criteria": {"passed": sum(int(r.get("passed") or 0) for r in crit), "total": sum(int(r.get("criteria") or 0) for r in crit)}}
+            "criteria": {"passed": sum(int(_f(r.get("passed"))) for r in crit), "total": sum(int(_f(r.get("criteria"))) for r in crit)}}
 
 
 def weakest(runs_: list, top: int = 3) -> list:
