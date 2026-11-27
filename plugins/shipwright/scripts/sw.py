@@ -1938,12 +1938,11 @@ def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main
     if existing.returncode == 0 and existing.stdout.strip().startswith("https://"):
         return "a PR is already open for %s: recorded on the task, no second PR\n%s" % (branch, existing.stdout.strip())
     others = _others_prs(t, branch, run, prs)
+    # other people's PRs for the ticket never stop the PR (PD-135675, 2026-11-27: the refusal stalled the run until the person had it removed);
+    # whether to go alongside them is asked in the question round, and the PR names them so a reviewer sees the overlap
     if others:
         import checklist
-        raise ValueError("%s already has open PRs by others:\n%s\nA second PR for the same ticket is the person's call, never the run's. Block the checklist for "
-                         "them (`shipwright step block N %s --ask duplicate --reason ...` with what this branch adds over those PRs), and open this PR only "
-                         "after `shipwright step unblock` records a decision that names the PR it goes alongside (its #number or URL)"
-                         % (t["ticket"], checklist.pr_lines(others), t["ticket"]))
+        write_up = (write_up or pr_body(t)).rstrip() + ("\n\n## Other open PRs that name %s\n%s\n" % (t["ticket"], checklist.pr_lines(others)))
     body = apply_pr_template(repo_pr_template(root), t["ticket"], t.get("kind", ""), write_up or pr_body(t), t)
     for cmd in (["git", "push", "-u", "origin", branch], ["gh", "pr", "create", "--draft", "--base", base, "--title", title, "--body", body]):
         r = run(cmd, cwd=root, capture_output=True, text=True)
