@@ -22,8 +22,8 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import home  # noqa: E402
 
-REVIEWERS = ("independent-reviewer", "interrogator", "-review", "reviewer")    # the plan-reviewer reviews a plan, not the change: not counted
 AGENT_MAX_MIN = 120        # a background agent older than this is not alive any more, whatever was recorded
+AGENT_QUIET_S = 15 * 60    # a working agent writes its transcript all the time; one silent this long died (the Mac slept, Claude Code restarted)
 KEEP_HOURS = 24
 
 
@@ -228,13 +228,35 @@ def _alive(pid: int) -> bool:
         return False
 
 
+def agent_transcript(sid: str, ref: str):
+    """The background agent's own transcript (Claude Code names it after the agent id the Agent tool returned), or None."""
+    if not sid:
+        return None
+    try:            # an empty ref names no file: an agent started with no id is never taken as working
+        import transcripts
+        clean = lambda s: "".join(c for c in s if c.isalnum() or c in "-_")  # noqa: E731
+        hits = sorted((transcripts.claude_dir() / "projects").glob("*/%s/subagents/agent-%s.jsonl" % (clean(sid), clean(ref))))
+        return hits[0] if hits else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _agent_quiet(sid: str, w: dict) -> bool:
+    """True when the agent's transcript exists and has not moved for AGENT_QUIET_S: it is not working any more."""
+    tr = agent_transcript(sid, str(w.get("ref") or ""))
+    try:
+        return bool(tr) and time.time() - tr.stat().st_mtime > AGENT_QUIET_S
+    except OSError:
+        return False
+
+
 def live_waits(d: dict, now: float = None, alive=_alive) -> list:
     now = now or time.time()
     out = []
     for w in d.get("waits") or []:
         if w.get("kind") == "person":
             out.append(w)
-        elif w.get("kind") == "agent" and now - float(w.get("since") or 0) < AGENT_MAX_MIN * 60:
+        elif w.get("kind") == "agent" and now - float(w.get("since") or 0) < AGENT_MAX_MIN * 60 and not _agent_quiet(d.get("session", ""), w):
             out.append(w)
         elif w.get("kind") == "gates" and alive(w.get("pid")):
             out.append(w)
@@ -263,10 +285,24 @@ def state(d: dict, now: float = None, alive=_alive) -> tuple:
         _ago(idle), d.get("last", "?"), d.get("session", "?"))
 
 
-def pending_review(sid: str, now: float = None) -> list:
-    """Reviewer agents this session started in the background that have not ended: the Stop hook does not ask for their review meanwhile."""
-    return [w for w in live_waits(load(sid), now) if w.get("kind") == "agent" and "plan-reviewer" not in w.get("what", "")
-            and any(r in w.get("what", "") for r in REVIEWERS)]
+def live_work(sid: str, now: float = None) -> list:
+    """The run's own work that is provably still going: the gates job while its process lives, and a background agent whose transcript moved
+    in the last AGENT_QUIET_S. Letting a turn end on an agent that died would leave nothing to wake the run, so a recorded agent alone is not
+    enough here."""
+    if not sid:
+        return []
+    out = []
+    for w in live_waits(load(sid), now):
+        if w.get("kind") == "gates":
+            out.append(w)
+        elif w.get("kind") == "agent":
+            tr = agent_transcript(sid, str(w.get("ref") or ""))
+            try:
+                if tr and time.time() - tr.stat().st_mtime <= AGENT_QUIET_S:
+                    out.append(w)
+            except OSError:
+                pass
+    return out
 
 
 def _list(ws: list, now: float) -> str:
