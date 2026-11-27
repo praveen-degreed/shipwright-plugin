@@ -1124,6 +1124,12 @@ def _task_cmd(a: list) -> int:
             if not it:
                 raise ValueError("no work item %r in %s's breakdown" % (item, a[2]))
             t["item"], t["breakdown"] = item, a[2]
+            # the reviewed breakdown is the item's surface map: PD-135675's W7 (2026-11-27) had none, so the run hand-wrote one and the hooks
+            # refused it. Its own repo's surfaces become the suggested scope
+            t["surfaces"] = str(_surface_paths(a[2])[0].resolve())
+            mine = sorted({x["path"] for x in sdoc.get("surfaces") or [] if x.get("path") and x.get("repo") == it.get("repo")})
+            if mine:
+                t["scope_suggested"] = mine[:50]
             if it.get("criteria"):
                 t["criteria"] = {"text": "\n".join("AC%d: %s" % (n, c) for n, c in enumerate(it["criteria"], 1)),
                                  "approved_by": "breakdown review", "words": "the reviewed breakdown's criteria for %s" % item}

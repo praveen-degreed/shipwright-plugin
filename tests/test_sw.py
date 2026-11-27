@@ -276,6 +276,10 @@ def test_scope_denies_outside_and_allows_inside(tmp_path):
     assert scope_hook.decide(ev(".shipwright/task.json")) is None
     assert scope_hook.decide(ev("other/a.py"))["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert scope_hook.decide({"cwd": str(tmp_path), "tool_input": {"file_path": "/etc/hosts"}})["hookSpecificOutput"]["permissionDecision"] == "deny"
+    # PD-135675 (2026-11-27): the memory note was refused as "outside the task's worktree"; notes outside every repo are not the work
+    assert scope_hook.decide({"cwd": str(tmp_path), "tool_input": {"file_path": os.path.expanduser("~/.claude/projects/p/memory/note.md")}}) is None
+    assert scope_hook.decide({"cwd": str(tmp_path), "tool_input": {"file_path": os.path.join(os.environ["SHIPWRIGHT_HOME"], "surfaces", "PD-1.json")}}) is None
+    assert scope_hook.decide({"cwd": str(tmp_path), "tool_input": {"file_path": "/opt/src/other-repo/a.py"}})["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
 def test_a_shell_write_into_the_worktree_is_held_to_the_same_scope_as_an_edit(tmp_path):
@@ -1838,6 +1842,12 @@ def test_the_guard_keeps_a_task_out_of_another_tasks_folder(tmp_path, monkeypatc
     assert g("Bash", command="cat ~/.shipwright/tasks/PD-51/scratchpad.md") is None                      # its own folder is fine
     assert g("Read", file_path="/repo/src/a.py") is None
     assert guard.decide({"tool_name": "Bash", "cwd": "/tmp", "tool_input": {"command": "cat ~/.shipwright/tasks/PD-99/x"}}) is None   # outside any task nothing is fenced
+    # PD-135675 (2026-11-27): a note being written named "~/.shipwright/tasks/KEY/..." as an example, and the guard read it as a folder
+    assert g("Bash", command="cat > ~/.shipwright/tasks/PD-51/notes.md <<'EOF'\nthe notes live in ~/.shipwright/tasks/KEY/\nEOF") is None
+    t["breakdown"] = "PD-60"
+    taskstate.save(tmp_path, t)
+    assert g("Read", file_path="/Users/x/.shipwright/tasks/PD-60/discussion-record.md") is None           # the breakdown this item belongs to
+    assert "another task's folder (PD-99)" in (g("Read", file_path="/Users/x/.shipwright/tasks/PD-99/plan.md") or "")
 
 
 def test_prompt_hint_ignores_a_subagent_report_that_mentions_a_ticket():

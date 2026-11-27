@@ -58,6 +58,15 @@ def bash_write_paths(command: str) -> list:
     return out
 
 
+def notes_place(path: str) -> bool:
+    """Places outside the repos where a run keeps notes, never code: Shipwright's home (its records stay CLI-only: the guard refuses them), Claude's
+    own folder (memory, plans) and the temp folders. Another repo, a system file or anything else stays refused."""
+    real = os.path.realpath(os.path.expanduser(path))
+    homes = [os.environ.get("SHIPWRIGHT_HOME") or os.path.join(os.path.expanduser("~"), ".shipwright"), os.path.join(os.path.expanduser("~"), ".claude"),
+             "/tmp", "/private/tmp", os.environ.get("TMPDIR") or "/tmp"]
+    return any(real == os.path.realpath(h) or real.startswith(os.path.realpath(h).rstrip(os.sep) + os.sep) for h in homes if h)
+
+
 def decide(event: dict):
     ti = event.get("tool_input") or {}
     cwd = event.get("cwd") or os.getcwd()
@@ -85,6 +94,8 @@ def decide(event: dict):
     if event.get("_bash") and (rel.startswith("..") or rel.split(os.sep)[0] == ".shipwright"):
         return None   # a shell write outside the worktree (notes, /tmp) or to the task's own state is not an edit of the work
     phase = taskstate.phase_block(rel, t)
+    if rel.startswith("..") and notes_place(path):
+        return None   # a note, a memory or a surface map outside every repo is not an edit of the work (PD-135675, 2026-11-27: the memory note was refused)
     if rel.startswith(".."):
         reason = "%s is outside the task's worktree" % path
     elif phase:

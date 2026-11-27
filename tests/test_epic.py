@@ -104,6 +104,8 @@ def test_each_items_task_carries_the_answers_its_criteria_and_its_item(tmp_path,
     assert r.returncode == 0, r.stderr
     _, t = ts.find_task(wt)
     assert t["item"] == "W1" and t["breakdown"] == "NEW-1" and "AC1: a slow tool call times out" in t["criteria"]["text"]
+    assert t["surfaces"] == str((home / "surfaces" / "NEW-1.json").resolve())          # no hand-written surface map for an item
+    assert "no surface map recorded" not in " ".join(ts.unmet(t))
     asks = [n for n in t.get("need_human") or [] if n.get("epic")]
     assert asks and asks[0]["status"] == "answered" and asks[0]["answer"] == "use is_mcp_enabled"
     assert "W1" in json.loads((home / "surfaces" / "NEW-1.progress.json").read_text())["items"]

@@ -625,7 +625,7 @@ def check_command(command: str, cwd: str, depth: int = 0):
 
 
 # ------------------------------------------------------------------ the other task's folder
-OTHER_TASK = re.compile(r"\.shipwright/(?:tasks|investigations)/([A-Za-z0-9][A-Za-z0-9._-]*)")
+OTHER_TASK = re.compile(r"\.shipwright/(?:tasks|investigations)/([A-Z][A-Z0-9]{1,9}-\d{1,7})(?:-W\d+)?(?![A-Za-z0-9])")   # a real key only: "tasks/KEY" in prose is no folder
 
 
 def other_task_folder(event: dict) -> str | None:
@@ -641,8 +641,9 @@ def other_task_folder(event: dict) -> str | None:
         return None
     args = event.get("tool_input") or {}
     text = " ".join(str(args.get(k, "")) for k in ("command", "file_path", "path", "pattern", "notebook_path"))
-    mine = str(t.get("ticket", "")).lower()
-    other = next((m for m in OTHER_TASK.findall(text) if m.lower() != mine), None)
+    mine = {str(t.get(k) or "").lower() for k in ("ticket", "breakdown", "pr_key")} - {""}
+    mine |= {re.sub(r"-w\d+$", "", m) for m in mine}            # an item's task (KEY-W3) and its breakdown (KEY) are one piece of work
+    other = next((m for m in OTHER_TASK.findall(text) if m.lower() not in mine), None)
     return ("this task is %s: another task's folder (%s) must not be read, it would carry its conclusions into this work" % (t.get("ticket"), other)) if other else None
 
 
