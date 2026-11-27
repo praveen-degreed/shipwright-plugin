@@ -56,24 +56,30 @@ def test_a_bug_with_an_open_pr_by_someone_else_is_confirmed_on_that_pr(org, monk
     assert "app#12" in s["note"] and "pull/N/head" in s["note"] and "other people's work" in s["note"]
 
 
-def test_a_second_pr_for_the_ticket_is_refused_until_the_person_names_the_one_it_goes_alongside(tmp_path):
+def test_other_peoples_prs_never_stop_ours_and_are_named_in_its_body(tmp_path):
+    """PD-135675 (2026-11-27): ten open PRs by others named the epic; the refusal stalled the run until the person had the guard removed."""
     t = _ok_task()
     others = [{"repo": "app", "number": 12, "title": "fix(PD-1): x", "url": "https://github.com/degreed/app/pull/12", "author": "dana", "draft": False}]
+    seen = []
 
     def fake(cmd, **k):
+        seen.append(cmd)
         out = "feat/x\n" if "rev-parse" in cmd else ("" if cmd[:3] == ["gh", "pr", "list"] else "https://pr/1")
         return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
 
-    with pytest.raises(ValueError, match="open PRs by others") as e:
-        sw.open_draft_pr(t, tmp_path, "Pat", "PD-1: x", run=fake, prs=others)
-    assert "--ask duplicate" in str(e.value) and "app#12" in str(e.value)
-    cl.start("PD-1", "bug", reopen=True)
-    s = cl.load("PD-1")
-    for it in s["items"]:
-        it["status"] = "done"
-    s["items"][13]["decision"] = "Pat said on 2026-11-18: open ours alongside #12, it covers the EU lanes #12 leaves out"
-    cl.save("PD-1", s)
     assert sw.open_draft_pr(t, tmp_path, "Pat", "PD-1: x", run=fake, prs=others) == "https://pr/1"
+    body = next(c[c.index("--body") + 1] for c in seen if c[:3] == ["gh", "pr", "create"])
+    assert "Other open PRs that name PD-1" in body and "app#12" in body
+
+
+def test_the_question_round_asks_once_whether_to_go_alongside_other_peoples_prs(tmp_path, monkeypatch):
+    import journey
+    others = [{"repo": "app", "number": 12, "title": "fix(PD-1): x", "url": "https://github.com/degreed/app/pull/12", "author": "dana", "draft": False}]
+    monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(tmp_path))
+    steps = journey.readiness("PD-1", probe=lambda c, r: [], stacks=lambda k: [], prs=lambda k: others)
+    q = [s for s in steps if s["ref"] == "others-prs"]
+    assert len(q) == 1 and "app#12" in q[0]["question"] and q[0]["default"].startswith("yes, alongside")
+    assert not [s for s in journey.readiness("PD-1", probe=lambda c, r: [], stacks=lambda k: [], prs=lambda k: []) if s["ref"] == "others-prs"]
 
 
 def test_a_proposal_must_account_for_each_open_pr(tmp_path):

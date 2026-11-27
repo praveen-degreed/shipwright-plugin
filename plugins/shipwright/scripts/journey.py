@@ -140,7 +140,7 @@ def _has_llm_evals(repo: str) -> bool:
         return False
 
 
-def readiness(key: str, run=None, probe=None, stacks=None, check=None, connect=None, evals=None) -> list:
+def readiness(key: str, run=None, probe=None, stacks=None, check=None, connect=None, evals=None, prs=None) -> list:
     """What only the person can DO before the work, asked in the same round as what only they can decide: a sign-in on the running local
     stack (without it every criterion is unverified and "verify each item on the stack" verifies nothing) and a gate whose tool is missing in
     their environment. The story run of 2026-11-21 built both items and verified none, and stalled 45 minutes on pytest's --timeout with no
@@ -176,6 +176,18 @@ def readiness(key: str, run=None, probe=None, stacks=None, check=None, connect=N
                                                                  "; ".join("`shipwright profile dev-env --repo %s --file PATH --by NAME`" % r for r in needs)),
                     "default": "no dev keys: the evals are listed not run and every prompt change is built, not measured",
                     "evidence": "llm_evals in the playbook of %s; no dev_envs row" % ", ".join(needs), "changes_fix": False})
+    # other people's open PRs for the ticket: PD-135675 (2026-11-27) found ten at its first PR, refused it as "the person's call" and stalled until
+    # the person had the guard removed by hand. Whether ours goes alongside them is decided once, here, with the other questions
+    try:
+        import checklist
+        theirs = (prs or checklist.open_prs)(key)
+    except Exception:  # noqa: BLE001
+        theirs = []
+    if theirs:
+        out.append({"source": "ready", "ref": "others-prs", "class": "product",
+                    "question": "%d open PR(s) by other people already name %s:\n%s\nOpen this run's PRs alongside them?" % (len(theirs), key, checklist.pr_lines(theirs[:10])),
+                    "default": "yes, alongside: each of our PRs lists theirs and says what it adds over them",
+                    "evidence": "gh search prs %s (open)" % key, "changes_fix": False})
     only = os.environ.get("SHIPWRIGHT_STACK_ONLY", "")
     try:
         rows = (stacks or sw.running_stacks)(key)

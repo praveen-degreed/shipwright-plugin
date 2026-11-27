@@ -24,9 +24,32 @@ def decide(event: dict):
     if not t:
         return None
     ph, nxt = taskstate.phase(t)
+    phase_mark(event, t, ph)
     if not nxt:
         return None
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "Phase is now %s. Next: %s" % (ph, nxt)}}
+
+
+def phase_mark(event: dict, t: dict, ph: str) -> None:
+    """Telemetry `phase_entered` when a task's phase changes, so the report can say how long each phase took (it showed 0.0 minutes everywhere)."""
+    try:
+        import health
+        import telemetry
+        sid = str(event.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")
+        if not sid:
+            return
+        tag = "%s %s" % (t.get("ticket", ""), t.get("item") or "")
+        with health._locked(sid):
+            d = health.load(sid)
+            if (d.get("phases") or {}).get(tag) == ph:
+                return
+            d.setdefault("phases", {})[tag] = ph
+            d.setdefault("session", sid)
+            d["shipwright"] = True
+            health._save(sid, d)
+        telemetry.emit("phase_entered", session=sid, key=t.get("breakdown") or t.get("ticket", ""), item=tag.strip(), phase=ph)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 STEP_CMD = re.compile(r"\bshipwright\s+step\s+(done|skip|block|facts)\b(?:\s+(\d+))?")
@@ -53,6 +76,11 @@ def record(event: dict) -> None:
         elif tool in ("Agent", "Task"):
             inp, res = event.get("tool_input") or {}, event.get("tool_response")
             res = res if isinstance(res, dict) else {}
+            if res.get("isAsync") or inp.get("run_in_background"):
+                # a background agent returns at once: the run now waits on it until SubagentStop (its time and tokens come then, not here)
+                import health
+                health.wait(sid, "agent", inp.get("subagent_type") or "general-purpose", ref=str(res.get("agentId") or ""))
+                return
             usage = res.get("usage") if isinstance(res.get("usage"), dict) else {}
             fields = {k: int(usage.get(k) or 0) for k in telemetry.TOKEN_KEYS if k in usage}
             telemetry.emit("subagent_end", key=key, item=cur["id"] if cur else 0, type=inp.get("subagent_type") or "general-purpose",
@@ -71,6 +99,11 @@ def main() -> int:
     except ValueError:
         return 0
     if isinstance(event, dict):
+        try:
+            import health
+            health.beat(event, str(event.get("tool_name") or "tool"), phase="post")    # the tool returned: no permission prompt is open
+        except Exception:  # noqa: BLE001
+            pass
         record(event)
     if isinstance(event, dict) and event.get("tool_name") in ("Agent", "Task"):
         return 0

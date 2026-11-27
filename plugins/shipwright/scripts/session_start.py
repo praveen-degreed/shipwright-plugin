@@ -85,6 +85,11 @@ def main() -> int:
         event = json.load(sys.stdin)
     except ValueError:
         return 0
+    try:
+        import health
+        health.ensure_watcher()          # one per machine: it tells the person when a run stalls mid-turn
+    except Exception:  # noqa: BLE001
+        pass
     out = decide(event if isinstance(event, dict) else {})
     if out:
         print(json.dumps(out))

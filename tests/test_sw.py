@@ -276,6 +276,10 @@ def test_scope_denies_outside_and_allows_inside(tmp_path):
     assert scope_hook.decide(ev(".shipwright/task.json")) is None
     assert scope_hook.decide(ev("other/a.py"))["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert scope_hook.decide({"cwd": str(tmp_path), "tool_input": {"file_path": "/etc/hosts"}})["hookSpecificOutput"]["permissionDecision"] == "deny"
+    # PD-135675 (2026-11-27): the memory note was refused as "outside the task's worktree"; notes outside every repo are not the work
+    assert scope_hook.decide({"cwd": str(tmp_path), "tool_input": {"file_path": os.path.expanduser("~/.claude/projects/p/memory/note.md")}}) is None
+    assert scope_hook.decide({"cwd": str(tmp_path), "tool_input": {"file_path": os.path.join(os.environ["SHIPWRIGHT_HOME"], "surfaces", "PD-1.json")}}) is None
+    assert scope_hook.decide({"cwd": str(tmp_path), "tool_input": {"file_path": "/opt/src/other-repo/a.py"}})["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
 def test_a_shell_write_into_the_worktree_is_held_to_the_same_scope_as_an_edit(tmp_path):
@@ -1838,6 +1842,12 @@ def test_the_guard_keeps_a_task_out_of_another_tasks_folder(tmp_path, monkeypatc
     assert g("Bash", command="cat ~/.shipwright/tasks/PD-51/scratchpad.md") is None                      # its own folder is fine
     assert g("Read", file_path="/repo/src/a.py") is None
     assert guard.decide({"tool_name": "Bash", "cwd": "/tmp", "tool_input": {"command": "cat ~/.shipwright/tasks/PD-99/x"}}) is None   # outside any task nothing is fenced
+    # PD-135675 (2026-11-27): a note being written named "~/.shipwright/tasks/KEY/..." as an example, and the guard read it as a folder
+    assert g("Bash", command="cat > ~/.shipwright/tasks/PD-51/notes.md <<'EOF'\nthe notes live in ~/.shipwright/tasks/KEY/\nEOF") is None
+    t["breakdown"] = "PD-60"
+    taskstate.save(tmp_path, t)
+    assert g("Read", file_path="/Users/x/.shipwright/tasks/PD-60/discussion-record.md") is None           # the breakdown this item belongs to
+    assert "another task's folder (PD-99)" in (g("Read", file_path="/Users/x/.shipwright/tasks/PD-99/plan.md") or "")
 
 
 def test_prompt_hint_ignores_a_subagent_report_that_mentions_a_ticket():
@@ -1974,6 +1984,21 @@ def test_gates_run_the_playbooks_command_not_the_one_in_the_task_state(tmp_path,
     assert t["gates"]["custom"]["cmd"] == "exit 0"                                         # a custom gate the playbook does not know still comes from the state
     assert t["gate_cmds"]["fmt"] == "true"                                                  # and the state is healed
     assert "differs from the playbook" in capsys.readouterr().err
+
+
+def test_another_task_command_runs_while_the_gates_run_and_neither_loses_the_other(tmp_path, monkeypatch):
+    """PD-135675 (2026-11-27): a 1174-suite Jest gate held the task's lock for over ten minutes and `task review` timed out waiting behind it."""
+    me = ROOT / "plugins" / "shipwright" / "scripts" / "sw.py"
+    probe = "%s -c \"import subprocess,sys; sys.exit(subprocess.run([sys.executable, '%s', 'task', 'fix-round', '--issue', 'probe'], timeout=30).returncode)\"" % (sys.executable, me)
+    pb = {"repo": "demo", "gates": [{"name": "slow", "cmd": probe}]}
+    monkeypatch.setattr(sw, "playbook_for", lambda d: pb)
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    assert sw._task_cmd(["task", "init", "PD-89", "--kind", "feature"]) == 0
+    sw._task_cmd(["task", "gates"])
+    t = taskstate.find_task(tmp_path)[1]
+    assert t["gates"]["slow"]["exit"] == 0                                                   # the command inside the gate got the lock
+    assert "probe" in (t.get("fix_rounds") or {})                                            # and its update survived the gates' save
 
 
 def test_effective_gate_cmds_keeps_custom_gates_and_adds_nothing():
@@ -2226,6 +2251,8 @@ def test_fe_workspace_auto_gates_are_the_repo_approved_targeted_ones():
     auto = {n for n, g in gates.items() if g.get("auto", "<" not in g["cmd"] and not g.get("affected_only"))}
     assert auto == {"jest-related-lxp", "lint-affected", "build-affected"}
     assert "--findRelatedTests {changed:apps/lxp/src/**/*.ts}" in gates["jest-related-lxp"]["cmd"] and "--base=origin/main" in gates["lint-affected"]["cmd"]
+    # PD-135675 (2026-11-27): 13 Jest workers on 1174 suites filled 13 GB of swap; the workers are capped and recycled
+    assert "--maxWorkers=4 --workerIdleMemoryLimit=1GB" in gates["jest-related-lxp"]["cmd"]
     for heavy in ("build-lxp", "test-lxp-ci"):
         assert gates[heavy]["auto"] is False                       # the repo's lifecycle forbids running these locally
     assert "nx test" not in " ".join(gates[n]["cmd"] for n in auto) and "test:lxp" not in " ".join(gates[n]["cmd"] for n in auto)

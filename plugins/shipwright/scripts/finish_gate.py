@@ -96,6 +96,13 @@ def decide(event: dict):
                 why = ""
             return {"decision": "block", "reason": why} if why else None
         return None
+    review_only = ("no independent review recorded", "the repo's own review skill")
+    try:   # the reviewer is still working in the background: its end wakes the session, so the review is not demanded meanwhile (PD-135675)
+        import health
+        if all(r.startswith(review_only) for r in reasons) and health.pending_review(str(event.get("session_id") or "")):
+            return None
+    except Exception:  # noqa: BLE001
+        pass
     ph, nxt = taskstate.phase(t)
     return {"decision": "block", "reason": "Shipwright task %s is not finished (phase: %s):\n- %s\nNext: %s\nIf you are truly stuck (an ask-class decision with no safe default), run `shipwright task need-human --class stuck --question Q --default D --evidence E`, finish the independent parts and then stop; otherwise continue with the next step." % (t.get("ticket", "?"), ph, "\n- ".join(reasons), nxt)}
 
@@ -129,6 +136,15 @@ def main() -> int:
                 telemetry.emit("run_state", key=ck, held=bool(out), **checklist.run_state(cs), **{k: u.get(k) for k in telemetry.TOKEN_KEYS + ("model",) if k in u})
         except Exception:  # noqa: BLE001
             pass
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import health
+        if out:
+            health.beat(event, "stop held: %s" % str(out.get("reason") or "")[:80], phase="post")
+            health.mark(str(event.get("session_id") or ""), shipwright=True)       # Shipwright held this session: it is a Shipwright run
+        else:
+            health.turn_ended(event)          # the turn ended: the run waits on the person, or on background work it started
     except Exception:  # noqa: BLE001
         pass
     if out:

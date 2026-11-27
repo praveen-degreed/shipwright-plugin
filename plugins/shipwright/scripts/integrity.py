@@ -18,7 +18,7 @@ import subprocess
 TEST_PATH = re.compile(r"(\.(spec|test)\.(ts|tsx|js|jsx)$)|((^|/)test_[^/]*\.py$)|(_test\.py$)|((^|/)tests?/[^/]*\.(py|ts|js|cs)$)|(Tests?\.cs$)|(\.Tests?/)", re.IGNORECASE)
 CONFIG_PATH = re.compile(r"(^|/)(jest\.config\.[a-z]+|vitest\.config\.[a-z]+|package\.json|pyproject\.toml|\.coveragerc|setup\.cfg|tox\.ini|codecov\.ya?ml|\.codecov\.ya?ml|Directory\.Build\.props|[^/]*\.runsettings)$", re.IGNORECASE)
 ASSERT = re.compile(r"\bassert\b|\bexpect\s*\(|\bAssert\.|\.Should\s*\(", )
-SKIP = re.compile(r"@pytest\.mark\.skip|pytest\.skip\s*\(|\bxit\s*\(|\bxdescribe\s*\(|\bxtest\s*\(|\b(it|test|describe)\.skip\b|\[\s*Fact\s*\(\s*Skip|\[\s*Theory\s*\(\s*Skip|\[\s*Ignore\b|@unittest\.skip")
+SKIP = re.compile(r"@pytest\.mark\.skip(?!if)|pytest\.skip\s*\(|\bxit\s*\(|\bxdescribe\s*\(|\bxtest\s*\(|\b(it|test|describe)\.skip\b|\[\s*Fact\s*\(\s*Skip|\[\s*Theory\s*\(\s*Skip|\[\s*Ignore\b|@unittest\.skip")
 THRESHOLD = re.compile(r"(threshold|fail[_-]under|coverage|branches|functions|lines|statements|target)", re.IGNORECASE)
 NUMBER = re.compile(r"([A-Za-z_\-\.]+)[\"']?\s*[:=]\s*(\d+(?:\.\d+)?)")
 
@@ -44,14 +44,17 @@ def _base(root, base: str):
 def analyze(diff: str, status: str) -> list:
     """Findings from a `git diff -U0` text and a `git diff --name-status -M` text. Pure, so it is easy to test."""
     findings = []
+    added = set()
     for ln in status.splitlines():
         parts = ln.split("\t")
         if parts and parts[0] == "D" and len(parts) > 1 and TEST_PATH.search(parts[1]):
             findings.append("%s: test file deleted" % parts[1])
+        if parts and parts[0] == "A" and len(parts) > 1:
+            added.add(parts[1])     # a new test file weakens nothing that was there (PD-135675: new evals skip when no model keys are set)
     path, per = "", {}
     for ln in diff.splitlines():
         if ln.startswith("+++ "):
-            path = ln[4:].lstrip("b/") if ln[4:].startswith("b/") else ln[4:]
+            path = ln[6:] if ln[4:].startswith("b/") else ln[4:]
             continue
         if ln.startswith("--- "):
             if not ln.startswith("--- /dev/null"):
@@ -65,9 +68,12 @@ def analyze(diff: str, status: str) -> list:
             d = sum(1 for x in ch["del"] if ASSERT.search(x))
             if d > a:
                 findings.append("%s: %d assertion(s) removed, %d added" % (p, d, a))
+            prev = ""
             for x in ch["add"]:
-                if SKIP.search(x):
+                conditional = re.match(r"\s*(el)?if\b.*:\s*$", prev) and re.search(r"\bpytest\.skip\s*\(", x)   # skipped only when a condition holds
+                if SKIP.search(x) and p not in added and not conditional:
                     findings.append("%s: skip marker added: %s" % (p, x.strip()[:80]))
+                prev = x
         if CONFIG_PATH.search(p):
             new = {}
             for x in ch["add"]:

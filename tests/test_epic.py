@@ -104,6 +104,8 @@ def test_each_items_task_carries_the_answers_its_criteria_and_its_item(tmp_path,
     assert r.returncode == 0, r.stderr
     _, t = ts.find_task(wt)
     assert t["item"] == "W1" and t["breakdown"] == "NEW-1" and "AC1: a slow tool call times out" in t["criteria"]["text"]
+    assert t["surfaces"] == str((home / "surfaces" / "NEW-1.json").resolve())          # no hand-written surface map for an item
+    assert "no surface map recorded" not in " ".join(ts.unmet(t))
     asks = [n for n in t.get("need_human") or [] if n.get("epic")]
     assert asks and asks[0]["status"] == "answered" and asks[0]["answer"] == "use is_mcp_enabled"
     assert "W1" in json.loads((home / "surfaces" / "NEW-1.progress.json").read_text())["items"]
@@ -128,13 +130,74 @@ def test_one_item_at_a_time_and_the_session_is_held_until_the_ticket_is_verified
     assert "whole-ticket check is left" in finish_gate.decide({"session_id": "S1", "cwd": str(nowhere)})["reason"]
     rep = tmp_path / "e2e.md"
     rep.write_text("AC1 pass on the stack")
+    monkeypatch.setattr(sw, "running_stacks", lambda k, *a, **kw: [{"name": "sw-s", "url": "https://localhost:44340", "running": True, "http": 200}])
     try:
-        sw.surface_cmd(["surface", "verify", "NEW-1", "--file", str(rep), "--env", "https://staging.degreed.com"])
+        sw.surface_cmd(["surface", "verify", "NEW-1", "--file", str(rep), "--env", "https://staging.degreed.com", "--result", "verified"])
         raise AssertionError("the whole-ticket check passed on staging")
     except ValueError as e:
-        assert "local stack" in str(e)
-    assert "the work is complete" in sw.surface_cmd(["surface", "verify", "NEW-1", "--file", str(rep), "--env", "https://localhost:44340"])
+        assert "running local stack" in str(e)
+    assert "the work is complete" in sw.surface_cmd(["surface", "verify", "NEW-1", "--file", str(rep), "--env", "https://localhost:44340",
+                                                     "--result", "verified"])
     assert finish_gate.decide({"session_id": "S1", "cwd": str(nowhere)}) is None             # complete: the run may end
+
+
+def _all_done(monkeypatch, tmp_path, key="NEW-1", verified=True):
+    home = Path(sw.home())
+    report = _breakdown(home, key=key)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "S5")
+    _ready_to_build(key, report)
+    for item in ("W1", "W2"):
+        journey.record_start(key, item, home, "shipwright/%s-%s" % (key, item), "cb")
+        monkeypatch.setattr(journey, "done_gate", lambda k, i, prog, root=None: {"passed": 1 if verified else 0, "unverified": 0 if verified else 1,
+                                                                                 "criteria": 1, "stack": "s", "branch": "b", "started_at": 0, "verified": verified})
+        sw.surface_cmd(["surface", "done", key, item])
+    rep = tmp_path / "e2e.md"
+    rep.write_text("AC1 unverified: no stack here")
+    nowhere = tmp_path / "start"
+    nowhere.mkdir(exist_ok=True)
+    return rep, nowhere
+
+
+def test_the_whole_ticket_is_not_called_checked_on_an_address_that_is_not_a_running_stack(tmp_path, monkeypatch):
+    """PD-135675 (2026-11-27): the run recorded the check on a dev server's address (localhost:44330) and the CLI printed "the whole ticket was
+    checked ... the work is complete" while the report said every criterion was unverified."""
+    rep, _ = _all_done(monkeypatch, tmp_path)
+    monkeypatch.setattr(sw, "running_stacks", lambda k, *a, **kw: [{"name": "sw-s", "url": "https://localhost:44340", "running": True, "http": 200}])
+    for argv, why in ((["--env", "http://localhost:44330", "--result", "verified"], "running local stack"),
+                      (["--env", "https://localhost:44340"], "--result verified|unverified")):
+        try:
+            sw.surface_cmd(["surface", "verify", "NEW-1", "--file", str(rep)] + argv)
+            raise AssertionError("accepted %s" % argv)
+        except ValueError as e:
+            assert why in str(e), str(e)
+
+
+def test_a_check_that_could_not_run_is_recorded_unverified_and_lets_the_run_end(tmp_path, monkeypatch):
+    """The Stop hook kept demanding the whole-ticket check after the run said no stack could run (PD-135675): an honest unverified result ends it."""
+    rep, nowhere = _all_done(monkeypatch, tmp_path)
+    monkeypatch.setattr(sw, "running_stacks", lambda k, *a, **kw: [])
+    assert "whole-ticket check is left" in finish_gate.decide({"session_id": "S5", "cwd": str(nowhere)})["reason"]
+    try:
+        sw.surface_cmd(["surface", "verify", "NEW-1", "--file", str(rep), "--result", "unverified", "--reason", "no stack"])
+        raise AssertionError("an unverified check with no allowed reason was recorded")
+    except ValueError as e:
+        assert "needs-person-sign-in:" in str(e)
+    out = sw.surface_cmd(["surface", "verify", "NEW-1", "--file", str(rep), "--result", "unverified",
+                          "--reason", "ENV: no local stack runs on this machine (stack ls is empty)"])
+    assert "NOT verified" in out and "complete" not in out
+    assert finish_gate.decide({"session_id": "S5", "cwd": str(nowhere)}) is None
+    prog = json.loads((Path(sw.home()) / "surfaces" / "NEW-1.progress.json").read_text())
+    assert prog["final_check"]["verified"] is False
+
+
+def test_items_that_passed_nothing_on_the_stack_never_make_the_ticket_verified(tmp_path, monkeypatch):
+    rep, _ = _all_done(monkeypatch, tmp_path, verified=False)
+    monkeypatch.setattr(sw, "running_stacks", lambda k, *a, **kw: [{"name": "sw-s", "url": "https://localhost:44340", "running": True, "http": 200}])
+    try:
+        sw.surface_cmd(["surface", "verify", "NEW-1", "--file", str(rep), "--env", "https://localhost:44340", "--result", "verified"])
+        raise AssertionError("verified with no item checked on the stack")
+    except ValueError as e:
+        assert "no item passed a criterion on the stack" in str(e)
 
 
 def test_the_session_waits_while_the_questions_are_with_the_person(tmp_path, monkeypatch):

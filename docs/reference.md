@@ -42,7 +42,7 @@ surface question KEY --class C --question Q --default D --evidence E   a breakdo
 surface next KEY [--all]                      one ready item with its start commands
 surface block KEY ITEM --class stuck|access-unrecoverable --reason T [--attempts T]
 surface done KEY ITEM                         finish an item (refused unless its task passed, ran on the local stack, and every criterion passed or is allowed-unverified)
-surface verify KEY --file REPORT --env STACK_URL   the whole-ticket check (localhost only)
+surface verify KEY --file REPORT --result verified --env STACK_URL | --result unverified --reason R   the whole-ticket check (a running local stack, or why it could not run)
 ```
 
 **Task state (per worktree, enforced by the hooks)**
@@ -68,7 +68,8 @@ design-compare --expected F --actual B        Figma values against computed valu
 **Other**
 ```
 resume [KEY] [--json]       unfinished or cut-off work and how to continue
-status [--json] [--all]     where the work stands (what the live mod shows)
+status [--json] [--all]     where the work stands (what the live mod shows), with each run's health first
+health [--json]             each recent run: working, waiting on you, waiting on its work (what, since when), or stalled
 outcome KEY                 whether the PR merged and whether anyone edited it after the last push
 telemetry [KEY] [report]    what runs cost and where they stalled
 doctor [--json]             is this machine ready (never prints a secret)

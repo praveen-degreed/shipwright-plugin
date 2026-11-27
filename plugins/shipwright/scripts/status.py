@@ -105,7 +105,16 @@ def _ago(sec: int) -> str:
 
 def main(a: list) -> int:
     tasks = collect("--all" in a)
-    print(json.dumps(tasks) if "--json" in a else render(tasks))
+    if "--json" in a:
+        print(json.dumps(tasks))
+        return 0
+    try:   # each run's health first: working, waiting on you, waiting on its work, or stalled
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import health
+        print(health.render(health.runs()) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+    print(render(tasks))
     return 0
 
 

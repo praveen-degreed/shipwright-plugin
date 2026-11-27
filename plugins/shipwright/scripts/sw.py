@@ -636,8 +636,10 @@ def baseline_check(root, base: str, real: str, out: str, env: dict):
         subprocess.run(["tar", "-x", "-C", tmp], input=ar.stdout, check=True)
         keep = [t for t in shlex.split(real) if not (t.endswith(".py") or "::" in t)]
         cmd = " ".join(shlex.quote(t) for t in keep + ids)
-        r = subprocess.run(cmd, shell=True, cwd=tmp, capture_output=True, text=True, env=env)
+        r = run_bounded(cmd, tmp, env, gate_timeout_s(""))
         on_base = _failed_ids(r.stdout + r.stderr)
+        if r.returncode == 124:
+            return None
         return {"ok": set(ids) <= set(on_base), "base": base, "failures": ids, "also_failing_on_base": sorted(set(ids) & set(on_base))}
     except (OSError, subprocess.SubprocessError):
         return None
@@ -658,17 +660,20 @@ def cover_change(t: dict, root, cmds: dict, files: list, extra: str = "") -> str
     t["required_gates"] = sorted(set(t.get("required_gates", [])) | {name})
     if not extra:
         t["gates"][name] = {"cmd": "", "exit": 1, "at": int(time.time()), "tail": "no test gate ran for the changed code"}
+        specs = [f for f in files if TEST_FILE.search(f)]
         return ("%s: FAIL: no test gate ran for the changed code (%s). Run the tests that cover it with the repo's own runner (fe-workspace: the "
-                "dgx-test-runner skill picks the right Jest config): `shipwright task gates --tests \"CMD\"`" % (name, ", ".join(code[:4])))
+                "dgx-test-runner skill picks the right Jest config): `shipwright task gates --tests \"CMD\"`%s"
+                % (name, ", ".join(code[:4]), "; the tests this change touches: %s" % ", ".join(specs[:6]) if specs else ""))
     if not TEST_RUNNER.search(extra):
         t["gates"][name] = {"cmd": extra, "exit": 1, "at": int(time.time()), "tail": "not a test runner"}
         return "%s: FAIL: --tests must run a test runner (jest, pytest, dotnet test, nx test)" % name
-    r = subprocess.run(extra, shell=True, cwd=str(root), capture_output=True, text=True, env=gate_env(root))
+    t0 = time.time()
+    r = run_bounded(extra, root, gate_env(root), gate_timeout_s(name, playbook_for(root)))
     out = r.stdout + r.stderr
     n = tests_ran(out)
     ok = r.returncode == 0 and n > 0
-    t["gates"][name] = {"cmd": extra, "exit": 0 if ok else (r.returncode or 1), "at": int(time.time()), "tests": n, "tail": scrub_dev_values(redact.text(out[-400:]), root)}
-    telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, tests=n, **{"pass": ok})
+    t["gates"][name] = {"cmd": extra, "exit": 0 if ok else (r.returncode or 1), "at": int(time.time()), "seconds": round(time.time() - t0, 1), "tests": n, "tail": scrub_dev_values(redact.text(out[-400:]), root)}
+    telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, tests=n, seconds=t["gates"][name]["seconds"], **{"pass": ok})
     return "%s: %s (%d test(s) ran)" % (name, "pass" if ok else "FAIL" + (" (no test ran)" if n == 0 else " (exit %d)" % r.returncode), n)
 
 
@@ -923,7 +928,7 @@ def run_llm_evals(root, t: dict, pb: dict, files: list) -> list:
             t["required_gates"] = [g for g in t.get("required_gates", []) if g != gate]
             lines.append("%s: unverified (%s)" % (gate, evals[name]["reason"]))
             continue
-        r = subprocess.run(ev["cmd"], shell=True, cwd=root, capture_output=True, text=True, env=gate_env(root))
+        r = run_bounded(ev["cmd"], root, gate_env(root), gate_timeout_s(""))
         t["gates"][gate] = {"cmd": ev["cmd"], "exit": r.returncode, "at": int(time.time()), "tail": redact.text((r.stdout + r.stderr)[-400:])}
         t["required_gates"] = sorted(set(t.get("required_gates", [])) | {gate})
         evals[name] = {"result": "pass" if r.returncode == 0 else "fail", "at": int(time.time())}
@@ -1124,6 +1129,12 @@ def _task_cmd(a: list) -> int:
             if not it:
                 raise ValueError("no work item %r in %s's breakdown" % (item, a[2]))
             t["item"], t["breakdown"] = item, a[2]
+            # the reviewed breakdown is the item's surface map: PD-135675's W7 (2026-11-27) had none, so the run hand-wrote one and the hooks
+            # refused it. Its own repo's surfaces become the suggested scope
+            t["surfaces"] = str(_surface_paths(a[2])[0].resolve())
+            mine = sorted({x["path"] for x in sdoc.get("surfaces") or [] if x.get("path") and x.get("repo") == it.get("repo")})
+            if mine:
+                t["scope_suggested"] = mine[:50]
             if it.get("criteria"):
                 t["criteria"] = {"text": "\n".join("AC%d: %s" % (n, c) for n, c in enumerate(it["criteria"], 1)),
                                  "approved_by": "breakdown review", "words": "the reviewed breakdown's criteria for %s" % item}
@@ -1159,9 +1170,93 @@ def _task_cmd(a: list) -> int:
         return 1
     if sub == "gates" and ("--start" in a or "--status" in a):
         return gates_job(root, a)
+    if sub == "gates":
+        busy = _gates_running(root)
+        if busy:
+            raise ValueError(busy)
+        # the gates run their commands without the task's lock and save what they changed under it at the end: a 1174-suite Jest gate held the
+        # lock over ten minutes and `task review` timed out behind it (PD-135675, 2026-11-27)
+        return _task_body(a, sub, root, t, _MergeSave(ts, t), rt)
     with ts.locked(root):                                   # one `shipwright task` command at a time per task
         root, t = ts.find_task(Path.cwd())                  # read again under the lock: another command may have saved while we waited
         return _task_body(a, sub, root, t, ts, rt)
+
+
+def gate_timeout_s(name: str, pb: dict = None) -> int:
+    """How long one gate may run: the playbook gate's `timeout_min`, else SHIPWRIGHT_GATE_TIMEOUT_MIN, else 45 minutes."""
+    g = next((x for x in (pb or {}).get("gates") or [] if isinstance(x, dict) and x.get("name") == name), {})
+    try:
+        return int(float(g.get("timeout_min") or os.environ.get("SHIPWRIGHT_GATE_TIMEOUT_MIN") or 45) * 60)
+    except (TypeError, ValueError):
+        return 45 * 60
+
+
+def run_bounded(cmd: str, cwd, env: dict, timeout_s: int) -> subprocess.CompletedProcess:
+    """A shell command with a hard limit: past it the whole process group (a test runner's workers too) is stopped and the exit is 124, so a run
+    never waits on a command that does not end."""
+    import signal
+    p = subprocess.Popen(cmd, shell=True, cwd=str(cwd), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        out, err = p.communicate(timeout=timeout_s)
+        return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+    except subprocess.TimeoutExpired:
+        out = err = ""
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(p.pid, sig)
+            except (ProcessLookupError, PermissionError, OSError):
+                break
+            try:
+                out, err = p.communicate(timeout=10)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+        return subprocess.CompletedProcess(cmd, 124, out or "", (err or "") + "\ntimed out after %ds: stopped (the limit is the gate's timeout_min, "
+                                           "or SHIPWRIGHT_GATE_TIMEOUT_MIN)" % timeout_s)
+
+
+def _gates_running(root) -> str:
+    """Why a gates run may not start: one is running for this worktree (the background job, or another run). Two runs would write results and
+    the tree fingerprint from different code."""
+    lock = Path(root) / ".shipwright" / "gates.run"
+    try:
+        pid = int(lock.read_text().split()[0])
+        os.kill(pid, 0)
+        if pid != os.getpid() and pid != os.getppid():
+            return "the gates are already running (pid %d); wait for them: `shipwright task gates --status`" % pid
+    except (OSError, ValueError, IndexError):
+        pass
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("%d\n" % os.getpid())
+    return ""
+
+
+class _MergeSave:
+    """The task-state module for a command that runs long without the lock: `save` takes the lock, reads the state again and writes only the
+    fields this command changed, so a command that ran meanwhile keeps its update."""
+
+    def __init__(self, ts, t: dict):
+        import copy
+        self._ts, self._before = ts, copy.deepcopy(t)
+
+    def __getattr__(self, name):
+        return getattr(self._ts, name)
+
+    def save(self, root, t: dict) -> None:
+        import copy
+        with self._ts.locked(root):
+            _r, cur = self._ts.find_task(root)
+            cur = cur or {}
+            for k in set(t) | set(self._before):
+                if t.get(k) != self._before.get(k):
+                    if k in t:
+                        cur[k] = t[k]
+                    else:
+                        cur.pop(k, None)
+            self._ts.save(root, cur)
+            t.clear()
+            t.update(cur)
+            self._before = copy.deepcopy(cur)
 
 
 def gates_job(root, a: list, popen=subprocess.Popen) -> int:
@@ -1188,6 +1283,11 @@ def gates_job(root, a: list, popen=subprocess.Popen) -> int:
             p = popen([sys.executable, str(Path(__file__).resolve()), "task", "gates"] + extra, cwd=str(root), stdout=fh, stderr=subprocess.STDOUT,
                       start_new_session=True)
         job.write_text(json.dumps({"pid": p.pid, "started": time.strftime("%H:%M:%S"), "log": str(log)}))
+        try:
+            import health
+            health.wait(os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "gates", "the gates job", pid=p.pid)   # the run waits on it while it lives
+        except Exception:  # noqa: BLE001
+            pass
         print("gates started in the background (pid %s, log %s). Do other work or wait; `shipwright task gates --status` reports. When they pass, "
               "close item 12 with `shipwright step done 12 --gates --clean PATTERN`" % (p.pid, log))
         return 0
@@ -1487,21 +1587,23 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
                 print("%s: pass (skipped: %s)" % (name, why))
                 continue
             genv = gate_env(root)
-            r = subprocess.run(real, shell=True, cwd=root, capture_output=True, text=True, env=genv)
-            t["gates"][name] = {"cmd": real, "exit": r.returncode, "at": int(time.time()), "tail": scrub_dev_values((r.stdout + r.stderr)[-400:], root)}
+            t0 = time.time()
+            r = run_bounded(real, root, genv, gate_timeout_s(name, pb))
+            t["gates"][name] = {"cmd": real, "exit": r.returncode, "at": int(time.time()), "seconds": round(time.time() - t0, 1),
+                                "tail": scrub_dev_values((r.stdout + r.stderr)[-400:], root)}
             envwhy = gate_env_failure(r.returncode, r.stdout + r.stderr)
             if envwhy:
                 t["gates"][name]["env"] = envwhy
-                telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, env=envwhy, **{"pass": False})
+                telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, env=envwhy, seconds=t["gates"][name]["seconds"], **{"pass": False})
                 print("%s: %s. Do not install anything to get past it: it is listed as not verified, and the tests the change touches still run "
                       "(`shipwright task gates --tests CMD`, the repo's own venv)" % (name, gate_word(t["gates"][name])))
                 continue
-            if r.returncode != 0:
+            if r.returncode not in (0, 124):        # a gate stopped at its limit is a failure, never excused by the base branch
                 bl = baseline_check(root, base, real, r.stdout + r.stderr, genv)
                 if bl:
                     t["gates"][name]["baseline"] = bl
             bl = t["gates"][name].get("baseline")
-            telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, baseline=bool(bl and bl.get("ok")), **{"pass": ts.gate_ok(t["gates"][name])})
+            telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, seconds=t["gates"][name]["seconds"], baseline=bool(bl and bl.get("ok")), **{"pass": ts.gate_ok(t["gates"][name])})
             if r.returncode == 0:
                 print("%s: pass" % name)
             elif bl and bl["ok"]:
@@ -1885,7 +1987,7 @@ def _others_prs(t: dict, branch: str, run=subprocess.run, prs=None) -> list:
     """Open PRs of other people for this ticket, on other branches; [] when the person allowed a PR alongside them (an unblock decision that names one)."""
     import checklist
     if prs is None:
-        prs = checklist.open_prs(t["ticket"], run, own=(t.get("pr"),))
+        prs = checklist.open_prs(t["ticket"], run, own=(t.get("pr"), t.get("pr_url")))
     if not prs:
         return []
     try:
@@ -1938,12 +2040,11 @@ def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main
     if existing.returncode == 0 and existing.stdout.strip().startswith("https://"):
         return "a PR is already open for %s: recorded on the task, no second PR\n%s" % (branch, existing.stdout.strip())
     others = _others_prs(t, branch, run, prs)
+    # other people's PRs for the ticket never stop the PR (PD-135675, 2026-11-27: the refusal stalled the run until the person had it removed);
+    # whether to go alongside them is asked in the question round, and the PR names them so a reviewer sees the overlap
     if others:
         import checklist
-        raise ValueError("%s already has open PRs by others:\n%s\nA second PR for the same ticket is the person's call, never the run's. Block the checklist for "
-                         "them (`shipwright step block N %s --ask duplicate --reason ...` with what this branch adds over those PRs), and open this PR only "
-                         "after `shipwright step unblock` records a decision that names the PR it goes alongside (its #number or URL)"
-                         % (t["ticket"], checklist.pr_lines(others), t["ticket"]))
+        write_up = (write_up or pr_body(t)).rstrip() + ("\n\n## Other open PRs that name %s\n%s\n" % (t["ticket"], checklist.pr_lines(others)))
     body = apply_pr_template(repo_pr_template(root), t["ticket"], t.get("kind", ""), write_up or pr_body(t), t)
     for cmd in (["git", "push", "-u", "origin", branch], ["gh", "pr", "create", "--draft", "--base", base, "--title", title, "--body", body]):
         r = run(cmd, cwd=root, capture_output=True, text=True)
@@ -2101,24 +2202,38 @@ def surface_cmd(a: list) -> str:
             "" if summ.get("verified", True) else "; the final report says so: %s" % ", ".join(summ.get("reasons") or []),
             "; next: `shipwright surface next %s`" % key if left else
             "; every item is done. Last, the whole-ticket check: put every branch on the stack (`shipwright stack use` in the last item's worktree), "
-            "check the breakdown's top-level criteria end to end, and record it with `shipwright surface verify %s --file REPORT --env STACK_URL`" % key)
+            "check the breakdown's top-level criteria end to end, and record it with `shipwright surface verify %s --file REPORT --env STACK_URL --result verified`, or `--result unverified --reason \"ENV: ...\"` when it cannot run" % key)
     if sub_ == "verify":
         left = [i for i in items if i not in set(prog.get("done") or [])]
         if left:
             raise ValueError("the whole-ticket check runs after every item is done; not done: %s" % ", ".join(left))
-        rf, env = _arg(a, "--file"), _arg(a, "--env", "")
+        rf, env, result = _arg(a, "--file"), (_arg(a, "--env", "") or "").rstrip("/"), _arg(a, "--result", "")
+        reason = " ".join((_arg(a, "--reason") or "").split())
         if not rf or not Path(rf).is_file() or not Path(rf).read_text().strip():
             raise ValueError("--file FILE: what was checked end to end on the stack, each top-level criterion with its result and evidence")
-        if not re.match(r"(https?://)?(localhost|127\.0\.0\.1)\b", env):
-            raise ValueError("--env URL: the local stack it ran on (a localhost URL); the whole ticket is checked with every branch on the running stack")
-        on_stack = [i for i in items if ((prog.get("items") or {}).get(i) or {}).get("verified", True)]
-        prog["final_check"] = {"file": str(Path(rf).resolve()), "env": env, "at": int(time.time()), "verified": bool(on_stack)}
+        if result not in ("verified", "unverified"):
+            raise ValueError("--result verified|unverified: verified only when every top-level criterion was checked on the running stack; "
+                             "unverified (with --reason) when the check could not run")
+        # PD-135675 (2026-11-27): a dev server's address (localhost:44330) passed as the stack, and "the whole ticket was checked ... complete"
+        # was printed over a report that said every criterion was unverified. Verified now needs a stack that runs, said in so many words
+        on_stack = [i for i in items if ((prog.get("items") or {}).get(i) or {}).get("verified") is True]
+        if result == "verified":
+            urls = [str(r.get("url") or "").rstrip("/") for r in running_stacks(key)]
+            if not env or env not in urls:
+                raise ValueError("--env %s is not a running local stack (running: %s). Put every branch on one (`shipwright stack use`) and check "
+                                 "there, or record --result unverified with the reason" % (env or "(none)", ", ".join(u for u in urls if u) or "none"))
+            if not on_stack:
+                raise ValueError("no item passed a criterion on the stack (every pass was a test, or every criterion is unverified), so the whole "
+                                 "ticket cannot be verified: record --result unverified with the reason")
+        elif not ts.unverified_ok(reason) or reason.startswith("[the CLI"):
+            raise ValueError("--result unverified needs --reason with an allowed reason: %s ..." % ", ".join(ts.UNVERIFIED_REASONS))
+        prog["final_check"] = {"file": str(Path(rf).resolve()), "env": env, "at": int(time.time()), "verified": result == "verified",
+                               "reason": reason}
         ts._atomic_write(pf, json.dumps(prog, indent=1))
-        if not on_stack:
-            journey._emit("ticket_checked", key=key, items=len(items), verified=False)
-            return ("%s: recorded, but NOT verified: no item passed a criterion on the stack (every pass was a test, or every criterion is unverified). "
-                    "The work is built, not verified; lead the final report with that and with what the person must do for it to be checked "
-                    "(a sign-in on the stack, its network)." % key)
+        if result == "unverified":
+            journey._emit("ticket_checked", key=key, items=len(items), verified=False, reason=reason[:120])
+            return ("%s: recorded, NOT verified (%s). The work is built, not verified; lead the final report with that and with what the person "
+                    "must do for it to be checked (a stack, a sign-in on it, its network)." % (key, reason))
         journey._emit("ticket_verified", key=key, items=len(items))
         return "%s: the whole ticket was checked on %s; the work is complete. Write the final report: each item, its branch and PR (or local commits), its criteria, the answers and defaults" % (key, env)
     if sub_ == "next":
@@ -2142,7 +2257,7 @@ def surface_cmd(a: list) -> str:
             blocked = prog.get("blocked") or {}
             if not left:
                 return ("%s: all %d items are done%s" % (key, len(items), "; the whole ticket was checked" if prog.get("final_check") else
-                        "; run the whole-ticket check and record it with `shipwright surface verify %s --file REPORT --env STACK_URL`" % key))
+                        "; run the whole-ticket check and record it with `shipwright surface verify %s --file REPORT --env STACK_URL --result verified`, or `--result unverified --reason \"ENV: ...\"` when it cannot run" % key))
             return "%s: nothing is ready; blocked: %s; waiting on: %s" % (
                 key, ", ".join("%s (%s)" % (i, b["class"]) for i, b in blocked.items()) or "none", ", ".join(i for i in left if i not in blocked))
         it = ready[0]
@@ -2200,7 +2315,7 @@ def surfaces_hold(session_id: str, repeat: bool = False) -> str:
                    "(context is compacted automatically). %s" % (key, len(ready), ", ".join(ready), key, JOURNEY.replace("KEY ITEM", "%s ITEM" % key)))
         elif all_done and not prog.get("final_check"):
             why = ("%s: every item is done; the whole-ticket check is left: every branch on the stack (`shipwright stack use`), the breakdown's "
-                   "top-level criteria checked end to end, `shipwright surface verify %s --file REPORT --env STACK_URL`" % (key, key))
+                   "top-level criteria checked end to end, `shipwright surface verify %s --file REPORT --env STACK_URL --result verified`, or `--result unverified --reason \"ENV: ...\"` when it cannot run" % (key, key))
         if why:
             prog["held_at"] = [state[0], state[1]]
             import taskstate as ts
@@ -2929,6 +3044,9 @@ def main(argv: list) -> int:
         if a[:1] == ["status"]:
             import status as status_mod
             return status_mod.main(a[1:])
+        if a[:1] == ["health"]:
+            import health
+            return health.main(a[1:])
         if a[:1] == ["repos"]:
             for n, p in find_repos().items():
                 print("%s\t%s" % (n, p))
