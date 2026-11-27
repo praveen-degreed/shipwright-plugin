@@ -24,9 +24,30 @@ def decide(event: dict):
     if not t:
         return None
     ph, nxt = taskstate.phase(t)
+    phase_mark(event, t, ph)
     if not nxt:
         return None
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "Phase is now %s. Next: %s" % (ph, nxt)}}
+
+
+def phase_mark(event: dict, t: dict, ph: str) -> None:
+    """Telemetry `phase_entered` when a task's phase changes, so the report can say how long each phase took (it showed 0.0 minutes everywhere)."""
+    try:
+        import health
+        import telemetry
+        sid = str(event.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")
+        if not sid:
+            return
+        tag = "%s %s" % (t.get("ticket", ""), t.get("item") or "")
+        d = health.load(sid)
+        if (d.get("phases") or {}).get(tag) == ph:
+            return
+        d.setdefault("phases", {})[tag] = ph
+        d.setdefault("session", sid)
+        health._save(sid, d)
+        telemetry.emit("phase_entered", session=sid, key=t.get("breakdown") or t.get("ticket", ""), item=tag.strip(), phase=ph)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 STEP_CMD = re.compile(r"\bshipwright\s+step\s+(done|skip|block|facts)\b(?:\s+(\d+))?")

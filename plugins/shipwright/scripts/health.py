@@ -244,10 +244,18 @@ def watch(interval: int = 60, idle_hours: float = 3.0) -> int:
         time.sleep(interval)
 
 
-def subagent_stop(event: dict) -> None:
-    """SubagentStop hook: a subagent ended, so the run no longer waits on it."""
+def subagent_stop(event: dict, now: float = None) -> None:
+    """SubagentStop hook: a subagent ended, so the run no longer waits on it. A background agent's time and tokens are recorded here: the tool call
+    that started it returned at once, so telemetry had 0 seconds and 0 tokens for every reviewer and expert (PD-135675)."""
     try:
-        done(_sid(event), "agent", ref=str(event.get("agent_id") or ""), what=str(event.get("agent_type") or ""))
+        sid, ref, typ = _sid(event), str(event.get("agent_id") or ""), str(event.get("agent_type") or "")
+        w = next((x for x in load(sid).get("waits") or [] if x.get("kind") == "agent" and (ref and x.get("ref") == ref or typ and x.get("what") == typ)), None)
+        done(sid, "agent", ref=ref, what=typ)
+        if w:
+            import telemetry
+            u = telemetry.usage(str(event.get("agent_transcript_path") or ""))
+            telemetry.emit("subagent_end", session=sid, type=w.get("what"), background=True, seconds=round((now or time.time()) - float(w.get("since") or 0)),
+                           total_tokens=sum(int(u.get(k) or 0) for k in telemetry.TOKEN_KEYS), **{k: u[k] for k in telemetry.TOKEN_KEYS if k in u})
     except Exception:  # noqa: BLE001
         pass
 

@@ -107,3 +107,28 @@ def test_the_report_puts_refusals_time_and_reasoning_per_run(capsys):
     out = capsys.readouterr().out
     assert "blocked at item 9 (clarify)" in out and "refused: the fix changes none of the places" in out and "fix cb:gen.py" in out
     assert "saved coaches" in out
+
+
+def test_the_report_names_the_weakest_steps(monkeypatch, capsys):
+    """0.20.8: the report showed 0.0 minutes and 0-second agents everywhere and never said where a run was weakest."""
+    def ev(ts, event, **f):
+        return dict({"ts": "2026-11-26T%s:00Z" % ts, "event": event, "session": "S1", "key": "PD-9"}, **f)
+    rs = [ev("06:00", "phase_entered", item="PD-9 W1", phase="implement"),
+          ev("06:40", "gate_result", gate="jest-related-lxp", seconds=720, **{"pass": True}),
+          ev("06:50", "gate_result", gate="build", seconds=30, **{"pass": False}),
+          ev("07:00", "phase_entered", item="PD-9 W1", phase="review"),
+          ev("07:05", "stop_blocked", reason="Shipwright task PD-9 is not finished (phase: review):\n- no independent review recorded (x)"),
+          ev("07:06", "stop_blocked", reason="Shipwright task PD-9 is not finished (phase: review):\n- no independent review recorded (x)"),
+          ev("07:10", "subagent_end", type="shipwright:independent-reviewer", seconds=900, total_tokens=5000),
+          ev("07:20", "guard_denied", reason="a command named by a variable cannot be checked"),
+          ev("07:30", "item_done", item="W1", minutes=90, passed=0, criteria=4),
+          ev("07:30", "phase_entered", item="PD-9 W1", phase="done")]
+    w = telemetry.weakest(telemetry.runs(rs))
+    text = "\n".join(w)
+    assert "slowest phases: implement 60 min, review 30 min" in text
+    assert "slowest gates: jest-related-lxp 12.0 min" in text and "failing gates: build 1 of 1" in text
+    assert "Stop-hook holds (2): review: no independent review recorded (2)" in text
+    assert "background agents: shipwright:independent-reviewer 15 min" in text
+    assert "criteria checked on the stack: 0 of 4 (0%)" in text
+    run = telemetry.runs(rs + [ev("07:31", "item_started", item="W1"), ev("07:32", "ticket_verified")])[0]
+    assert "whole ticket not verified" in "\n".join(telemetry._fmt_run(run))          # nothing passed on the stack: never "verified"

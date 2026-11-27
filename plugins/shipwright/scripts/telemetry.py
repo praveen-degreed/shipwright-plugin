@@ -199,6 +199,7 @@ def runs(rows: list) -> list:
                 bd["round"].setdefault("questions", r.get("questions"))
             elif ev == "batch_closed":
                 bd["round"].update({k: r.get(k) for k in ("questions", "answered", "defaults")}, closed=True)
+        weak = _weak_parts(rs)
         state = next((r for r in reversed(rs) if r["event"] == "run_state"), {})
         usage = next((r for r in reversed(rs) if r["event"] == "session_usage"), {})
         reasoning = next((r for r in reversed(rs) if r["event"] == "phase1"), {})
@@ -216,8 +217,101 @@ def runs(rows: list) -> list:
                     "reasoning": {k: v for k, v in reasoning.items() if k not in ("ts", "event", "session", "key")},
                     "source_checks": checks,
                     "guard_denied": [r.get("reason", "") for r in rs if r["event"] == "guard_denied"],
-                    "stop_blocked": sum(1 for r in rs if r["event"] == "stop_blocked")})
+                    "stop_blocked": sum(1 for r in rs if r["event"] == "stop_blocked"),
+                    "weak": weak})
     return sorted(out, key=lambda x: x["start"] or "")
+
+
+def _ts(r) -> float:
+    try:
+        return datetime.datetime.strptime(r.get("ts", ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _stop_why(reason: str) -> str:
+    m = re.search(r"\(phase: ([^)]+)\)", reason or "")
+    if m:
+        first = re.search(r"\):\s*-\s*([^\n(]{0,70})", reason)
+        return "%s: %s" % (m.group(1), first.group(1).strip() if first else "")
+    return (reason or "?").split(":")[0][:70] if re.match(r"^[A-Z]+-\d+:", reason or "") is None else re.sub(r"^[A-Z]+-\d+: ", "", reason)[:70]
+
+
+def _weak_parts(rs: list) -> dict:
+    """Where a run spent its time and where it fought the plugin: minutes per phase, gate seconds and failures, Stop-hook holds by reason, guard
+    denials, background agents' time, the items' minutes and the share of criteria checked on the stack (0.20.8: the report never showed any of it)."""
+    phase = defaultdict(float)
+    last = {}
+    for r in rs:
+        if r["event"] == "phase_entered":
+            k = r.get("item") or r.get("key")
+            if k in last:
+                phase[last[k][0]] += max(0.0, _ts(r) - last[k][1]) / 60
+            last[k] = (r.get("phase") or "?", _ts(r))
+    end = _ts(rs[-1]) if rs else 0
+    for k, (ph, t0) in last.items():
+        phase[ph] += max(0.0, end - t0) / 60
+    gates = defaultdict(lambda: {"runs": 0, "fails": 0, "seconds": 0.0})
+    for r in rs:
+        if r["event"] == "gate_result":
+            g = gates[r.get("gate") or "?"]
+            g["runs"] += 1
+            g["fails"] += 0 if r.get("pass") else 1
+            g["seconds"] += float(r.get("seconds") or 0)
+    agents = defaultdict(lambda: {"n": 0, "seconds": 0.0, "tokens": 0})
+    for r in rs:
+        if r["event"] == "subagent_end" and (r.get("seconds") or r.get("total_tokens")):
+            a = agents[r.get("type") or "?"]
+            a["n"] += 1
+            a["seconds"] += float(r.get("seconds") or 0)
+            a["tokens"] += int(r.get("total_tokens") or 0)
+    items = {r.get("item"): float(r.get("minutes") or 0) for r in rs if r["event"] == "item_done"}
+    crit = [r for r in rs if r["event"] == "item_done"]
+    return {"phase_minutes": {k: round(v, 1) for k, v in phase.items()},
+            "gates": {k: dict(v, seconds=round(v["seconds"])) for k, v in gates.items()},
+            "stops": dict(Counter(_stop_why(r.get("reason", "")) for r in rs if r["event"] == "stop_blocked")),
+            "denials": dict(Counter((r.get("reason") or "?")[:90] for r in rs if r["event"] == "guard_denied")),
+            "agents": {k: dict(v, seconds=round(v["seconds"])) for k, v in agents.items()},
+            "item_minutes": items,
+            "criteria": {"passed": sum(int(r.get("passed") or 0) for r in crit), "total": sum(int(r.get("criteria") or 0) for r in crit)}}
+
+
+def weakest(runs_: list, top: int = 3) -> list:
+    """The weakest steps of one run or of many, as lines: what took longest, what held or refused most, what failed most."""
+    ph, gates, stops, den, agents, items = Counter(), defaultdict(lambda: [0, 0, 0.0]), Counter(), Counter(), Counter(), Counter()
+    passed = total = 0
+    for r in runs_:
+        w = r.get("weak") or {}
+        ph.update({k: v for k, v in (w.get("phase_minutes") or {}).items()})
+        for k, g in (w.get("gates") or {}).items():
+            x = gates[k]
+            x[0], x[1], x[2] = x[0] + g["runs"], x[1] + g["fails"], x[2] + g["seconds"]
+        stops.update(w.get("stops") or {})
+        den.update(w.get("denials") or {})
+        agents.update({k: a["seconds"] for k, a in (w.get("agents") or {}).items()})
+        items.update({"%s %s" % (r["key"], k): v for k, v in (w.get("item_minutes") or {}).items()})
+        passed += (w.get("criteria") or {}).get("passed", 0)
+        total += (w.get("criteria") or {}).get("total", 0)
+    out = ["weakest steps:"]
+    if ph:
+        out.append("  slowest phases: " + ", ".join("%s %.0f min" % kv for kv in ph.most_common(top)))
+    if items:
+        out.append("  slowest items: " + ", ".join("%s %.0f min" % kv for kv in items.most_common(top)))
+    slow = sorted(gates.items(), key=lambda kv: -kv[1][2])[:top]
+    if slow and slow[0][1][2]:
+        out.append("  slowest gates: " + ", ".join("%s %.1f min over %d runs" % (k, v[2] / 60, v[0]) for k, v in slow))
+    bad = [kv for kv in sorted(gates.items(), key=lambda kv: -kv[1][1]) if kv[1][1]][:top]
+    if bad:
+        out.append("  failing gates: " + ", ".join("%s %d of %d" % (k, v[1], v[0]) for k, v in bad))
+    if stops:
+        out.append("  Stop-hook holds (%d): " % sum(stops.values()) + "; ".join("%s (%d)" % kv for kv in stops.most_common(top)))
+    if den:
+        out.append("  guard denials (%d): " % sum(den.values()) + "; ".join("%s (%d)" % kv for kv in den.most_common(top)))
+    if agents:
+        out.append("  background agents: " + ", ".join("%s %.0f min" % (k, v / 60) for k, v in agents.most_common(top)))
+    if total:
+        out.append("  criteria checked on the stack: %d of %d (%d%%)" % (passed, total, round(100 * passed / total)))
+    return out if len(out) > 1 else []
 
 
 def _minutes(a, b):
@@ -259,7 +353,8 @@ def _fmt_run(r: dict) -> list:
     if b:
         rd = b["round"]
         lines.append("  breakdown: %d item(s) started, %d done, %d blocked; whole ticket %s; question round: %s; %s min" % (
-            len(b["started"]), len(b["done"]), len(b["blocked"]), "verified on the stack" if b["verified"] else "not verified",
+            len(b["started"]), len(b["done"]), len(b["blocked"]),
+            "verified on the stack" if b["verified"] and (r.get("weak") or {}).get("criteria", {}).get("passed") else "not verified",
             ("%s questions, %s answered, %s defaults" % (rd.get("questions"), rd.get("answered"), rd.get("defaults"))) if rd.get("closed")
             else ("open (%s questions)" % rd.get("questions") if rd else "none"), r.get("minutes")))
         for wi in b["started"]:
@@ -301,8 +396,10 @@ def report(a: list) -> int:
     if not rs:
         print("no runs%s in %s" % (" for " + key if key else "", home() / "telemetry"))
         return 0
+    if len(rs) > 1:
+        print("\n".join(["across %d runs, " % len(rs) + x if i == 0 else x for i, x in enumerate(weakest(rs))]) + "\n")
     for r in rs:
-        print("\n".join(_fmt_run(r)) + "\n")
+        print("\n".join(weakest([r]) + _fmt_run(r)) + "\n")
     if len(rs) > 1:
         rt = rates(rs)
         print("across %d runs: %s" % (rt["runs"], ", ".join("%s %d" % kv for kv in rt["ended"].items())))
