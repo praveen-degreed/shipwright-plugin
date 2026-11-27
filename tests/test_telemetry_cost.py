@@ -32,15 +32,17 @@ def _transcript(tmp_path, usages, model="claude-opus-5-5", name="t.jsonl"):
 def test_every_event_carries_the_version_and_the_sessions_model_kind_and_size():
     version = json.loads((ROOT / "plugins" / "shipwright" / ".claude-plugin" / "plugin.json").read_text())["version"]
     telemetry.emit("probe", session="S1")
-    assert rows()[-1]["v"] == version and "kind" not in rows()[-1]
-    telemetry.context("S1", kind="feature", size=4, model="claude-opus-5-5", other="ignored")
+    assert rows()[-1]["v"] == version and "ticket_kind" not in rows()[-1]
+    telemetry.context("S1", ticket_kind="feature", ticket_size=4, model="claude-opus-5-5", other="ignored")
+    telemetry.emit("evidence_rejected", session="S1", kind="pr")
+    assert rows()[-1]["kind"] == "pr" and rows()[-1]["ticket_kind"] == "feature"   # the event's own kind is not the ticket's
     telemetry.emit("probe", session="S1")
     telemetry.emit("subagent_end", session="S1", model="claude-haiku-5-5")
     telemetry.emit("probe", session="S2")
     a, b, c = rows()[-3:]
-    assert (a["kind"], a["size"], a["model"]) == ("feature", 4, "claude-opus-5-5") and "other" not in a
+    assert (a["ticket_kind"], a["ticket_size"], a["model"]) == ("feature", 4, "claude-opus-5-5") and "other" not in a
     assert b["model"] == "claude-haiku-5-5"                                      # the event's own value wins over the session's
-    assert "kind" not in c                                                       # another session is not stamped
+    assert "ticket_kind" not in c                                                # another session is not stamped
 
 
 def test_dollars_come_from_the_models_list_price():
@@ -92,7 +94,7 @@ def test_tokens_and_dollars_are_booked_per_item_and_phase(tmp_path, monkeypatch)
     marks = [r for r in rows() if r["event"] == "cost_mark"]
     assert [(m["work"], m["phase"]) for m in marks] == [("PD-9 W2", "start"), ("PD-9 W2", "plan"), ("PD-9 W2", "implement")]
     assert [r["phase"] for r in rows() if r["event"] == "phase_entered"] == ["plan", "implement", "verify"]
-    assert rows()[-1]["kind"] == "feature" and rows()[-1]["size"] == 3 and rows()[-1]["model"] == "claude-opus-5-5"
+    assert rows()[-1]["ticket_kind"] == "feature" and rows()[-1]["ticket_size"] == 3 and rows()[-1]["model"] == "claude-opus-5-5"
     w = telemetry.work_costs(rows())["PD-9 W2"]
     assert w["phases"] == {"start": 1000, "plan": 4500, "implement": 5000}
     assert w["usd"] == round((5000 * 4 + 1100 * 20) / 1e6, 2)
@@ -177,7 +179,7 @@ def test_the_stop_hook_writes_the_time_split_for_shipwright_runs_only(tmp_path, 
 
 def test_the_report_shows_cost_per_work_the_time_split_and_the_version(capsys):
     def ev(ts, event, **f):
-        return dict({"ts": "2026-11-27T%s:00Z" % ts, "event": event, "session": "S7", "key": "PD-9", "v": "0.20.9", "kind": "feature", "size": 3}, **f)
+        return dict({"ts": "2026-11-27T%s:00Z" % ts, "event": event, "session": "S7", "key": "PD-9", "v": "0.20.9", "ticket_kind": "feature", "ticket_size": 3}, **f)
     rs = [ev("06:00", "cost_mark", work="PD-9 W1", phase="start", input_tokens=1_000_000, model="claude-opus-5-5"),
           ev("07:00", "cost_mark", work="PD-9 W1", phase="implement", input_tokens=3_000_000, model="claude-opus-5-5"),
           ev("07:30", "cost_mark", work="PD-9 W2", phase="implement", input_tokens=3_500_000, model="claude-opus-5-5"),

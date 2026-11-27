@@ -95,7 +95,7 @@ def phase_mark(event: dict) -> None:
         if not sid or not work:
             return
         if t:
-            telemetry.context(sid, kind=t.get("kind", ""), size=_size(t))
+            telemetry.context(sid, ticket_kind=t.get("kind", ""), ticket_size=_size(t))
         with health._locked(sid):
             d = health.load(sid)
             prev = (d.get("phases") or {}).get(work)

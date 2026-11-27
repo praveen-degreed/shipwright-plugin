@@ -127,6 +127,17 @@ def main(a: list) -> int:
     except Exception:  # noqa: BLE001
         pass
     print(render(tasks))
+    try:   # what each listed ticket's latest run achieved, where the plugin cost it, and what waits on the person
+        import telemetry
+        keys = [t.get("ticket") for t in tasks]
+        latest = {}
+        for r in telemetry.runs(telemetry._all_rows()):
+            if r["key"] in keys:
+                latest[r["key"]] = r
+        if latest:
+            print("\nfindings:\n" + telemetry.findings_text([latest[k] for k in reversed(keys) if k in latest]))
+    except Exception:  # noqa: BLE001
+        pass
     return 0
 
 

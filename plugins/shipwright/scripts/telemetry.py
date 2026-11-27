@@ -44,7 +44,7 @@ PRICES = {
     "claude-sonnet-5-5": (2.0, 10.0, 2.5, 0.10), "claude-sonnet-5": (2.0, 10.0, 2.5, 0.20), "claude-sonnet-4": (3.0, 15.0, 3.75, 0.30),
     "claude-haiku-5-5": (0.10, 0.50, 0.125, 0.01), "claude-haiku-4": (1.0, 5.0, 1.25, 0.10),
 }
-STAMPS = ("model", "kind", "size")
+STAMPS = ("model", "ticket_kind", "ticket_size")     # not "kind": evidence events already carry kind (pr, cite)
 
 
 def path(month: str = "") -> Path:
@@ -236,16 +236,40 @@ def _all_rows(since: str = "") -> list:
     return [r for r in rows if not since or r.get("ts", "") >= since]
 
 
+KEY_IN_TEXT = re.compile(r"\b[A-Z][A-Z0-9]{1,9}-\d{1,7}\b")
+
+
+def _owners(rows: list) -> list:
+    """The ticket of each row, in order. A row with no key (hooks write some before a task exists, and one session may work several tickets in
+    turn) belongs to the ticket its text names, else the one the session was working on then (the last keyed row before it in the log, the
+    log's own order breaking ties within a second), else the session's first ticket."""
+    order = sorted(range(len(rows)), key=lambda i: (rows[i].get("ts", ""), i))
+    keys, first = defaultdict(set), {}
+    for i in order:
+        r = rows[i]
+        if r.get("session") and r.get("key"):
+            keys[r["session"]].add(r["key"])
+            first.setdefault(r["session"], r["key"])
+    out, now = [""] * len(rows), {}
+    for i in order:
+        r, sid = rows[i], rows[i].get("session") or "?"
+        if r.get("key"):
+            out[i] = now[sid] = r["key"]
+            continue
+        named = [k for k in KEY_IN_TEXT.findall(" ".join(str(r.get(f) or "") for f in ("reason", "why"))) if k in keys.get(sid, ())]
+        out[i] = named[0] if named else now.get(sid) or first.get(sid, "")
+    return out
+
+
 def runs(rows: list) -> list:
     """One record per run (a session working a ticket): how it ended, per-item time, tokens, cost, refusals and subagents, and how it reasoned."""
     by = defaultdict(list)
-    keyed = {}
-    for r in rows:
-        if r.get("session") and r.get("key"):
-            keyed.setdefault(r["session"], r["key"])
-    for r in rows:
-        sid = r.get("session") or "?"
-        by[(r.get("key") or keyed.get(sid, ""), sid)].append(r)
+    for r, owner in zip(rows, _owners(rows)):
+        by[(owner, r.get("session") or "?")].append(r)
+    tickets_in = defaultdict(set)
+    for key, sid in by:
+        if key:
+            tickets_in[sid].add(key)
     out = []
     for (key, sid), rs in by.items():
         if not key:
@@ -292,6 +316,7 @@ def runs(rows: list) -> list:
         weak = _weak_parts(rs)
         state = next((r for r in reversed(rs) if r["event"] == "run_state"), {})
         usage = next((r for r in reversed(rs) if r["event"] == "session_usage"), {})
+        started = next((r for r in rs if r["event"] == "checklist_started"), {})     # older runs: the checklist's kind and the plugin version
         stamp = {k: next((r.get(k) for r in reversed(rs) if r.get(k) not in (None, "") and r["event"] != "subagent_end"), "") for k in ("v",) + STAMPS}
         split = next(({k: int(r.get(k) or 0) for k in SPLIT} for r in reversed(rs) if r["event"] == "time_split"), {})
         reasoning = next((r for r in reversed(rs) if r["event"] == "phase1"), {})
@@ -300,12 +325,13 @@ def runs(rows: list) -> list:
         phases = {name: {"seconds": sum(items[i]["seconds"] for i in rng if i in items), "units": round(sum(items[i]["units"] for i in rng if i in items))}
                   for name, rng in PHASES}
         work = work_costs(rs, usage.get("model") or stamp["model"])
-        out.append({"key": key, "session": sid, "start": rs[0].get("ts"), "end": rs[-1].get("ts"), "minutes": _minutes(rs[0].get("ts"), rs[-1].get("ts")),
+        own = [r for r in rs if r.get("key") == key] or rs            # the run's own span: rows the hooks wrote for the session around it do not stretch it
+        out.append({"key": key, "session": sid, "start": own[0].get("ts"), "end": own[-1].get("ts"), "minutes": _minutes(own[0].get("ts"), own[-1].get("ts")),
                     "breakdown": bd if (bd["started"] or bd["round"] or bd["blocked"]) else None,
                     "ended": {k: state.get(k) for k in ("furthest", "current", "blocked", "blocked_class", "pr", "closed", "items") if k in state},
                     "model": usage.get("model") or state.get("model", "") or stamp["model"], "turns": usage.get("turns"),
-                    "v": stamp["v"], "kind": stamp["kind"], "size": stamp["size"],
-                    "units": round(total_units), "dollars": cost_usd(usage, usage.get("model") or stamp["model"]) if usage else None,
+                    "v": stamp["v"] or started.get("version", ""), "kind": stamp["ticket_kind"] or started.get("kind", ""), "size": stamp["ticket_size"],
+                    "units": round(total_units), "dollars": cost_usd(usage, usage.get("model") or stamp["model"]) if usage and len(tickets_in[sid]) == 1 else None,   # a session total is one ticket's only when it worked one
                     "work": work, "time_split": split,
                     "items": {n: dict(v, units=round(v["units"])) for n, v in sorted(items.items())},
                     "phases": phases,
@@ -472,6 +498,191 @@ def weakest(runs_: list, top: int = 3) -> list:
     return out if len(out) > 1 else []
 
 
+# ------------------------------------------------------------ findings: what a run achieved, where the plugin cost it, what waits on the person
+PR_URL = re.compile(r"https://\S+?/pull/\d+")
+
+
+def _money(v: float) -> str:
+    return "$%.2f" % v if v < 10 else "$%.0f" % v
+
+
+def _clip(s, n: int = 170) -> str:
+    s = " ".join(str(s or "").split())
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
+def _titles(kind: str) -> dict:
+    try:
+        import checklist
+        return {it["id"]: it["title"] for it in checklist.template(kind if kind in ("bug", "confirm") else "bug")["items"]}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _item(n, titles: dict) -> str:
+    return "item %s (%s)" % (n, titles[n]) if n in titles else "item %s" % n
+
+
+def outcome(r: dict, task: dict = None) -> tuple:
+    """(what the run achieved, in one sentence; what waits on the person, as lines). A draft PR waiting to be merged is a finish, not a block."""
+    e, b, titles = r.get("ended") or {}, r.get("breakdown"), _titles(r.get("kind"))
+    blk = e.get("blocked")
+    reason = ((r.get("items") or {}).get(blk) or {}).get("reason", "") if blk else ""
+    m = PR_URL.search(reason)
+    pr = e.get("pr") or (m.group(0) if m else "") or (task or {}).get("pr", "")
+    you, what = [], ""
+    if b and b.get("started"):
+        pass                                     # a breakdown's story is its items; its PRs come after
+    elif e.get("blocked_class") == "merge" or (pr and not blk):
+        what = "draft PR open: %s" % pr if pr else "draft PR open"
+        you.append("review and merge the PR%s" % (" " + pr if pr else ""))
+    elif blk:
+        what = "stopped at %s: it needs you (%s)" % (_item(blk, titles), e.get("blocked_class") or "?")
+        you.append(_clip(re.sub(r"^needs a person \([^)]*\):\s*", "", reason), 300) or "decide what %s needs" % _item(blk, titles))
+    if b and b.get("started"):
+        n, done = len(b["started"]), b.get("done") or {}
+        checked = sum(1 for d in done.values() if _f((d or {}).get("passed")) > 0)
+        what = "%d of %d items built, %d checked on a running app" % (len(done), n, checked)
+        if b.get("verified") and checked:
+            what += "; the whole ticket checked on the stack"
+        if b.get("blocked"):
+            what += "; blocked: %s" % ", ".join("%s (%s)" % kv for kv in b["blocked"].items())
+            you.append("unblock %s" % ", ".join(b["blocked"]))
+        if len(done) > checked:
+            you.append("%d built item(s) were never checked on a running app: their criteria are unverified" % (len(done) - checked))
+        if len(done) < n:
+            you.append("%d item(s) not finished" % (n - len(done)))
+        if pr:
+            what += "; draft PR open: %s" % pr
+            you.insert(0, "review and merge the PR %s" % pr)
+    elif what:
+        pass
+    elif e.get("current"):
+        what = "stopped at %s" % _item(e["current"], titles)
+    else:
+        what = "no outcome recorded"
+    you += [_clip(x, 200) for x in (task or {}).get("needs") or []]
+    return what, you
+
+
+def findings(r: dict, task: dict = None, live: dict = None) -> list:
+    """A run in plain sentences: what it achieved, where the time went, what got in the way, what waits on the person. Lines that would be
+    empty are left out."""
+    what, you = outcome(r, task)
+    titles, w = _titles(r.get("kind")), r.get("weak") or {}
+    try:       # time, models, tokens, cost, errors and activity from the session's transcripts: they hold all of it, older runs too
+        import transcripts
+        ts = transcripts.stats(r["session"], _ts({"ts": r.get("start")}), _ts({"ts": r.get("end")}), price=cost_usd)
+    except Exception:  # noqa: BLE001
+        ts = {}
+    cost = ts.get("usd") if ts.get("usd") is not None else r.get("dollars")
+    head = "%s (%s%s min%s): %s" % (r["key"], (r.get("kind") + ", ") if r.get("kind") else "", "%.0f" % r["minutes"] if r.get("minutes") is not None else "?",
+                                    ", about %s" % _money(cost) if cost else "", what)
+    if live:
+        head += " [running now: %s]" % live.get("state")
+    out = [head] + ["  " + x for x in transcripts.lines(ts)] if ts else [head]
+    if not ts:
+        out.append("  (no transcript of this session on this machine: time, tokens, cost and errors unknown)")
+    items = w.get("item_minutes") or {}
+    secs = {n: it["seconds"] for n, it in (r.get("items") or {}).items() if n and it.get("seconds")}
+    if len(items) > 1:
+        top = max(items, key=items.get)
+        out.append("  longest: item %s, %.0f minutes" % (top, items[top]))
+    elif len(secs) > 1 and max(secs.values()) >= 5 * 60:
+        top = max(secs, key=secs.get)
+        out.append("  longest: %s, %.0f minutes" % (_item(top, titles), secs[top] / 60))
+    gw = []
+    stops = w.get("stops") or {}
+    for why, n in sorted(stops.items(), key=lambda kv: -kv[1])[:2]:
+        if n >= 3:            # one hold is the Stop hook keeping the run going; the same hold again and again is a step it could not do
+            gw.append("held %d times at %s" % (n, why))
+    bad = sorted(((k, g) for k, g in (w.get("gates") or {}).items() if g.get("fails")), key=lambda kv: -kv[1]["fails"])
+    if bad:
+        gw.append("gate%s %s" % ("s" if len(bad) > 1 else "", ", ".join("%s failed %d of %d" % (k, g["fails"], g["runs"]) for k, g in bad[:3])))
+    refused = [(n, x) for n, it in (r.get("items") or {}).items() for x in it.get("rejected") or []]
+    if refused:
+        n, x = refused[-1]
+        gw.append("evidence refused %d time(s), last at %s: %s" % (len(refused), _item(n, titles), _clip(x, 140)))
+    den = w.get("denials") or {}
+    if den:
+        why, n = max(den.items(), key=lambda kv: kv[1])
+        gw.append("guard denied %d command(s), most: %s" % (sum(den.values()), _clip(why, 100)))
+    out += ["  got in the way: " + x for x in gw]
+    out += ["  waiting on you: " + x for x in you]
+    return out
+
+
+def plugin_costs(runs_: list, top: int = 3) -> list:
+    """Across runs, the plugin steps that cost the most, worst first: what to fix next."""
+    holds, refused, gates, slow, den = Counter(), Counter(), defaultdict(lambda: [0, 0]), defaultdict(list), Counter()
+    why_refused = {}
+    for r in runs_:
+        w, titles = r.get("weak") or {}, _titles(r.get("kind"))
+        holds.update(w.get("stops") or {})
+        den.update(w.get("denials") or {})
+        for k, g in (w.get("gates") or {}).items():
+            gates[k][0] += g.get("fails", 0)
+            gates[k][1] += g.get("runs", 0)
+        for n, it in (r.get("items") or {}).items():
+            if not n:
+                continue
+            for x in it.get("rejected") or []:
+                refused[_item(n, titles)] += 1
+                why_refused[_item(n, titles)] = x
+            if it.get("seconds"):
+                slow[_item(n, titles)].append(it["seconds"] / 60)
+        for wi, mins in (w.get("item_minutes") or {}).items():
+            slow["%s %s" % (r["key"], wi)].append(mins)
+    out = []
+    if holds:
+        out.append("  Stop-hook holds: " + "; ".join("%s (%d)" % kv for kv in holds.most_common(top)))
+    if refused:
+        out.append("  refused evidence: " + "; ".join("%s %d time(s), e.g. %s" % (k, n, _clip(why_refused[k], 90)) for k, n in refused.most_common(top)))
+    bad = sorted(((k, v) for k, v in gates.items() if v[0]), key=lambda kv: -kv[1][0])[:top]
+    if bad:
+        out.append("  failing gates: " + ", ".join("%s %d of %d runs" % (k, v[0], v[1]) for k, v in bad))
+    if slow:
+        worst = sorted(slow.items(), key=lambda kv: -sum(kv[1]))[:top]
+        out.append("  slowest steps: " + ", ".join("%s %.0f min over %d run(s)" % (k, sum(v), len(v)) for k, v in worst))
+    if den:
+        out.append("  guard denials: " + "; ".join("%s (%d)" % (_clip(k, 80), n) for k, n in den.most_common(top)))
+    return (["Where the plugin cost the most across %d run(s), worst first:" % len(runs_)] + out) if out else []
+
+
+def task_snapshot(key: str) -> dict:
+    try:
+        return json.loads((home() / "tasks" / key / "state.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def findings_text(rs: list, live: dict = None) -> str:
+    """The findings of runs, newest first, with the plugin's costliest steps across them first when there are several."""
+    if live is None:
+        try:
+            import health
+            live = {r.get("session"): r for r in health.runs() if r.get("turn") != "ended"}     # running now: its turn is open
+        except Exception:  # noqa: BLE001
+            live = {}
+    parts = []
+    if len(rs) > 1:
+        parts.append("\n".join(plugin_costs(rs)))
+    for r in reversed(rs):
+        parts.append("\n".join(findings(r, task_snapshot(r["key"]), live.get(r["session"]))))
+    return "\n\n".join(p for p in parts if p) + "\n"
+
+
+def real_runs(rs: list) -> list:
+    """Runs on real tickets: a project key the playbooks name (PD, AIDATASCI ...). Placeholder keys from tests and pasted reports (NEW-1, X-1) are
+    left out; `--all` keeps them."""
+    try:
+        import prompt_hint
+        known = prompt_hint.project_prefixes()
+    except Exception:  # noqa: BLE001
+        known = set()
+    return [r for r in rs if not known or r["key"].split("-")[0] in known]
+
+
 def _minutes(a, b):
     try:
         f = "%Y-%m-%dT%H:%M:%SZ"
@@ -557,12 +768,19 @@ def report(a: list) -> int:
         return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
     key = next((x for x in a if not x.startswith("--") and x != arg("--since")), "")
     rs = [r for r in runs(_all_rows(arg("--since"))) if not key or r["key"] == key]
+    if not key and "--all" not in a:
+        rs = real_runs(rs)
     if "--json" in a:
-        print(json.dumps({"runs": rs, "rates": rates(rs)}, indent=1, default=str))
+        print(json.dumps({"runs": [dict(r, findings=findings(r, task_snapshot(r["key"]))) for r in rs], "rates": rates(rs)}, indent=1, default=str))
         return 0
     if not rs:
         print("no runs%s in %s" % (" for " + key if key else "", home() / "telemetry"))
         return 0
+    print(findings_text(rs))                  # first what each run achieved, where the plugin cost it, and what waits on the person
+    if not key and "--detail" not in a:
+        print("(`shipwright telemetry report KEY` or `--detail` gives each run's step-by-step detail; `--all` adds test and placeholder runs)")
+        return 0
+    print("details:\n")
     if len(rs) > 1:
         print("\n".join(["across %d runs, " % len(rs) + x if i == 0 else x for i, x in enumerate(weakest(rs))]) + "\n")
     for r in rs:
