@@ -48,7 +48,7 @@ Per item, in order: a failing test first; the change (behind an off-by-default s
 
 **Allowed unverified reasons** (a closed list; `--reason` must start with one): `needs-keys:`, `needs-deploy:`, `external-service:`, `needs-person-sign-in:`, `ENV:` (the CLI found the origin blocked, or hardware). Free text is refused.
 
-**After the last item, the whole-ticket check:** every branch on the stack (`shipwright stack use`), the breakdown's top-level criteria checked end to end, then `shipwright surface verify KEY --file REPORT --env STACK_URL` (localhost only). The Stop hook holds the session until that is recorded, or until what is left is stuck or access-unrecoverable.
+**After the last item, the whole-ticket check:** every branch on the stack (`shipwright stack use`), the breakdown's top-level criteria checked end to end, then `shipwright surface verify KEY --file REPORT --env STACK_URL --result verified` (the URL of a running local stack). When the check cannot run (no stack, nobody can sign in, its network is out of reach), record `--result unverified --reason "ENV: what was tried"` (or another allowed reason): the work is then reported built, not verified, never complete. The Stop hook holds the session until that is recorded, or until what is left is stuck or access-unrecoverable.
 
 **Local-only** (`SHIPWRIGHT_LOCAL_ONLY`): no PR; an item ends with gates, review, `stack use` and the criteria checks, `task done`, `task handoff --final`, `surface done`.
 

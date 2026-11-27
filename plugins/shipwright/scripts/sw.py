@@ -2101,24 +2101,38 @@ def surface_cmd(a: list) -> str:
             "" if summ.get("verified", True) else "; the final report says so: %s" % ", ".join(summ.get("reasons") or []),
             "; next: `shipwright surface next %s`" % key if left else
             "; every item is done. Last, the whole-ticket check: put every branch on the stack (`shipwright stack use` in the last item's worktree), "
-            "check the breakdown's top-level criteria end to end, and record it with `shipwright surface verify %s --file REPORT --env STACK_URL`" % key)
+            "check the breakdown's top-level criteria end to end, and record it with `shipwright surface verify %s --file REPORT --env STACK_URL --result verified`, or `--result unverified --reason \"ENV: ...\"` when it cannot run" % key)
     if sub_ == "verify":
         left = [i for i in items if i not in set(prog.get("done") or [])]
         if left:
             raise ValueError("the whole-ticket check runs after every item is done; not done: %s" % ", ".join(left))
-        rf, env = _arg(a, "--file"), _arg(a, "--env", "")
+        rf, env, result = _arg(a, "--file"), (_arg(a, "--env", "") or "").rstrip("/"), _arg(a, "--result", "")
+        reason = " ".join((_arg(a, "--reason") or "").split())
         if not rf or not Path(rf).is_file() or not Path(rf).read_text().strip():
             raise ValueError("--file FILE: what was checked end to end on the stack, each top-level criterion with its result and evidence")
-        if not re.match(r"(https?://)?(localhost|127\.0\.0\.1)\b", env):
-            raise ValueError("--env URL: the local stack it ran on (a localhost URL); the whole ticket is checked with every branch on the running stack")
-        on_stack = [i for i in items if ((prog.get("items") or {}).get(i) or {}).get("verified", True)]
-        prog["final_check"] = {"file": str(Path(rf).resolve()), "env": env, "at": int(time.time()), "verified": bool(on_stack)}
+        if result not in ("verified", "unverified"):
+            raise ValueError("--result verified|unverified: verified only when every top-level criterion was checked on the running stack; "
+                             "unverified (with --reason) when the check could not run")
+        # PD-135675 (2026-11-27): a dev server's address (localhost:44330) passed as the stack, and "the whole ticket was checked ... complete"
+        # was printed over a report that said every criterion was unverified. Verified now needs a stack that runs, said in so many words
+        on_stack = [i for i in items if ((prog.get("items") or {}).get(i) or {}).get("verified") is True]
+        if result == "verified":
+            urls = [str(r.get("url") or "").rstrip("/") for r in running_stacks(key)]
+            if not env or env not in urls:
+                raise ValueError("--env %s is not a running local stack (running: %s). Put every branch on one (`shipwright stack use`) and check "
+                                 "there, or record --result unverified with the reason" % (env or "(none)", ", ".join(u for u in urls if u) or "none"))
+            if not on_stack:
+                raise ValueError("no item passed a criterion on the stack (every pass was a test, or every criterion is unverified), so the whole "
+                                 "ticket cannot be verified: record --result unverified with the reason")
+        elif not ts.unverified_ok(reason) or reason.startswith("[the CLI"):
+            raise ValueError("--result unverified needs --reason with an allowed reason: %s ..." % ", ".join(ts.UNVERIFIED_REASONS))
+        prog["final_check"] = {"file": str(Path(rf).resolve()), "env": env, "at": int(time.time()), "verified": result == "verified",
+                               "reason": reason}
         ts._atomic_write(pf, json.dumps(prog, indent=1))
-        if not on_stack:
-            journey._emit("ticket_checked", key=key, items=len(items), verified=False)
-            return ("%s: recorded, but NOT verified: no item passed a criterion on the stack (every pass was a test, or every criterion is unverified). "
-                    "The work is built, not verified; lead the final report with that and with what the person must do for it to be checked "
-                    "(a sign-in on the stack, its network)." % key)
+        if result == "unverified":
+            journey._emit("ticket_checked", key=key, items=len(items), verified=False, reason=reason[:120])
+            return ("%s: recorded, NOT verified (%s). The work is built, not verified; lead the final report with that and with what the person "
+                    "must do for it to be checked (a stack, a sign-in on it, its network)." % (key, reason))
         journey._emit("ticket_verified", key=key, items=len(items))
         return "%s: the whole ticket was checked on %s; the work is complete. Write the final report: each item, its branch and PR (or local commits), its criteria, the answers and defaults" % (key, env)
     if sub_ == "next":
@@ -2142,7 +2156,7 @@ def surface_cmd(a: list) -> str:
             blocked = prog.get("blocked") or {}
             if not left:
                 return ("%s: all %d items are done%s" % (key, len(items), "; the whole ticket was checked" if prog.get("final_check") else
-                        "; run the whole-ticket check and record it with `shipwright surface verify %s --file REPORT --env STACK_URL`" % key))
+                        "; run the whole-ticket check and record it with `shipwright surface verify %s --file REPORT --env STACK_URL --result verified`, or `--result unverified --reason \"ENV: ...\"` when it cannot run" % key))
             return "%s: nothing is ready; blocked: %s; waiting on: %s" % (
                 key, ", ".join("%s (%s)" % (i, b["class"]) for i, b in blocked.items()) or "none", ", ".join(i for i in left if i not in blocked))
         it = ready[0]
@@ -2200,7 +2214,7 @@ def surfaces_hold(session_id: str, repeat: bool = False) -> str:
                    "(context is compacted automatically). %s" % (key, len(ready), ", ".join(ready), key, JOURNEY.replace("KEY ITEM", "%s ITEM" % key)))
         elif all_done and not prog.get("final_check"):
             why = ("%s: every item is done; the whole-ticket check is left: every branch on the stack (`shipwright stack use`), the breakdown's "
-                   "top-level criteria checked end to end, `shipwright surface verify %s --file REPORT --env STACK_URL`" % (key, key))
+                   "top-level criteria checked end to end, `shipwright surface verify %s --file REPORT --env STACK_URL --result verified`, or `--result unverified --reason \"ENV: ...\"` when it cannot run" % (key, key))
         if why:
             prog["held_at"] = [state[0], state[1]]
             import taskstate as ts

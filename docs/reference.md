@@ -42,7 +42,7 @@ surface question KEY --class C --question Q --default D --evidence E   a breakdo
 surface next KEY [--all]                      one ready item with its start commands
 surface block KEY ITEM --class stuck|access-unrecoverable --reason T [--attempts T]
 surface done KEY ITEM                         finish an item (refused unless its task passed, ran on the local stack, and every criterion passed or is allowed-unverified)
-surface verify KEY --file REPORT --env STACK_URL   the whole-ticket check (localhost only)
+surface verify KEY --file REPORT --result verified --env STACK_URL | --result unverified --reason R   the whole-ticket check (a running local stack, or why it could not run)
 ```
 
 **Task state (per worktree, enforced by the hooks)**
