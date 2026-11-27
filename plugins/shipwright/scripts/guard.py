@@ -676,6 +676,12 @@ def main() -> int:
         return 0  # not our input: never block on a parse problem
     why = decide(event)
     try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import health
+        health.beat(event, str(event.get("tool_name") or "tool"))      # the heartbeat: every tool call is a sign of life
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         import telemetry
         if event.get("tool_name") in ("Agent", "Task"):
             telemetry.emit("subagent_start", type=((event.get("tool_input") or {}).get("subagent_type") or "general-purpose"))

@@ -53,6 +53,11 @@ def record(event: dict) -> None:
         elif tool in ("Agent", "Task"):
             inp, res = event.get("tool_input") or {}, event.get("tool_response")
             res = res if isinstance(res, dict) else {}
+            if res.get("isAsync") or inp.get("run_in_background"):
+                # a background agent returns at once: the run now waits on it until SubagentStop (its time and tokens come then, not here)
+                import health
+                health.wait(sid, "agent", inp.get("subagent_type") or "general-purpose", ref=str(res.get("agentId") or ""))
+                return
             usage = res.get("usage") if isinstance(res.get("usage"), dict) else {}
             fields = {k: int(usage.get(k) or 0) for k in telemetry.TOKEN_KEYS if k in usage}
             telemetry.emit("subagent_end", key=key, item=cur["id"] if cur else 0, type=inp.get("subagent_type") or "general-purpose",

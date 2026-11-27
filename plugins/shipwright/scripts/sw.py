@@ -665,12 +665,13 @@ def cover_change(t: dict, root, cmds: dict, files: list, extra: str = "") -> str
     if not TEST_RUNNER.search(extra):
         t["gates"][name] = {"cmd": extra, "exit": 1, "at": int(time.time()), "tail": "not a test runner"}
         return "%s: FAIL: --tests must run a test runner (jest, pytest, dotnet test, nx test)" % name
-    r = subprocess.run(extra, shell=True, cwd=str(root), capture_output=True, text=True, env=gate_env(root))
+    t0 = time.time()
+    r = run_bounded(extra, root, gate_env(root), gate_timeout_s(name))
     out = r.stdout + r.stderr
     n = tests_ran(out)
     ok = r.returncode == 0 and n > 0
-    t["gates"][name] = {"cmd": extra, "exit": 0 if ok else (r.returncode or 1), "at": int(time.time()), "tests": n, "tail": scrub_dev_values(redact.text(out[-400:]), root)}
-    telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, tests=n, **{"pass": ok})
+    t["gates"][name] = {"cmd": extra, "exit": 0 if ok else (r.returncode or 1), "at": int(time.time()), "seconds": round(time.time() - t0, 1), "tests": n, "tail": scrub_dev_values(redact.text(out[-400:]), root)}
+    telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, tests=n, seconds=t["gates"][name]["seconds"], **{"pass": ok})
     return "%s: %s (%d test(s) ran)" % (name, "pass" if ok else "FAIL" + (" (no test ran)" if n == 0 else " (exit %d)" % r.returncode), n)
 
 
@@ -1176,6 +1177,38 @@ def _task_cmd(a: list) -> int:
         return _task_body(a, sub, root, t, ts, rt)
 
 
+def gate_timeout_s(name: str, pb: dict = None) -> int:
+    """How long one gate may run: the playbook gate's `timeout_min`, else SHIPWRIGHT_GATE_TIMEOUT_MIN, else 45 minutes."""
+    g = next((x for x in (pb or {}).get("gates") or [] if isinstance(x, dict) and x.get("name") == name), {})
+    try:
+        return int(float(g.get("timeout_min") or os.environ.get("SHIPWRIGHT_GATE_TIMEOUT_MIN") or 45) * 60)
+    except (TypeError, ValueError):
+        return 45 * 60
+
+
+def run_bounded(cmd: str, cwd, env: dict, timeout_s: int) -> subprocess.CompletedProcess:
+    """A shell command with a hard limit: past it the whole process group (a test runner's workers too) is stopped and the exit is 124, so a run
+    never waits on a command that does not end."""
+    import signal
+    p = subprocess.Popen(cmd, shell=True, cwd=str(cwd), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        out, err = p.communicate(timeout=timeout_s)
+        return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+    except subprocess.TimeoutExpired:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(p.pid, sig)
+            except (ProcessLookupError, PermissionError, OSError):
+                break
+            try:
+                out, err = p.communicate(timeout=10)
+                break
+            except subprocess.TimeoutExpired:
+                out, err = "", ""
+        return subprocess.CompletedProcess(cmd, 124, out or "", (err or "") + "\ntimed out after %d min: stopped (the limit is the gate's timeout_min, "
+                                           "or SHIPWRIGHT_GATE_TIMEOUT_MIN)" % (timeout_s // 60))
+
+
 class _MergeSave:
     """The task-state module for a command that runs long without the lock: `save` takes the lock, reads the state again and writes only the
     fields this command changed, so a command that ran meanwhile keeps its update."""
@@ -1228,6 +1261,11 @@ def gates_job(root, a: list, popen=subprocess.Popen) -> int:
             p = popen([sys.executable, str(Path(__file__).resolve()), "task", "gates"] + extra, cwd=str(root), stdout=fh, stderr=subprocess.STDOUT,
                       start_new_session=True)
         job.write_text(json.dumps({"pid": p.pid, "started": time.strftime("%H:%M:%S"), "log": str(log)}))
+        try:
+            import health
+            health.wait(os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "gates", "the gates job", pid=p.pid)   # the run waits on it while it lives
+        except Exception:  # noqa: BLE001
+            pass
         print("gates started in the background (pid %s, log %s). Do other work or wait; `shipwright task gates --status` reports. When they pass, "
               "close item 12 with `shipwright step done 12 --gates --clean PATTERN`" % (p.pid, log))
         return 0
@@ -1527,12 +1565,14 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
                 print("%s: pass (skipped: %s)" % (name, why))
                 continue
             genv = gate_env(root)
-            r = subprocess.run(real, shell=True, cwd=root, capture_output=True, text=True, env=genv)
-            t["gates"][name] = {"cmd": real, "exit": r.returncode, "at": int(time.time()), "tail": scrub_dev_values((r.stdout + r.stderr)[-400:], root)}
+            t0 = time.time()
+            r = run_bounded(real, root, genv, gate_timeout_s(name, pb))
+            t["gates"][name] = {"cmd": real, "exit": r.returncode, "at": int(time.time()), "seconds": round(time.time() - t0, 1),
+                                "tail": scrub_dev_values((r.stdout + r.stderr)[-400:], root)}
             envwhy = gate_env_failure(r.returncode, r.stdout + r.stderr)
             if envwhy:
                 t["gates"][name]["env"] = envwhy
-                telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, env=envwhy, **{"pass": False})
+                telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, env=envwhy, seconds=t["gates"][name]["seconds"], **{"pass": False})
                 print("%s: %s. Do not install anything to get past it: it is listed as not verified, and the tests the change touches still run "
                       "(`shipwright task gates --tests CMD`, the repo's own venv)" % (name, gate_word(t["gates"][name])))
                 continue
@@ -1541,7 +1581,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
                 if bl:
                     t["gates"][name]["baseline"] = bl
             bl = t["gates"][name].get("baseline")
-            telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, baseline=bool(bl and bl.get("ok")), **{"pass": ts.gate_ok(t["gates"][name])})
+            telemetry.emit("gate_result", key=t.get("ticket"), gate=name, exit=r.returncode, seconds=t["gates"][name]["seconds"], baseline=bool(bl and bl.get("ok")), **{"pass": ts.gate_ok(t["gates"][name])})
             if r.returncode == 0:
                 print("%s: pass" % name)
             elif bl and bl["ok"]:
@@ -2982,6 +3022,9 @@ def main(argv: list) -> int:
         if a[:1] == ["status"]:
             import status as status_mod
             return status_mod.main(a[1:])
+        if a[:1] == ["health"]:
+            import health
+            return health.main(a[1:])
         if a[:1] == ["repos"]:
             for n, p in find_repos().items():
                 print("%s\t%s" % (n, p))

@@ -30,6 +30,16 @@
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/health.py\" subagent-stop"
+          }
+        ]
+      }
+    ],
     "SessionStart": [
       {
         "hooks": [
