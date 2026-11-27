@@ -658,8 +658,10 @@ def cover_change(t: dict, root, cmds: dict, files: list, extra: str = "") -> str
     t["required_gates"] = sorted(set(t.get("required_gates", [])) | {name})
     if not extra:
         t["gates"][name] = {"cmd": "", "exit": 1, "at": int(time.time()), "tail": "no test gate ran for the changed code"}
+        specs = [f for f in files if TEST_FILE.search(f)]
         return ("%s: FAIL: no test gate ran for the changed code (%s). Run the tests that cover it with the repo's own runner (fe-workspace: the "
-                "dgx-test-runner skill picks the right Jest config): `shipwright task gates --tests \"CMD\"`" % (name, ", ".join(code[:4])))
+                "dgx-test-runner skill picks the right Jest config): `shipwright task gates --tests \"CMD\"`%s"
+                % (name, ", ".join(code[:4]), "; the tests this change touches: %s" % ", ".join(specs[:6]) if specs else ""))
     if not TEST_RUNNER.search(extra):
         t["gates"][name] = {"cmd": extra, "exit": 1, "at": int(time.time()), "tail": "not a test runner"}
         return "%s: FAIL: --tests must run a test runner (jest, pytest, dotnet test, nx test)" % name
@@ -1165,9 +1167,41 @@ def _task_cmd(a: list) -> int:
         return 1
     if sub == "gates" and ("--start" in a or "--status" in a):
         return gates_job(root, a)
+    if sub == "gates":
+        # the gates run their commands without the task's lock and save what they changed under it at the end: a 1174-suite Jest gate held the
+        # lock over ten minutes and `task review` timed out behind it (PD-135675, 2026-11-27)
+        return _task_body(a, sub, root, t, _MergeSave(ts, t), rt)
     with ts.locked(root):                                   # one `shipwright task` command at a time per task
         root, t = ts.find_task(Path.cwd())                  # read again under the lock: another command may have saved while we waited
         return _task_body(a, sub, root, t, ts, rt)
+
+
+class _MergeSave:
+    """The task-state module for a command that runs long without the lock: `save` takes the lock, reads the state again and writes only the
+    fields this command changed, so a command that ran meanwhile keeps its update."""
+
+    def __init__(self, ts, t: dict):
+        import copy
+        self._ts, self._before = ts, copy.deepcopy(t)
+
+    def __getattr__(self, name):
+        return getattr(self._ts, name)
+
+    def save(self, root, t: dict) -> None:
+        import copy
+        with self._ts.locked(root):
+            _r, cur = self._ts.find_task(root)
+            cur = cur or {}
+            for k in set(t) | set(self._before):
+                if t.get(k) != self._before.get(k):
+                    if k in t:
+                        cur[k] = t[k]
+                    else:
+                        cur.pop(k, None)
+            self._ts.save(root, cur)
+            t.clear()
+            t.update(cur)
+            self._before = copy.deepcopy(cur)
 
 
 def gates_job(root, a: list, popen=subprocess.Popen) -> int:

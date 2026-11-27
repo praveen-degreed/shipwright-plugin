@@ -6,7 +6,7 @@
  "gates": [
   {
    "name": "jest-related-lxp",
-   "cmd": "npx jest --config apps/lxp/jest.config.dev.mts --no-coverage --forceExit --findRelatedTests {changed:apps/lxp/src/**/*.ts}",
+   "cmd": "npx jest --config apps/lxp/jest.config.dev.mts --no-coverage --forceExit --maxWorkers=4 --workerIdleMemoryLimit=1GB --findRelatedTests {changed:apps/lxp/src/**/*.ts}",
    "cwd": ".",
    "what": "Targeted Jest on the changed apps/lxp files and the specs that import them (the dependents), with the apps/lxp config. Changes under libs/ are not covered here: run that lib's own jest.config.mts by hand (a wrong config silently reports 'No tests found')",
    "affected_only": false,
@@ -42,7 +42,7 @@
   },
   {
    "name": "jest-targeted",
-   "cmd": "npx jest --config <config-path> --no-coverage --forceExit --testPathPatterns=\"<changed spec paths>\"",
+   "cmd": "npx jest --config <config-path> --no-coverage --forceExit --maxWorkers=4 --workerIdleMemoryLimit=1GB --testPathPatterns=\"<changed spec paths>\"",
    "cwd": ".",
    "what": "Targeted Jest on changed specs only; config is apps/lxp/jest.config.dev.mts for apps/lxp specs, else <lib-root>/jest.config.mts (wrong config silently reports 'No tests found')",
    "affected_only": true,
@@ -335,7 +335,7 @@
    }
   },
   {
-   "rule": "Start the PR title with a Jira key, for example 'PD-123: Text here'.",
+   "rule": "Start the PR title with a Jira key, for example 'PD-123: fix(lxp): text'. Commits are different: 'fix(lxp): text [PD-123]' (the key at the end).",
    "source": {
     "path": ".github/pr-title-checker-config.json",
     "line": 5

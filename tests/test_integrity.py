@@ -59,6 +59,19 @@ def test_adding_a_skip_marker_fails(tmp_path):
     assert any("xit(" in x or "skip marker" in x for x in integrity.analyze("+++ b/a.spec.ts\n+  xit('x', () => {});\n", ""))
 
 
+def test_a_new_eval_that_skips_without_keys_is_not_a_weaker_test(tmp_path):
+    """PD-135675 (2026-11-27): W4, W6, W8 and W9 each needed a waiver for a new eval that skips when no model keys are set."""
+    repo = make(tmp_path)
+    (repo / "tests" / "test_eval_new.py").write_text("import os, pytest\n\ndef test_e():\n    if not os.getenv('KEY'):\n        pytest.skip('no keys')\n    assert run()\n")
+    (repo / "tests" / "test_a.py").write_text("import os, pytest\n\n@pytest.mark.skipif(not os.getenv('KEY'), reason='no keys')\ndef test_live():\n    assert f(9)\n\n"
+                                              "def test_a():\n    assert f(1) == 1\n    assert f(2) == 2\n\ndef test_c():\n    if not os.getenv('KEY'):\n        pytest.skip('no keys')\n    assert f(3)\n")
+    git(repo, "add", ".")
+    assert integrity.check(repo, "main") == []
+    (repo / "tests" / "test_a.py").write_text("import pytest\n\ndef test_a():\n    pytest.skip('later')\n    assert f(1) == 1\n    assert f(2) == 2\n")
+    git(repo, "add", ".")
+    assert any("skip marker added" in x for x in integrity.check(repo, "main"))   # an existing test switched off still fails
+
+
 def test_deleting_a_test_file_fails_but_a_rename_does_not(tmp_path):
     repo = make(tmp_path)
     git(repo, "mv", "tests/test_b.py", "tests/test_c.py")

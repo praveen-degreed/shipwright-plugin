@@ -1986,6 +1986,21 @@ def test_gates_run_the_playbooks_command_not_the_one_in_the_task_state(tmp_path,
     assert "differs from the playbook" in capsys.readouterr().err
 
 
+def test_another_task_command_runs_while_the_gates_run_and_neither_loses_the_other(tmp_path, monkeypatch):
+    """PD-135675 (2026-11-27): a 1174-suite Jest gate held the task's lock for over ten minutes and `task review` timed out waiting behind it."""
+    me = ROOT / "plugins" / "shipwright" / "scripts" / "sw.py"
+    probe = "%s -c \"import subprocess,sys; sys.exit(subprocess.run([sys.executable, '%s', 'task', 'fix-round', '--issue', 'probe'], timeout=30).returncode)\"" % (sys.executable, me)
+    pb = {"repo": "demo", "gates": [{"name": "slow", "cmd": probe}]}
+    monkeypatch.setattr(sw, "playbook_for", lambda d: pb)
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    assert sw._task_cmd(["task", "init", "PD-89", "--kind", "feature"]) == 0
+    sw._task_cmd(["task", "gates"])
+    t = taskstate.find_task(tmp_path)[1]
+    assert t["gates"]["slow"]["exit"] == 0                                                   # the command inside the gate got the lock
+    assert "probe" in (t.get("fix_rounds") or {})                                            # and its update survived the gates' save
+
+
 def test_effective_gate_cmds_keeps_custom_gates_and_adds_nothing():
     cmds, notes = sw.effective_gate_cmds({"a": "x", "mine": "y"}, {"gates": [{"name": "a", "cmd": "x"}]})
     assert cmds == {"a": "x", "mine": "y"} and notes == []
@@ -2236,6 +2251,8 @@ def test_fe_workspace_auto_gates_are_the_repo_approved_targeted_ones():
     auto = {n for n, g in gates.items() if g.get("auto", "<" not in g["cmd"] and not g.get("affected_only"))}
     assert auto == {"jest-related-lxp", "lint-affected", "build-affected"}
     assert "--findRelatedTests {changed:apps/lxp/src/**/*.ts}" in gates["jest-related-lxp"]["cmd"] and "--base=origin/main" in gates["lint-affected"]["cmd"]
+    # PD-135675 (2026-11-27): 13 Jest workers on 1174 suites filled 13 GB of swap; the workers are capped and recycled
+    assert "--maxWorkers=4 --workerIdleMemoryLimit=1GB" in gates["jest-related-lxp"]["cmd"]
     for heavy in ("build-lxp", "test-lxp-ci"):
         assert gates[heavy]["auto"] is False                       # the repo's lifecycle forbids running these locally
     assert "nx test" not in " ".join(gates[n]["cmd"] for n in auto) and "test:lxp" not in " ".join(gates[n]["cmd"] for n in auto)
