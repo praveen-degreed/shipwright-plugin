@@ -10,8 +10,11 @@
 
 File: $SHIPWRIGHT_HOME/telemetry/events-YYYY-MM.jsonl, local only. Fields are names, counts, ids, code paths and reasons (redacted): no ticket text,
 no code, no log values, no personal data. SHIPWRIGHT_TELEMETRY=off writes nothing. A failure to write is ignored: telemetry never stops a run.
-Cost: tokens weighed by Anthropic's price ratios (output 5x input, cache write 1.25x, cache read 0.1x) as input-equivalent tokens; dollars when
-SHIPWRIGHT_PRICE_INPUT_PER_MTOK gives the model's input price per million tokens. Standard library only."""
+Cost: tokens weighed by Anthropic's price ratios (output 5x input, cache write 1.25x, cache read 0.1x) as input-equivalent tokens, and dollars from
+the model's list price per million tokens (PRICES, Anthropic list prices of 2026-11-03; SHIPWRIGHT_PRICES_FILE, a JSON file of the same shape, for
+negotiated prices; SHIPWRIGHT_PRICE_INPUT_PER_MTOK, an input price with the ratios above, for a model not in the table).
+Every event carries the plugin version (v) and, once known for its session, the model, the ticket kind and its size (work items), so runs compare
+across versions and kinds. Standard library only."""
 
 from __future__ import annotations
 
@@ -31,6 +34,17 @@ TOKEN_KEYS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "c
 WEIGHTS = {"input_tokens": 1.0, "output_tokens": 5.0, "cache_creation_input_tokens": 1.25, "cache_read_input_tokens": 0.1}
 PHASES = (("triage", range(1, 9)), ("build", range(9, 13)), ("review and PR", range(13, 16)))
 SAFE = re.compile(r"[^\w .:/@#=+,()<>'\"-]")
+# $ per million tokens: (input, output, cache write, cache read). Anthropic list prices (cached 2026-11-03); the longest matching prefix wins.
+# Haiku 5.5 costs 5x more on prompts over 100K tokens; the totals do not say which requests were, so it is priced at the lower rate.
+PRICES = {
+    "claude-fable-5-2": (8.0, 40.0, 10.0, 0.20), "claude-mythos-5-2": (8.0, 40.0, 10.0, 0.20),
+    "claude-fable-5-1": (10.0, 50.0, 12.5, 1.0), "claude-mythos-5-1": (10.0, 50.0, 12.5, 1.0), "claude-fable-5": (10.0, 50.0, 12.5, 1.0),
+    "claude-opus-5-5": (4.0, 20.0, 5.0, 0.20), "claude-opus-5": (5.0, 25.0, 6.25, 0.50), "claude-opus-4": (5.0, 25.0, 6.25, 0.50),
+    "claude-opus-4-0": (15.0, 75.0, 18.75, 1.50), "claude-opus-4-1": (15.0, 75.0, 18.75, 1.50), "claude-opus-4-2025": (15.0, 75.0, 18.75, 1.50),
+    "claude-sonnet-5-5": (2.0, 10.0, 2.5, 0.10), "claude-sonnet-5": (2.0, 10.0, 2.5, 0.20), "claude-sonnet-4": (3.0, 15.0, 3.75, 0.30),
+    "claude-haiku-5-5": (0.10, 0.50, 0.125, 0.01), "claude-haiku-4": (1.0, 5.0, 1.25, 0.10),
+}
+STAMPS = ("model", "kind", "size")
 
 
 def path(month: str = "") -> Path:
@@ -56,10 +70,59 @@ def emit(event: str, **fields) -> None:
         rec = {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "event": event,
                "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")[:40]}
         rec.update({k: _clean(v) for k, v in fields.items()})
+        rec.setdefault("v", version())
+        for k, v in _context(rec.get("session", "")).items():
+            if k in STAMPS and v not in (None, "") and rec.get(k) in (None, ""):
+                rec[k] = v
         f = path()
         f.parent.mkdir(parents=True, exist_ok=True)
         with f.open("a") as fh:
             fh.write(json.dumps(rec, sort_keys=True) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+_VERSION = []
+
+
+def version() -> str:
+    """The plugin's version, from its plugin.json (read once)."""
+    if not _VERSION:
+        try:
+            _VERSION.append(json.loads((Path(__file__).resolve().parents[1] / ".claude-plugin" / "plugin.json").read_text()).get("version", ""))
+        except (OSError, ValueError):
+            _VERSION.append("")
+    return _VERSION[0]
+
+
+def _ctx_file(sid: str) -> Path:
+    return home() / "telemetry" / "ctx" / ("%s.json" % "".join(c for c in sid if c.isalnum() or c in "-_")[:80])
+
+
+def _context(sid: str) -> dict:
+    if not sid:
+        return {}
+    try:
+        return json.loads(_ctx_file(sid).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def context(sid: str, **fields) -> None:
+    """What every later event of the session is stamped with: the model, the ticket kind, its size. Empty values are ignored. Never raises."""
+    try:
+        fields = {k: v for k, v in fields.items() if k in STAMPS and v not in (None, "")}
+        if not sid or not fields:
+            return
+        cur = _context(sid)
+        if all(cur.get(k) == v for k, v in fields.items()):
+            return
+        cur.update(fields)
+        f = _ctx_file(sid)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".tmp%d" % os.getpid())
+        tmp.write_text(json.dumps(cur))
+        os.replace(tmp, f)
     except Exception:  # noqa: BLE001
         pass
 
@@ -130,10 +193,37 @@ def cost_units(u: dict) -> float:
 
 
 def dollars(units: float):
+    """Dollars for input-equivalent tokens at the stated input price (SHIPWRIGHT_PRICE_INPUT_PER_MTOK); None when no price is stated."""
     try:
         return round(units * float(os.environ.get("SHIPWRIGHT_PRICE_INPUT_PER_MTOK", "")) / 1e6, 4)
     except ValueError:
         return None
+
+
+def _price_table() -> dict:
+    f = os.environ.get("SHIPWRIGHT_PRICES_FILE", "")
+    if f:
+        try:
+            extra = {str(k).lower(): tuple(float(x) for x in v) for k, v in json.loads(Path(f).read_text()).items() if len(v) == 4}
+            return dict(PRICES, **extra)          # the file's models over the list prices; a model it leaves out keeps its list price
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+    return PRICES
+
+
+def price(model: str):
+    """(input, output, cache write, cache read) $ per million tokens for a model, by its longest matching prefix; None when unknown."""
+    m = (model or "").lower()
+    hits = [k for k in _price_table() if m.startswith(k)]
+    return _price_table()[max(hits, key=len)] if hits else None
+
+
+def cost_usd(u: dict, model: str = ""):
+    """Dollars for a usage dict at the model's price; the stated input price when the model is not in the table; None when neither is known."""
+    p = price(model or u.get("model", ""))
+    if p is None:
+        return dollars(cost_units(u))
+    return round(sum(p[i] * float(u.get(k) or 0) for i, k in enumerate(TOKEN_KEYS)) / 1e6, 4)
 
 
 def _all_rows(since: str = "") -> list:
@@ -202,16 +292,21 @@ def runs(rows: list) -> list:
         weak = _weak_parts(rs)
         state = next((r for r in reversed(rs) if r["event"] == "run_state"), {})
         usage = next((r for r in reversed(rs) if r["event"] == "session_usage"), {})
+        stamp = {k: next((r.get(k) for r in reversed(rs) if r.get(k) not in (None, "") and r["event"] != "subagent_end"), "") for k in ("v",) + STAMPS}
+        split = next(({k: int(r.get(k) or 0) for k in SPLIT} for r in reversed(rs) if r["event"] == "time_split"), {})
         reasoning = next((r for r in reversed(rs) if r["event"] == "phase1"), {})
         checks = [{"verdict": r.get("verdict"), "places": r.get("places"), "uncovered": r.get("uncovered")} for r in rs if r["event"] == "source_check"]
         total_units = cost_units(usage)
         phases = {name: {"seconds": sum(items[i]["seconds"] for i in rng if i in items), "units": round(sum(items[i]["units"] for i in rng if i in items))}
                   for name, rng in PHASES}
+        work = work_costs(rs, usage.get("model") or stamp["model"])
         out.append({"key": key, "session": sid, "start": rs[0].get("ts"), "end": rs[-1].get("ts"), "minutes": _minutes(rs[0].get("ts"), rs[-1].get("ts")),
                     "breakdown": bd if (bd["started"] or bd["round"] or bd["blocked"]) else None,
                     "ended": {k: state.get(k) for k in ("furthest", "current", "blocked", "blocked_class", "pr", "closed", "items") if k in state},
-                    "model": usage.get("model") or state.get("model", ""), "turns": usage.get("turns"),
-                    "units": round(total_units), "dollars": dollars(total_units),
+                    "model": usage.get("model") or state.get("model", "") or stamp["model"], "turns": usage.get("turns"),
+                    "v": stamp["v"], "kind": stamp["kind"], "size": stamp["size"],
+                    "units": round(total_units), "dollars": cost_usd(usage, usage.get("model") or stamp["model"]) if usage else None,
+                    "work": work, "time_split": split,
                     "items": {n: dict(v, units=round(v["units"])) for n, v in sorted(items.items())},
                     "phases": phases,
                     "reasoning": {k: v for k, v in reasoning.items() if k not in ("ts", "event", "session", "key")},
@@ -220,6 +315,52 @@ def runs(rows: list) -> list:
                     "stop_blocked": sum(1 for r in rs if r["event"] == "stop_blocked"),
                     "weak": weak})
     return sorted(out, key=lambda x: x["start"] or "")
+
+
+SPLIT = ("model_working", "tools", "agents", "waiting_on_you", "stalled")
+
+
+def work_costs(rs: list, model: str = "") -> dict:
+    """Tokens and dollars per piece of work (a task, or a breakdown's item, as "KEY W3") and per phase within it. A cost mark is the session's
+    cumulative tokens when a phase or an item ended: the difference since the mark before goes to the work and phase the mark names. A subagent's
+    tokens go to the work that started it, at its own model's price (0.20.9: the report had no cost per item for an epic)."""
+    out = defaultdict(lambda: {"units": 0.0, "usd": 0.0, "tokens": 0, "phases": defaultdict(float), "agent_units": 0.0, "agents": 0, "unpriced": False})
+    prev = {}
+    for r in rs:
+        if r["event"] == "cost_mark":
+            cur = {k: int(r.get(k) or 0) for k in TOKEN_KEYS}
+            delta = {k: max(0, cur[k] - prev.get(k, 0)) for k in TOKEN_KEYS}
+            prev = cur
+            w = out[r.get("work") or "?"]
+            u = cost_units(delta)
+            w["units"] += u
+            w["tokens"] += sum(delta.values())
+            w["phases"][r.get("phase") or "?"] += u
+            usd = cost_usd(delta, r.get("model") or model)
+            w["usd"] += usd or 0.0
+            w["unpriced"] = w["unpriced"] or (usd is None and u > 0)
+        elif r["event"] == "subagent_end" and r.get("work"):
+            w = out[r["work"]]
+            u = cost_units(r) if any(r.get(k) for k in TOKEN_KEYS) else float(r.get("total_tokens") or 0)
+            w["agent_units"] += u
+            w["units"] += u
+            w["agents"] += 1
+            usd = cost_usd(r, r.get("model") or model) if any(r.get(k) for k in TOKEN_KEYS) else None
+            w["usd"] += usd or 0.0
+            w["unpriced"] = w["unpriced"] or (usd is None and u > 0)
+    return {k: {"units": round(v["units"]), "usd": None if v["unpriced"] and not v["usd"] else round(v["usd"], 2), "tokens": v["tokens"],
+                "agent_units": round(v["agent_units"]), "agents": v["agents"], "phases": {p: round(x) for p, x in v["phases"].items()}}
+            for k, v in out.items()}
+
+
+def _split_line(split: dict) -> str:
+    tot = sum(split.values())
+    if not tot:
+        return ""
+    names = {"model_working": "model working", "tools": "tools and gates", "agents": "background agents", "waiting_on_you": "waiting on you",
+             "stalled": "stalled"}
+    return "time went to (%.0f min): " % (tot / 60) + ", ".join("%s %.0f min (%d%%)" % (names[k], split[k] / 60, round(100 * split[k] / tot))
+                                                               for k in SPLIT if split.get(k))
 
 
 def _ts(r) -> float:
@@ -280,7 +421,11 @@ def weakest(runs_: list, top: int = 3) -> list:
     """The weakest steps of one run or of many, as lines: what took longest, what held or refused most, what failed most."""
     ph, gates, stops, den, agents, items = Counter(), defaultdict(lambda: [0, 0, 0.0]), Counter(), Counter(), Counter(), Counter()
     passed = total = 0
+    cost, split = Counter(), Counter()
     for r in runs_:
+        for k, w in (r.get("work") or {}).items():
+            cost["%s" % k if k.startswith(r["key"]) else "%s %s" % (r["key"], k)] += w.get("usd") or 0.0
+        split.update(r.get("time_split") or {})
         w = r.get("weak") or {}
         ph.update({k: v for k, v in (w.get("phase_minutes") or {}).items()})
         for k, g in (w.get("gates") or {}).items():
@@ -309,6 +454,10 @@ def weakest(runs_: list, top: int = 3) -> list:
         out.append("  guard denials (%d): " % sum(den.values()) + "; ".join("%s (%d)" % kv for kv in den.most_common(top)))
     if agents:
         out.append("  background agents: " + ", ".join("%s %.0f min" % (k, v / 60) for k, v in agents.most_common(top)))
+    if any(cost.values()):
+        out.append("  costliest work: " + ", ".join("%s $%.2f" % kv for kv in cost.most_common(top) if kv[1]))
+    if sum(split.values()):
+        out.append("  " + _split_line(dict(split)))
     if total:
         out.append("  criteria checked on the stack: %d of %d (%d%%)" % (passed, total, round(100 * passed / total)))
     return out if len(out) > 1 else []
@@ -349,6 +498,15 @@ def _fmt_run(r: dict) -> list:
     lines = ["%s (session %s, %s): %s; furthest item %s; %s input-equivalent tokens%s; model %s" % (
         r["key"], r["session"][:8], r["start"], how, e.get("furthest", "?"), r["units"],
         " (~$%s)" % r["dollars"] if r["dollars"] is not None else "", r["model"] or "?")]
+    if r.get("v") or r.get("kind"):
+        lines.append("  plugin %s; %s%s" % (r.get("v") or "?", r.get("kind") or "kind ?", ", %s work item(s)" % r["size"] if r.get("size") else ""))
+    if r.get("work"):
+        lines.append("  cost per piece of work:")
+        for k, w in sorted(r["work"].items()):
+            lines.append("    %-16s %s, %s tokens(eq)%s; by phase: %s" % (
+                k, "$%.2f" % w["usd"] if w.get("usd") is not None else "$?", w["units"],
+                " (%d agent(s): %s)" % (w["agents"], w["agent_units"]) if w.get("agents") else "",
+                ", ".join("%s %s" % kv for kv in sorted(w["phases"].items(), key=lambda kv: -kv[1])) or "-"))
     b = r.get("breakdown")
     if b:
         rd = b["round"]

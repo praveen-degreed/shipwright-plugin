@@ -647,9 +647,14 @@ def other_task_folder(event: dict) -> str | None:
     return ("this task is %s: another task's folder (%s) must not be read, it would carry its conclusions into this work" % (t.get("ticket"), other)) if other else None
 
 
+GUARDED = ("Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Agent", "Task")
+
+
 def decide(event: dict) -> str | None:
     """A reason to block this tool call, or None to let it through."""
     tool = event.get("tool_name", "")
+    if tool not in GUARDED:
+        return None          # the hook runs on every tool for the heartbeat; only these tools are checked
     args = event.get("tool_input") or {}
     fenced = other_task_folder(event) if tool in ("Bash", "Read", "Grep", "Glob") else None
     if fenced:
@@ -678,7 +683,7 @@ def main() -> int:
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import health
-        health.beat(event, str(event.get("tool_name") or "tool"))      # the heartbeat: every tool call is a sign of life
+        health.beat(event, str(event.get("tool_name") or "tool"), phase="post" if why else "pre")   # every tool call is a sign of life; a denied one never runs
     except Exception:  # noqa: BLE001
         pass
     try:

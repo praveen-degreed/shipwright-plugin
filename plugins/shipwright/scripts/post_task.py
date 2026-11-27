@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""PostToolUse hook on Bash, Agent and Task. After a `shipwright task ...` command, tell Claude which skill or agent comes next. Records telemetry:
-a usage mark after each `shipwright step` command (tokens per item) and each subagent's end (tokens and time)."""
+"""PostToolUse hook on every tool. After a `shipwright task ...` command, tell Claude which skill or agent comes next. Records telemetry: a usage
+mark after each `shipwright step` command (tokens per checklist item), a phase mark and a cost mark when a task's, item's or checklist's phase
+changes or an item ends (tokens and dollars per piece of work and phase), and each subagent's end (tokens and time, booked to the work)."""
 
 from __future__ import annotations
 
@@ -24,30 +25,89 @@ def decide(event: dict):
     if not t:
         return None
     ph, nxt = taskstate.phase(t)
-    phase_mark(event, t, ph)
     if not nxt:
         return None
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "Phase is now %s. Next: %s" % (ph, nxt)}}
 
 
-def phase_mark(event: dict, t: dict, ph: str) -> None:
-    """Telemetry `phase_entered` when a task's phase changes, so the report can say how long each phase took (it showed 0.0 minutes everywhere)."""
+SW_CMD = re.compile(r"\bshipwright\s+(task|surface|step)\b")
+SURFACE = re.compile(r"\bshipwright\s+surface\s+(\w+)\s+([A-Z][A-Z0-9]{1,9}-\d{1,7})\b")
+SURFACE_PHASE = {"next": "items", "done": "items", "block": "items", "verify": "whole-ticket check"}
+ITEM_END = re.compile(r"\bshipwright\s+(?:surface\s+(?:done|block)|step\s+(?:done|skip|block))\b")
+
+
+def where(event: dict) -> tuple:
+    """(work, phase, key, task) for the session now: the task in the working directory ("KEY" or "KEY W3" for a breakdown's item) and its phase;
+    without a task, the bug checklist's key and the phase of its current item; ("", "", "", None) when neither exists."""
+    try:
+        _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
+    except taskstate.TaskStateError:
+        t = None
+    if t:
+        return ("%s %s" % (t.get("ticket", ""), t.get("item") or "")).strip(), taskstate.phase(t)[0], t.get("breakdown") or t.get("ticket", ""), t
+    try:
+        import checklist
+        import telemetry
+        key, s = checklist.session_checklist(str(event.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or ""))
+        cur = checklist.current(s) if s else None
+        if key:
+            n = cur["id"] if cur else 0
+            return key, next((name for name, rng in telemetry.PHASES if n in rng), "finished" if s and not cur else "triage"), key, None
+    except Exception:  # noqa: BLE001
+        pass
+    m = SURFACE.search((event.get("tool_input") or {}).get("command") or "")
+    if m:            # the chief between items, outside any item's task: the breakdown itself
+        return m.group(2), SURFACE_PHASE.get(m.group(1), "breakdown"), m.group(2), None
+    return "", "", "", None
+
+
+def _size(t: dict):
+    """A ticket's size for the stamps: the breakdown's work items, or 1 for a single task."""
+    try:
+        if t.get("surfaces"):
+            return len(json.loads(open(t["surfaces"]).read()).get("work_items") or []) or 1
+    except (OSError, ValueError, TypeError):
+        pass
+    return 1
+
+
+def cost_mark(event: dict, work: str, phase: str, sid: str) -> None:
+    """The session's cumulative tokens now, booked to WORK in PHASE: the tokens since the mark before were spent there."""
+    import telemetry
+    u = telemetry.usage(event.get("transcript_path") or "")
+    if not u:
+        return
+    telemetry.context(sid, model=u.get("model", ""))
+    telemetry.emit("cost_mark", session=sid, work=work, phase=phase or "?", **{k: u.get(k) for k in telemetry.TOKEN_KEYS + ("turns", "model") if k in u})
+
+
+def phase_mark(event: dict) -> None:
+    """After a `shipwright task|surface|step` command: telemetry `phase_entered` when the work's phase changed, with a cost mark for the phase
+    that ended, and a cost mark when an item ended (0.20.9: phases were marked after `task` commands only, and tokens per item for bugs only)."""
     try:
         import health
         import telemetry
+        if event.get("agent_id") or not SW_CMD.search((event.get("tool_input") or {}).get("command") or ""):
+            return          # a subagent's own commands: its transcript is not the session's, so its marks would book the wrong tokens
         sid = str(event.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")
-        if not sid:
+        work, ph, key, t = where(event)
+        if not sid or not work:
             return
-        tag = "%s %s" % (t.get("ticket", ""), t.get("item") or "")
+        if t:
+            telemetry.context(sid, kind=t.get("kind", ""), size=_size(t))
         with health._locked(sid):
             d = health.load(sid)
-            if (d.get("phases") or {}).get(tag) == ph:
-                return
-            d.setdefault("phases", {})[tag] = ph
-            d.setdefault("session", sid)
-            d["shipwright"] = True
-            health._save(sid, d)
-        telemetry.emit("phase_entered", session=sid, key=t.get("breakdown") or t.get("ticket", ""), item=tag.strip(), phase=ph)
+            prev = (d.get("phases") or {}).get(work)
+            if prev != ph:
+                d.setdefault("phases", {})[work] = ph
+                d.setdefault("session", sid)
+                d["shipwright"] = True
+                health._save(sid, d)
+        if prev != ph:
+            cost_mark(event, work, prev or "start", sid)
+            telemetry.emit("phase_entered", session=sid, key=key, item=work, phase=ph)
+        elif ITEM_END.search((event.get("tool_input") or {}).get("command") or ""):
+            cost_mark(event, work, ph, sid)
     except Exception:  # noqa: BLE001
         pass
 
@@ -79,11 +139,11 @@ def record(event: dict) -> None:
             if res.get("isAsync") or inp.get("run_in_background"):
                 # a background agent returns at once: the run now waits on it until SubagentStop (its time and tokens come then, not here)
                 import health
-                health.wait(sid, "agent", inp.get("subagent_type") or "general-purpose", ref=str(res.get("agentId") or ""))
+                health.wait(sid, "agent", inp.get("subagent_type") or "general-purpose", ref=str(res.get("agentId") or ""), work=where(event)[0])
                 return
             usage = res.get("usage") if isinstance(res.get("usage"), dict) else {}
             fields = {k: int(usage.get(k) or 0) for k in telemetry.TOKEN_KEYS if k in usage}
-            telemetry.emit("subagent_end", key=key, item=cur["id"] if cur else 0, type=inp.get("subagent_type") or "general-purpose",
+            telemetry.emit("subagent_end", key=key, item=cur["id"] if cur else 0, type=inp.get("subagent_type") or "general-purpose", work=where(event)[0],
                            seconds=round((res.get("totalDurationMs") or 0) / 1000), total_tokens=int(res.get("totalTokens") or 0),
                            tool_uses=int(res.get("totalToolUseCount") or 0), error=bool(res.get("is_error") or res.get("error")),
                            response_fields="" if fields or res.get("totalTokens") else ",".join(sorted(res))[:200], **fields)
@@ -105,6 +165,8 @@ def main() -> int:
         except Exception:  # noqa: BLE001
             pass
         record(event)
+        if event.get("tool_name") == "Bash":
+            phase_mark(event)
     if isinstance(event, dict) and event.get("tool_name") in ("Agent", "Task"):
         return 0
     out = decide(event if isinstance(event, dict) else {})

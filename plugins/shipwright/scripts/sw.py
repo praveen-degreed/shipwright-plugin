@@ -1176,7 +1176,15 @@ def _task_cmd(a: list) -> int:
             raise ValueError(busy)
         # the gates run their commands without the task's lock and save what they changed under it at the end: a 1174-suite Jest gate held the
         # lock over ten minutes and `task review` timed out behind it (PD-135675, 2026-11-27)
-        return _task_body(a, sub, root, t, _MergeSave(ts, t), rt)
+        try:
+            return _task_body(a, sub, root, t, _MergeSave(ts, t), rt)
+        finally:
+            if os.environ.get("SHIPWRIGHT_GATES_JOB"):
+                try:            # the background job ended: the run no longer waits on it (its time split moves on to the person)
+                    import health
+                    health.done(os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "gates", what="the gates job")
+                except Exception:  # noqa: BLE001
+                    pass
     with ts.locked(root):                                   # one `shipwright task` command at a time per task
         root, t = ts.find_task(Path.cwd())                  # read again under the lock: another command may have saved while we waited
         return _task_body(a, sub, root, t, ts, rt)
@@ -1281,7 +1289,7 @@ def gates_job(root, a: list, popen=subprocess.Popen) -> int:
         log.parent.mkdir(parents=True, exist_ok=True)
         with open(log, "w") as fh:
             p = popen([sys.executable, str(Path(__file__).resolve()), "task", "gates"] + extra, cwd=str(root), stdout=fh, stderr=subprocess.STDOUT,
-                      start_new_session=True)
+                      start_new_session=True, env=dict(os.environ, SHIPWRIGHT_GATES_JOB="1"))
         job.write_text(json.dumps({"pid": p.pid, "started": time.strftime("%H:%M:%S"), "log": str(log)}))
         try:
             import health
