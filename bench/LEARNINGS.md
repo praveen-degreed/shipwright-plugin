@@ -47,6 +47,7 @@ A new learning is general, names no ticket, customer, person, branch, PR or addr
 - **54.** End to end is not verified end to end.
 - **55.** Say what could not be verified on this machine and what a person must set up.
 - **58.** "Verified on the stack" depends on where the check ran; a unit-test pass is not one.
+- **66.** A record that reads as proof must be said in so many words and checked against something running: an address is not a stack, and a default of "verified" is a false claim waiting to happen.
 
 ## Asking, deciding and environment
 
@@ -63,6 +64,7 @@ A new learning is general, names no ticket, customer, person, branch, PR or addr
 - **59.** A readiness check reads where the fact is written, not the newest part of a file.
 - **61.** "Without guidance" is not "without questions": the question round is where the person's judgement enters.
 - **63.** A person declining a step closes the same way for every kind of item.
+- **67.** A block that only a person can lift belongs in the question round, not at the moment it fires: asked late, it stalls the run until someone edits the plugin.
 
 ## Running and state
 
@@ -84,3 +86,6 @@ A new learning is general, names no ticket, customer, person, branch, PR or addr
 - **60.** Progress inside an item is progress.
 - **62.** A harness must not judge progress more narrowly than the work, nor destroy what it stops.
 - **64.** A harness keeps what is unfinished, and tells an outside failure from a stuck run.
+- **68.** Hooks only see events, so a run that hangs is invisible to them: keep a heartbeat and what the run waits on, and let something outside the session notice the silence.
+- **69.** A long command must not hold a lock other commands need, and must have a limit that stops its children too; a test runner's default workers can fill a machine's memory.
+- **70.** Telemetry nobody is shown is not telemetry: the report leads with where the run was weakest, and a background agent is timed when it ends, not when it starts.
