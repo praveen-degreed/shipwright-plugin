@@ -39,12 +39,14 @@ def phase_mark(event: dict, t: dict, ph: str) -> None:
         if not sid:
             return
         tag = "%s %s" % (t.get("ticket", ""), t.get("item") or "")
-        d = health.load(sid)
-        if (d.get("phases") or {}).get(tag) == ph:
-            return
-        d.setdefault("phases", {})[tag] = ph
-        d.setdefault("session", sid)
-        health._save(sid, d)
+        with health._locked(sid):
+            d = health.load(sid)
+            if (d.get("phases") or {}).get(tag) == ph:
+                return
+            d.setdefault("phases", {})[tag] = ph
+            d.setdefault("session", sid)
+            d["shipwright"] = True
+            health._save(sid, d)
         telemetry.emit("phase_entered", session=sid, key=t.get("breakdown") or t.get("ticket", ""), item=tag.strip(), phase=ph)
     except Exception:  # noqa: BLE001
         pass
@@ -97,6 +99,11 @@ def main() -> int:
     except ValueError:
         return 0
     if isinstance(event, dict):
+        try:
+            import health
+            health.beat(event, str(event.get("tool_name") or "tool"), phase="post")    # the tool returned: no permission prompt is open
+        except Exception:  # noqa: BLE001
+            pass
         record(event)
     if isinstance(event, dict) and event.get("tool_name") in ("Agent", "Task"):
         return 0

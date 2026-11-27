@@ -54,7 +54,7 @@ def analyze(diff: str, status: str) -> list:
     path, per = "", {}
     for ln in diff.splitlines():
         if ln.startswith("+++ "):
-            path = ln[4:].lstrip("b/") if ln[4:].startswith("b/") else ln[4:]
+            path = ln[6:] if ln[4:].startswith("b/") else ln[4:]
             continue
         if ln.startswith("--- "):
             if not ln.startswith("--- /dev/null"):

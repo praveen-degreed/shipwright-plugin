@@ -636,8 +636,10 @@ def baseline_check(root, base: str, real: str, out: str, env: dict):
         subprocess.run(["tar", "-x", "-C", tmp], input=ar.stdout, check=True)
         keep = [t for t in shlex.split(real) if not (t.endswith(".py") or "::" in t)]
         cmd = " ".join(shlex.quote(t) for t in keep + ids)
-        r = subprocess.run(cmd, shell=True, cwd=tmp, capture_output=True, text=True, env=env)
+        r = run_bounded(cmd, tmp, env, gate_timeout_s(""))
         on_base = _failed_ids(r.stdout + r.stderr)
+        if r.returncode == 124:
+            return None
         return {"ok": set(ids) <= set(on_base), "base": base, "failures": ids, "also_failing_on_base": sorted(set(ids) & set(on_base))}
     except (OSError, subprocess.SubprocessError):
         return None
@@ -666,7 +668,7 @@ def cover_change(t: dict, root, cmds: dict, files: list, extra: str = "") -> str
         t["gates"][name] = {"cmd": extra, "exit": 1, "at": int(time.time()), "tail": "not a test runner"}
         return "%s: FAIL: --tests must run a test runner (jest, pytest, dotnet test, nx test)" % name
     t0 = time.time()
-    r = run_bounded(extra, root, gate_env(root), gate_timeout_s(name))
+    r = run_bounded(extra, root, gate_env(root), gate_timeout_s(name, playbook_for(root)))
     out = r.stdout + r.stderr
     n = tests_ran(out)
     ok = r.returncode == 0 and n > 0
@@ -926,7 +928,7 @@ def run_llm_evals(root, t: dict, pb: dict, files: list) -> list:
             t["required_gates"] = [g for g in t.get("required_gates", []) if g != gate]
             lines.append("%s: unverified (%s)" % (gate, evals[name]["reason"]))
             continue
-        r = subprocess.run(ev["cmd"], shell=True, cwd=root, capture_output=True, text=True, env=gate_env(root))
+        r = run_bounded(ev["cmd"], root, gate_env(root), gate_timeout_s(""))
         t["gates"][gate] = {"cmd": ev["cmd"], "exit": r.returncode, "at": int(time.time()), "tail": redact.text((r.stdout + r.stderr)[-400:])}
         t["required_gates"] = sorted(set(t.get("required_gates", [])) | {gate})
         evals[name] = {"result": "pass" if r.returncode == 0 else "fail", "at": int(time.time())}
@@ -1169,6 +1171,9 @@ def _task_cmd(a: list) -> int:
     if sub == "gates" and ("--start" in a or "--status" in a):
         return gates_job(root, a)
     if sub == "gates":
+        busy = _gates_running(root)
+        if busy:
+            raise ValueError(busy)
         # the gates run their commands without the task's lock and save what they changed under it at the end: a 1174-suite Jest gate held the
         # lock over ten minutes and `task review` timed out behind it (PD-135675, 2026-11-27)
         return _task_body(a, sub, root, t, _MergeSave(ts, t), rt)
@@ -1195,6 +1200,7 @@ def run_bounded(cmd: str, cwd, env: dict, timeout_s: int) -> subprocess.Complete
         out, err = p.communicate(timeout=timeout_s)
         return subprocess.CompletedProcess(cmd, p.returncode, out, err)
     except subprocess.TimeoutExpired:
+        out = err = ""
         for sig in (signal.SIGTERM, signal.SIGKILL):
             try:
                 os.killpg(p.pid, sig)
@@ -1204,9 +1210,25 @@ def run_bounded(cmd: str, cwd, env: dict, timeout_s: int) -> subprocess.Complete
                 out, err = p.communicate(timeout=10)
                 break
             except subprocess.TimeoutExpired:
-                out, err = "", ""
-        return subprocess.CompletedProcess(cmd, 124, out or "", (err or "") + "\ntimed out after %d min: stopped (the limit is the gate's timeout_min, "
-                                           "or SHIPWRIGHT_GATE_TIMEOUT_MIN)" % (timeout_s // 60))
+                pass
+        return subprocess.CompletedProcess(cmd, 124, out or "", (err or "") + "\ntimed out after %ds: stopped (the limit is the gate's timeout_min, "
+                                           "or SHIPWRIGHT_GATE_TIMEOUT_MIN)" % timeout_s)
+
+
+def _gates_running(root) -> str:
+    """Why a gates run may not start: one is running for this worktree (the background job, or another run). Two runs would write results and
+    the tree fingerprint from different code."""
+    lock = Path(root) / ".shipwright" / "gates.run"
+    try:
+        pid = int(lock.read_text().split()[0])
+        os.kill(pid, 0)
+        if pid != os.getpid() and pid != os.getppid():
+            return "the gates are already running (pid %d); wait for them: `shipwright task gates --status`" % pid
+    except (OSError, ValueError, IndexError):
+        pass
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("%d\n" % os.getpid())
+    return ""
 
 
 class _MergeSave:
@@ -1576,7 +1598,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
                 print("%s: %s. Do not install anything to get past it: it is listed as not verified, and the tests the change touches still run "
                       "(`shipwright task gates --tests CMD`, the repo's own venv)" % (name, gate_word(t["gates"][name])))
                 continue
-            if r.returncode != 0:
+            if r.returncode not in (0, 124):        # a gate stopped at its limit is a failure, never excused by the base branch
                 bl = baseline_check(root, base, real, r.stdout + r.stderr, genv)
                 if bl:
                     t["gates"][name]["baseline"] = bl
@@ -1965,7 +1987,7 @@ def _others_prs(t: dict, branch: str, run=subprocess.run, prs=None) -> list:
     """Open PRs of other people for this ticket, on other branches; [] when the person allowed a PR alongside them (an unblock decision that names one)."""
     import checklist
     if prs is None:
-        prs = checklist.open_prs(t["ticket"], run, own=(t.get("pr"),))
+        prs = checklist.open_prs(t["ticket"], run, own=(t.get("pr"), t.get("pr_url")))
     if not prs:
         return []
     try:

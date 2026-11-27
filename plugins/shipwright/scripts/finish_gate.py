@@ -141,7 +141,8 @@ def main() -> int:
     try:
         import health
         if out:
-            health.beat(event, "stop held: %s" % str(out.get("reason") or "")[:80])
+            health.beat(event, "stop held: %s" % str(out.get("reason") or "")[:80], phase="post")
+            health.mark(str(event.get("session_id") or ""), shipwright=True)       # Shipwright held this session: it is a Shipwright run
         else:
             health.turn_ended(event)          # the turn ended: the run waits on the person, or on background work it started
     except Exception:  # noqa: BLE001

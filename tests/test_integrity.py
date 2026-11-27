@@ -125,3 +125,8 @@ def test_task_gates_runs_integrity_and_an_override_is_recorded_and_listed(tmp_pa
     assert t["gates"]["integrity"]["exit"] == 0
     body = sw.pr_body(t)
     assert "Tests made weaker on purpose" in body and "the endpoint was removed by the ticket" in body and "assertion(s) removed" in body
+
+
+def test_a_new_test_file_under_a_folder_starting_with_b_is_still_new():
+    diff = "--- /dev/null\n+++ b/backend/tests/test_new.py\n+import pytest\n+pytest.skip('no keys', allow_module_level=True)\n"
+    assert integrity.analyze(diff, "A\tbackend/tests/test_new.py\n") == []

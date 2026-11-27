@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import home  # noqa: E402
 
-REVIEWERS = ("independent-reviewer", "interrogator", "plan-reviewer", "review")
+REVIEWERS = ("independent-reviewer", "interrogator", "-review", "reviewer")    # the plan-reviewer reviews a plan, not the change: not counted
 AGENT_MAX_MIN = 120        # a background agent older than this is not alive any more, whatever was recorded
 KEEP_HOURS = 24
 
@@ -40,6 +40,26 @@ def runs_dir() -> Path:
 
 def _file(sid: str) -> Path:
     return runs_dir() / ("%s.json" % "".join(c for c in sid if c.isalnum() or c in "-_")[:80])
+
+
+def _locked(sid: str):
+    import contextlib
+    try:
+        import fcntl
+    except ImportError:
+        return contextlib.nullcontext()
+
+    @contextlib.contextmanager
+    def held():
+        f = _file(sid).with_suffix(".lock")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f, "a") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+    return held()
 
 
 def load(sid: str) -> dict:
@@ -61,31 +81,59 @@ def _sid(event: dict) -> str:
     return str((event or {}).get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")
 
 
-def beat(event: dict, what: str, now: float = None) -> None:
-    """A sign of life from a hook: the turn is open and working. A prompt from the person also clears what waited on them. Never raises."""
+def _is_shipwright(event: dict) -> bool:
+    ti = (event or {}).get("tool_input") or {}
+    text = " ".join(str(ti.get(k, "")) for k in ("command", "file_path", "skill", "subagent_type", "prompt"))[:4000]
+    return "shipwright" in text.lower()
+
+
+def beat(event: dict, what: str, now: float = None, phase: str = "pre") -> None:
+    """A sign of life from a hook: the turn is open and working. phase pre (a tool is about to run: it may wait on a permission prompt), post (it
+    returned) or prompt (the person spoke: what waited on them is cleared). A subagent's own tool calls are its work, not the session's turn, and
+    are left out. Only a session that touched Shipwright is watched. Never raises."""
     try:
         sid = _sid(event)
-        if not sid:
+        if not sid or (event or {}).get("agent_id"):
             return
-        d = load(sid)
         now = now or time.time()
-        d.update({"session": sid, "cwd": (event or {}).get("cwd") or d.get("cwd") or os.getcwd(), "last_at": now, "last": what[:120], "turn": "open"})
-        if what == "prompt":
-            d["waits"] = [w for w in d.get("waits") or [] if w.get("kind") != "person"]
-        _save(sid, d)
+        with _locked(sid):
+            d = load(sid)
+            d.update({"session": sid, "cwd": (event or {}).get("cwd") or d.get("cwd") or os.getcwd(), "last_at": now, "last": what[:120], "turn": "open"})
+            if _is_shipwright(event):
+                d["shipwright"] = True
+            if phase == "pre":
+                d["open_tool"] = {"tool": what[:60], "since": now}
+            else:
+                d.pop("open_tool", None)
+            if phase == "prompt":
+                d["waits"] = [w for w in d.get("waits") or [] if w.get("kind") != "person"]
+            _save(sid, d)
     except Exception:  # noqa: BLE001
         pass
+
+
+def mark(sid: str, **fields) -> None:
+    """Set fields on a session's record under its lock (the Stop hook marks a session Shipwright held as a Shipwright run)."""
+    if not sid:
+        return
+    with _locked(sid):
+        d = load(sid)
+        d.setdefault("session", sid)
+        d.update(fields)
+        _save(sid, d)
 
 
 def turn_ended(event: dict, now: float = None) -> None:
     """The Stop hook let the turn end: the run now waits for the person, or for background work it started."""
     try:
         sid = _sid(event)
-        if not sid:
+        if not sid or (event or {}).get("agent_id"):
             return
-        d = load(sid)
-        d.update({"session": sid, "turn": "ended", "ended_at": now or time.time(), "last_at": now or time.time(), "last": "turn ended"})
-        _save(sid, d)
+        with _locked(sid):
+            d = load(sid)
+            d.update({"session": sid, "turn": "ended", "ended_at": now or time.time(), "last_at": now or time.time(), "last": "turn ended"})
+            d.pop("open_tool", None)
+            _save(sid, d)
     except Exception:  # noqa: BLE001
         pass
 
@@ -94,28 +142,33 @@ def wait(sid: str, kind: str, what: str, ref: str = "", pid: int = 0, now: float
     """Record what the run waits on: kind agent (a background subagent), gates (the gates job's pid) or person."""
     if not sid:
         return
-    d = load(sid)
-    d.setdefault("session", sid)
-    d.setdefault("waits", []).append({"kind": kind, "what": what[:120], "ref": str(ref or ""), "pid": int(pid or 0), "since": now or time.time()})
-    _save(sid, d)
-
-
-def done(sid: str, kind: str, ref: str = "", what: str = "") -> None:
-    """The work ended: drop the matching wait (by its id, else the oldest of that kind and name, else the oldest of that kind)."""
-    if not sid:
-        return
-    d = load(sid)
-    ws = d.get("waits") or []
-    pick = next((w for w in ws if w.get("kind") == kind and ref and w.get("ref") == str(ref)), None) \
-        or next((w for w in ws if w.get("kind") == kind and what and w.get("what") == what), None) \
-        or next((w for w in ws if w.get("kind") == kind), None)
-    if pick:
-        ws.remove(pick)
-        d["waits"] = ws
+    with _locked(sid):
+        d = load(sid)
+        d.setdefault("session", sid)
+        d["shipwright"] = d.get("shipwright") or kind == "gates"
+        d.setdefault("waits", []).append({"kind": kind, "what": what[:120], "ref": str(ref or ""), "pid": int(pid or 0), "since": now or time.time()})
         _save(sid, d)
 
 
+def done(sid: str, kind: str, ref: str = "", what: str = "") -> dict:
+    """The work ended: drop the matching wait, by its id, or by its name when the end carries no id. Returns the wait it dropped, or {}."""
+    if not sid:
+        return {}
+    with _locked(sid):
+        d = load(sid)
+        ws = d.get("waits") or []
+        pick = next((w for w in ws if w.get("kind") == kind and ref and w.get("ref") == str(ref)), None) \
+            or next((w for w in ws if w.get("kind") == kind and not ref and what and w.get("what") == what), None)
+        if pick:
+            ws.remove(pick)
+            d["waits"] = ws
+            _save(sid, d)
+        return pick or {}
+
+
 def _alive(pid: int) -> bool:
+    if not pid or int(pid) <= 0:
+        return False          # os.kill(0, 0) signals our own process group: an empty pid file is not a running process
     try:
         os.kill(int(pid), 0)
         return True
@@ -152,13 +205,16 @@ def state(d: dict, now: float = None, alive=_alive) -> tuple:
         return "working", "last: %s, %s ago" % (d.get("last", "?"), _ago(idle))
     if work:
         return "waiting on its work", _list(work, now)
-    return "stalled", "nothing for %s mid-turn (last: %s) and nothing it waits on is alive; resume with `claude --resume %s`" % (
+    if d.get("open_tool"):
+        return "waiting on you", "%s has not returned for %s: a long command, or a permission prompt waiting for you" % (d["open_tool"].get("tool"), _ago(idle))
+    return "stalled", "quiet for %s mid-turn (last: %s), nothing it waits on is alive: stalled, or interrupted; resume with `claude --resume %s`" % (
         _ago(idle), d.get("last", "?"), d.get("session", "?"))
 
 
 def pending_review(sid: str, now: float = None) -> list:
     """Reviewer agents this session started in the background that have not ended: the Stop hook does not ask for their review meanwhile."""
-    return [w for w in live_waits(load(sid), now) if w.get("kind") == "agent" and any(r in w.get("what", "") for r in REVIEWERS)]
+    return [w for w in live_waits(load(sid), now) if w.get("kind") == "agent" and "plan-reviewer" not in w.get("what", "")
+            and any(r in w.get("what", "") for r in REVIEWERS)]
 
 
 def _list(ws: list, now: float) -> str:
@@ -178,7 +234,7 @@ def runs(now: float = None, alive=_alive) -> list:
             d = json.loads(f.read_text())
         except (OSError, ValueError):
             continue
-        if now - float(d.get("last_at") or 0) > KEEP_HOURS * 3600:
+        if now - float(d.get("last_at") or 0) > KEEP_HOURS * 3600 or not d.get("shipwright"):
             continue
         st, why = state(d, now, alive)
         out.append(dict(d, state=st, detail=why))
@@ -207,10 +263,11 @@ def check_once(now: float = None, send=notify, alive=_alive) -> list:
     for r in runs(now, alive):
         if r["state"] != "stalled" or float(r.get("notified_for") or 0) == float(r.get("last_at") or 0):
             continue
-        send("Shipwright run stalled", "%s: %s" % (Path(r.get("cwd", "")).name or "run", r["detail"]))
-        d = load(r["session"])
-        d["notified_for"] = r.get("last_at")
-        _save(r["session"], d)
+        try:
+            send("Shipwright run stalled", "%s: %s" % (Path(r.get("cwd", "")).name or "run", r["detail"]))
+        except Exception:  # noqa: BLE001
+            pass
+        mark(r["session"], notified_for=r.get("last_at"))
         sent.append(r["session"])
     return sent
 
@@ -237,7 +294,10 @@ def ensure_watcher(popen=subprocess.Popen) -> bool:
 def watch(interval: int = 60, idle_hours: float = 3.0) -> int:
     """Check every minute; exit when no run moved for idle_hours (the next session starts a new watcher)."""
     while True:
-        check_once()
+        try:
+            check_once()
+        except Exception:  # noqa: BLE001 - one bad pass never stops the watcher
+            pass
         rs = runs()
         if not rs or time.time() - max(float(r.get("last_at") or 0) for r in rs) > idle_hours * 3600:
             return 0
@@ -249,8 +309,7 @@ def subagent_stop(event: dict, now: float = None) -> None:
     that started it returned at once, so telemetry had 0 seconds and 0 tokens for every reviewer and expert (PD-135675)."""
     try:
         sid, ref, typ = _sid(event), str(event.get("agent_id") or ""), str(event.get("agent_type") or "")
-        w = next((x for x in load(sid).get("waits") or [] if x.get("kind") == "agent" and (ref and x.get("ref") == ref or typ and x.get("what") == typ)), None)
-        done(sid, "agent", ref=ref, what=typ)
+        w = done(sid, "agent", ref=ref, what=typ)
         if w:
             import telemetry
             u = telemetry.usage(str(event.get("agent_transcript_path") or ""))

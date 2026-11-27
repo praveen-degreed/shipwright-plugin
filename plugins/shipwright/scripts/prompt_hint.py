@@ -110,7 +110,7 @@ def main() -> int:
         return 0
     try:
         import health
-        health.beat(event if isinstance(event, dict) else {}, "prompt")      # the person spoke: the turn is open again
+        health.beat(event if isinstance(event, dict) else {}, "prompt", phase="prompt")      # the person spoke: the turn is open again
     except Exception:  # noqa: BLE001
         pass
     res = decide(event if isinstance(event, dict) else {})

@@ -60,9 +60,10 @@ def bash_write_paths(command: str) -> list:
 
 def notes_place(path: str) -> bool:
     """Places outside the repos where a run keeps notes, never code: Shipwright's home (its records stay CLI-only: the guard refuses them), Claude's
-    own folder (memory, plans) and the temp folders. Another repo, a system file or anything else stays refused."""
+    own memory and plan folders (not its settings or plugins) and the temp folders. Another repo, a system file or anything else stays refused."""
     real = os.path.realpath(os.path.expanduser(path))
-    homes = [os.environ.get("SHIPWRIGHT_HOME") or os.path.join(os.path.expanduser("~"), ".shipwright"), os.path.join(os.path.expanduser("~"), ".claude"),
+    homes = [os.environ.get("SHIPWRIGHT_HOME") or os.path.join(os.path.expanduser("~"), ".shipwright"), os.path.join(os.path.expanduser("~"), ".claude", "projects"),
+             os.path.join(os.path.expanduser("~"), ".claude", "plans"),
              "/tmp", "/private/tmp", os.environ.get("TMPDIR") or "/tmp"]
     return any(real == os.path.realpath(h) or real.startswith(os.path.realpath(h).rstrip(os.sep) + os.sep) for h in homes if h)
 
