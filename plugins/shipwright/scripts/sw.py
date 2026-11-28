@@ -1168,7 +1168,7 @@ def _task_cmd(a: list) -> int:
             print("  before the worktree exists (bug checklist items 1-8): a decision only a person may take stops the checklist with "
                   "`shipwright step block N --ask CLASS --reason TEXT`; any other default goes in the item's note", file=sys.stderr)
         return 1
-    if sub == "gates" and ("--start" in a or "--status" in a):
+    if sub == "gates" and ("--start" in a or "--status" in a or "--wait" in a):
         return gates_job(root, a)
     if sub == "gates":
         busy = _gates_running(root)
@@ -1184,6 +1184,10 @@ def _task_cmd(a: list) -> int:
                     import health
                     health.done(os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "gates", what="the gates job")
                 except Exception:  # noqa: BLE001
+                    pass
+                try:            # and its job file goes: a pid the system reuses later must never read as this job still running
+                    (Path(root) / ".shipwright" / "gates-job.json").unlink()
+                except OSError:
                     pass
     with ts.locked(root):                                   # one `shipwright task` command at a time per task
         root, t = ts.find_task(Path.cwd())                  # read again under the lock: another command may have saved while we waited
@@ -1299,8 +1303,17 @@ def gates_job(root, a: list, popen=subprocess.Popen) -> int:
         print("gates started in the background (pid %s, log %s). Do other work or wait; `shipwright task gates --status` reports. When they pass, "
               "close item 12 with `shipwright step done 12 --gates --clean PATTERN`" % (p.pid, log))
         return 0
+    if "--wait" in a and cur:        # wait inside one command, under Claude Code's ten-minute limit: a hold every few seconds wasted a turn each
+        try:
+            limit = float(os.environ.get("SHIPWRIGHT_GATES_WAIT_S") or 540)
+        except ValueError:
+            limit = 540.0
+        t0 = time.time()
+        while alive(cur.get("pid")) and time.time() - t0 < limit:
+            time.sleep(min(5.0, max(0.05, limit / 20)))
     if cur and alive(cur.get("pid")):
-        print("running since %s; last lines:\n%s" % (cur.get("started"), "\n".join(log.read_text(errors="replace").splitlines()[-5:]) if log.is_file() else ""))
+        print("running since %s; last lines:\n%s%s" % (cur.get("started"), "\n".join(log.read_text(errors="replace").splitlines()[-5:]) if log.is_file() else "",
+                                                    "\nstill running: run `shipwright task gates --wait` again" if "--wait" in a else ""))
         return 3
     import taskstate as ts
     _, t = ts.find_task(Path(root))

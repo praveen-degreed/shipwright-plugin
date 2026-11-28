@@ -60,10 +60,16 @@ def test_the_stop_hook_does_not_demand_the_review_while_the_reviewer_runs(tmp_pa
     monkeypatch.setattr(taskstate, "unmet", lambda t: ["no independent review recorded (shipwright task review)"])
     ev = {"session_id": "S5", "cwd": str(tmp_path)}
     assert "no independent review recorded" in finish_gate.decide(ev)["reason"]
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    tr = tmp_path / "claude" / "projects" / "-w" / "S5" / "subagents" / "agent-r1.jsonl"
+    tr.parent.mkdir(parents=True)
+    tr.write_text("{}\n")                                                     # the reviewer is writing its transcript: it is working
     health.wait("S5", "agent", "shipwright:independent-reviewer", ref="r1")
     assert finish_gate.decide(ev) is None
     monkeypatch.setattr(taskstate, "unmet", lambda t: ["no independent review recorded (x)", "gate 'unit' failed (exit 1)"])
-    assert "gate 'unit' failed" in finish_gate.decide(ev)["reason"]                                   # only the review waits; a failed gate does not
+    assert finish_gate.decide(ev) is None                                     # 0.21.1: the reviewer's end wakes the run; the failed gate is held then
+    health.subagent_stop({"session_id": "S5", "agent_id": "r1"})
+    assert "gate 'unit' failed" in finish_gate.decide(ev)["reason"]
 
 
 def test_the_watcher_tells_the_person_once_per_stall():
@@ -109,7 +115,7 @@ def test_review_fixes_an_unrelated_agent_end_a_subagents_own_calls_and_an_open_t
     permission prompt read as a stall; any Claude session on the machine was watched."""
     health.wait("S9", "agent", "shipwright:independent-reviewer", ref="a1")
     health.subagent_stop({"session_id": "S9", "agent_id": "zz9", "agent_type": "Explore"})
-    assert health.pending_review("S9")                                                                # still waiting on the reviewer
+    assert [w["ref"] for w in health.live_waits(health.load("S9"))] == ["a1"]                        # still waiting on the reviewer
     health.turn_ended({"session_id": "S9"}, now=NOW)
     health.beat({"session_id": "S9", "agent_id": "a1"}, "Bash", now=NOW + 60)                         # the reviewer's own tool call
     assert health.load("S9")["turn"] == "ended"

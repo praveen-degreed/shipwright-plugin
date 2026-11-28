@@ -42,8 +42,21 @@ def recent_task(max_age_s: int = 1200, now: float = None, session_id: str = ""):
         return None, None
 
 
+def own_work(event: dict) -> tuple:
+    """(an agent of the run is working, the gates job if it runs). A background agent's end wakes the session; the gates job wakes nobody."""
+    try:
+        import health
+        work = health.live_work(str(event.get("session_id") or ""))
+    except Exception:  # noqa: BLE001
+        return False, None
+    return any(w.get("kind") == "agent" for w in work), next((w for w in work if w.get("kind") == "gates"), None)
+
+
 def decide(event: dict):
+    agent_working, gates_job = own_work(event)   # a run waiting on its own work is not held: the hold demands a step it cannot take yet
     if event.get("stop_hook_active"):
+        if agent_working:
+            return None
         # a stop right after a hold is let through, except a breakdown still moving: held again while an item finished since the last hold
         # (the fifth epic run, 2026-11-21, delivered W0 and W1 and then stopped by choice with three items ready)
         try:
@@ -65,6 +78,8 @@ def decide(event: dict):
     if not t:
         _root, t = recent_task(session_id=str(event.get("session_id") or ""))
     if not t:
+        if agent_working:
+            return None
         try:   # before item 9 no task exists: hold an open checklist that THIS session worked on (never another session's)
             import checklist
             why = checklist.session_hold(str(event.get("session_id") or ""))
@@ -88,7 +103,7 @@ def decide(event: dict):
     taskstate.refresh_repo_review(t, _root)
     reasons = taskstate.unmet(t)
     if not reasons:
-        if t.get("breakdown"):   # the item's task is done; the breakdown is not: record the item and go on to the next
+        if t.get("breakdown") and not agent_working:   # the item's task is done; the breakdown is not: record the item and go on to the next
             try:
                 import sw
                 why = sw.surfaces_hold(str(event.get("session_id") or ""))
@@ -96,13 +111,14 @@ def decide(event: dict):
                 why = ""
             return {"decision": "block", "reason": why} if why else None
         return None
-    review_only = ("no independent review recorded", "the repo's own review skill")
-    try:   # the reviewer is still working in the background: its end wakes the session, so the review is not demanded meanwhile (PD-135675)
+    # PD-135675: 66 blast-radius holds while the experts, reviewers and gates job that the write-up needs first were still running
+    if agent_working:
+        return None              # a background agent's end wakes the session, and this hook checks again then
+    if gates_job:                # the gates job wakes nobody: wait for it inside one command instead of being held again and again
         import health
-        if all(r.startswith(review_only) for r in reasons) and health.pending_review(str(event.get("session_id") or "")):
-            return None
-    except Exception:  # noqa: BLE001
-        pass
+        return {"decision": "block", "reason": "The gates job is still running (started %s ago). Wait for it in one command: `shipwright task gates --wait` "
+                "with the Bash timeout set to 600000 (it returns when the gates end, or after about nine minutes; run it again until they end). Then: %s" % (
+                    health._ago(time.time() - float(gates_job.get("since") or time.time())), "; ".join(reasons))}
     ph, nxt = taskstate.phase(t)
     return {"decision": "block", "reason": "Shipwright task %s is not finished (phase: %s):\n- %s\nNext: %s\nIf you are truly stuck (an ask-class decision with no safe default), run `shipwright task need-human --class stuck --question Q --default D --evidence E`, finish the independent parts and then stop; otherwise continue with the next step." % (t.get("ticket", "?"), ph, "\n- ".join(reasons), nxt)}
 
