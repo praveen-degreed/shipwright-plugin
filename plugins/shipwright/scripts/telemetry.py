@@ -778,7 +778,7 @@ def report(a: list) -> int:
         return 0
     print(findings_text(rs))                  # first what each run achieved, where the plugin cost it, and what waits on the person
     if not key and "--detail" not in a:
-        print("(`shipwright telemetry report KEY` or `--detail` gives each run's step-by-step detail; `--all` adds test and placeholder runs)")
+        print("(`shipwright telemetry report KEY` or `--detail` gives each run's step-by-step detail; `--all` adds test and placeholder runs; `shipwright dashboard` shows it all on one local page)")
         return 0
     print("details:\n")
     if len(rs) > 1:

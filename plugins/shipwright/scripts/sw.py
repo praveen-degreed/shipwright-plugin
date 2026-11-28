@@ -6,6 +6,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage start --text FILE [--type Bug] [--key NEW-1]   the same from a pasted report (redacted; a NEW-n key when none is given)
     shipwright step [start KEY|list|done N|verify|skip N|block N] ...   the guided checklist: one item at a time, each closed on evidence the code checks
     shipwright telemetry [KEY] [--month YYYY-MM] [--json]      what runs cost and where they stalled (steps, rejections, gates, denials, subagents, tokens)
+    shipwright dashboard [--port N] [--no-open] [--all] [--json [KEY]]   every run's metrics and blockers on one local page (127.0.0.1, read-only)
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright worktree new KEY --repo NAME | list | clean [--yes]   a worktree from the latest main for the work, and removing the finished ones (merged PR, no changes)
@@ -3059,6 +3060,9 @@ def main(argv: list) -> int:
             return checklist.main(a[1:])
         if a[:1] == ["telemetry"]:
             return telemetry.main(a[1:])
+        if a[:1] == ["dashboard"]:
+            import dashboard
+            return dashboard.main(a[1:])
         if a[:1] == ["resume"]:
             import resume
             return resume.main(a[1:])

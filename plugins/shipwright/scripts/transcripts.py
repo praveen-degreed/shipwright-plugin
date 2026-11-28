@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import home  # noqa: E402
 
 TOKENS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
-SCAN_VERSION = "4"             # change it when scan() reads something new: cached scans of the old shape are read again
+SCAN_VERSION = "5"             # change it when scan() reads something new: cached scans of the old shape are read again
 ACTIVE_GAP_S = 5 * 60          # a gap longer than this between two transcript lines, with no command running, is time nobody was working
 SOURCES = ((re.compile(r"Shipwright guard"), "Shipwright guard"), (re.compile(r"Shipwright scope"), "Shipwright scope"),
            (re.compile(r"auto mode classifier|classifier gave no verdict"), "auto-mode classifier"),
@@ -72,7 +72,7 @@ def _int(v) -> int:
 def scan(path: Path) -> dict:
     """The transcript as compact records: times, replies (model and tokens, each reply once), errors, tool calls and how long each command ran.
     A line it cannot read is skipped; one bad line never hides the rest."""
-    times, replies, api, tool_err, calls, started, spans = [], {}, [], [], [], {}, []
+    times, replies, api, tool_err, calls, started, spans, prompts = [], {}, [], [], [], {}, [], []
     try:
         fh = open(path, errors="replace")
     except OSError:
@@ -87,6 +87,8 @@ def scan(path: Path) -> dict:
                 if t:
                     times.append(t)
                 m = d.get("message") if isinstance(d.get("message"), dict) else {}
+                if t and _is_prompt(d, m):
+                    prompts.append(t)                                                # the person spoke: the gap before it was a wait on them
                 if d.get("isApiErrorMessage"):
                     msg = " ".join(_text(m.get("content")).replace("API Error:", "").split())
                     api.append((t, re.split(r"(?<=[.!?])\s", msg)[0][:80]))          # its first sentence
@@ -116,7 +118,23 @@ def scan(path: Path) -> dict:
                             tool_err.append((t, _source(txt), txt[:90]))
             except Exception:  # noqa: BLE001
                 continue
-    return {"times": times, "replies": list(replies.values()), "api": api, "tool_err": tool_err, "calls": calls, "spans": spans}
+    return {"times": times, "replies": list(replies.values()), "api": api, "tool_err": tool_err, "calls": calls, "spans": spans, "prompts": prompts}
+
+
+def _is_prompt(d: dict, m: dict) -> bool:
+    """A message the person typed: Claude Code marks it origin kind "human"; older transcripts carry no origin, so there it is a user line
+    that is not a tool result, not meta (hook feedback, skill text) and not a tag Claude Code wrote."""
+    if d.get("type") != "user" or d.get("isMeta"):
+        return False
+    origin = d.get("origin")
+    if isinstance(origin, dict):
+        return origin.get("kind") == "human"
+    c = m.get("content")
+    if isinstance(c, list):
+        if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in c):
+            return False
+        c = _text(c)
+    return isinstance(c, str) and bool(c.strip()) and not c.lstrip().startswith("<")
 
 
 def _key(p: Path) -> str:
@@ -177,8 +195,17 @@ def _union(intervals: list) -> float:
     return total
 
 
-def stats(session: str, start: float = 0, end: float = 0, price=None) -> dict:
-    """Time, models, tokens, cost, errors and activity of a session between start and end (epoch seconds; 0 = open). {} when no transcript."""
+def _clip_to(intervals: list, lo: float, hi: float) -> list:
+    return [(max(a, lo), min(b, hi)) for a, b in intervals if min(b, hi) > max(a, lo)]
+
+
+def stats(session: str, start: float = 0, end: float = 0, price=None, detail: bool = False) -> dict:
+    """Time, models, tokens, cost, errors and activity of a session between start and end (epoch seconds; 0 = open). {} when no transcript.
+
+    Time inside a window is split three ways, each second in one: working (a transcript line within ACTIVE_GAP_S of the last, the session's or a
+    subagent's, or a command running), waiting on the person (a longer gap that ends with the person typing, minus any work in it) and idle (the
+    rest). Working never exceeds the window. With DETAIL, the errors are listed one by one (time, kind, source, first words) and every subagent
+    that ran in the window is listed with its own span, replies and cost."""
     main_path, sub_dir = find(session)
     if not main_path and not sub_dir:
         return {}
@@ -186,10 +213,11 @@ def stats(session: str, start: float = 0, end: float = 0, price=None) -> dict:
     lo, hi = start or 0, end or float("inf")
     inside = lambda t: lo - 60 <= t <= hi + 60  # noqa: E731
     files = ([main_path] if main_path else []) + (sorted(sub_dir.glob("*.jsonl")) if sub_dir else [])
-    times, work = [], []
+    times, work, prompts = [], [], []
     replies, sub_replies = Counter(), Counter()
     tok, sub_tok = defaultdict(lambda: [0, 0, 0, 0]), defaultdict(lambda: [0, 0, 0, 0])
     api, tool_err, calls, agents = Counter(), Counter(), Counter(), 0
+    errors, agent_list = [], []
     for f in files:
         try:
             s = _cached(f, cache)
@@ -199,21 +227,32 @@ def stats(session: str, start: float = 0, end: float = 0, price=None) -> dict:
         ft = [t for t in s.get("times") or [] if inside(t)]
         if not ft:
             continue
+        pts = sorted(ft)
         if is_main:
-            times = sorted(ft)
+            times = pts
+            prompts = sorted(t for t in s.get("prompts") or [] if inside(t))
         else:
             agents += 1
-        pts = sorted(ft)
         work += [(a, b) for a, b in zip(pts, pts[1:]) if b - a <= ACTIVE_GAP_S]
         work += [(a, b) for a, b in s.get("spans") or [] if inside(a)]
+        a_tok = defaultdict(lambda: [0, 0, 0, 0])
         for t, model, u in s.get("replies") or []:
             if inside(t):
                 (replies if is_main else sub_replies)[model] += 1
                 bucket = tok if is_main else sub_tok
-                bucket[model] = [a + b for a, b in zip(bucket[model], u)]
+                bucket[model] = [x + y for x, y in zip(bucket[model], u)]
+                a_tok[model] = [x + y for x, y in zip(a_tok[model], u)]
         api.update(x for t, x in s.get("api") or [] if inside(t))
         tool_err.update(src for t, src, txt in s.get("tool_err") or [] if inside(t))
         calls.update(name for t, name in s.get("calls") or [] if inside(t))
+        if detail:
+            who = "session" if is_main else f.stem
+            errors += [(t, "api", "API", x, who) for t, x in s.get("api") or [] if inside(t)]
+            errors += [(t, "tool", src, txt, who) for t, src, txt in s.get("tool_err") or [] if inside(t)]
+            if not is_main:
+                agent_list.append({"id": f.stem.replace("agent-", "", 1), "start": pts[0], "end": pts[-1], "type": _agent_type(f),
+                                   "replies": sum(1 for t, _, _ in s.get("replies") or [] if inside(t)),
+                                   "tokens": {m: dict(zip(TOKENS, u)) for m, u in a_tok.items()}})
     _save_cache(cache)
 
     def usd(per_model):
@@ -228,11 +267,42 @@ def stats(session: str, start: float = 0, end: float = 0, price=None) -> dict:
     all_tok = defaultdict(lambda: [0, 0, 0, 0])
     for src in (tok, sub_tok):
         for model, u in src.items():
-            all_tok[model] = [a + b for a, b in zip(all_tok[model], u)]
-    return {"transcript": str(main_path or sub_dir), "main": bool(main_path), "wall_min": round((times[-1] - times[0]) / 60, 1) if len(times) > 1 else 0,
-            "active_min": round(_union(work) / 60, 1), "replies": dict(replies), "sub_replies": dict(sub_replies), "agents": agents,
-            "tokens": {m: dict(zip(TOKENS, u)) for m, u in all_tok.items()}, "usd": usd(all_tok), "usd_agents": usd(sub_tok),
-            "api_errors": dict(api), "tool_errors": dict(tool_err), "calls": dict(calls)}
+            all_tok[model] = [x + y for x, y in zip(all_tok[model], u)]
+    windowed = bool(start and end)
+    if windowed:
+        work = _clip_to(work, lo, hi)
+    working = _union(work)
+    span = (hi - lo) if windowed else ((times[-1] - times[0]) if len(times) > 1 else working)
+    waiting = 0.0
+    pts = sorted(times + ([lo, hi] if windowed else []))
+    for a, b in zip(pts, pts[1:]):
+        if b - a > ACTIVE_GAP_S and any(abs(p - b) <= 2 for p in prompts):     # the gap ended with the person typing: the run waited on them
+            covered = _union(_clip_to(work, a, b))
+            waiting += max(0.0, (b - a) - covered)
+    working = min(working, span)
+    waiting = min(waiting, max(0.0, span - working))
+    out = {"transcript": str(main_path or sub_dir), "main": bool(main_path), "wall_min": round((times[-1] - times[0]) / 60, 1) if len(times) > 1 else 0,
+           "window_min": round(span / 60, 1), "active_min": round(working / 60, 1), "waiting_min": round(waiting / 60, 1),
+           "idle_min": round(max(0.0, span - working - waiting) / 60, 1),
+           "replies": dict(replies), "sub_replies": dict(sub_replies), "agents": agents,
+           "tokens": {m: dict(zip(TOKENS, u)) for m, u in all_tok.items()}, "usd": usd(all_tok), "usd_agents": usd(sub_tok),
+           "usd_by_model": {m: usd({m: u}) for m, u in tok.items()}, "usd_agents_by_model": {m: usd({m: u}) for m, u in sub_tok.items()},
+           "api_errors": dict(api), "tool_errors": dict(tool_err), "calls": dict(calls)}
+    if detail:
+        out["errors"] = sorted(errors)
+        for ag in agent_list:
+            ag["usd"] = usd({m: [ag["tokens"][m][k] for k in TOKENS] for m in ag["tokens"]})
+        out["agent_list"] = sorted(agent_list, key=lambda x: x["start"])
+    return out
+
+
+def _agent_type(f: Path) -> str:
+    """The subagent's type from the .meta.json Claude Code writes next to its transcript, or ""."""
+    try:
+        meta = json.loads(f.with_suffix(".meta.json").read_text())
+        return str(meta.get("agentType") or meta.get("subagent_type") or meta.get("type") or "")[:60] if isinstance(meta, dict) else ""
+    except (OSError, ValueError):
+        return ""
 
 
 def _m(n: float) -> str:
