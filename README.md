@@ -37,7 +37,7 @@ First time on a machine: `/shipwright:setup`, or `shipwright doctor`. Needs Pyth
 
 ## Status
 
-Version 0.21.2: the one-question-round flow (see `CHANGELOG.md`). The tests and CI pass on Python 3.9 and 3.12. What the benchmark runs taught is in `bench/LEARNINGS.md`.
+Version 0.21.3: the one-question-round flow (see `CHANGELOG.md`). The tests and CI pass on Python 3.9 and 3.12. What the benchmark runs taught is in `bench/LEARNINGS.md`.
 
 ## More
 

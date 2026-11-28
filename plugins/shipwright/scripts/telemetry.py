@@ -45,6 +45,7 @@ PRICES = {
     "claude-haiku-5-5": (0.10, 0.50, 0.125, 0.01), "claude-haiku-4": (1.0, 5.0, 1.25, 0.10),
 }
 STAMPS = ("model", "ticket_kind", "ticket_size")     # not "kind": evidence events already carry kind (pr, cite)
+REMEMBERED = ("transcript",)                          # kept in the session's ctx file for readers (where its transcript is), never stamped on events
 
 
 def path(month: str = "") -> Path:
@@ -99,6 +100,11 @@ def _ctx_file(sid: str) -> Path:
     return home() / "telemetry" / "ctx" / ("%s.json" % "".join(c for c in sid if c.isalnum() or c in "-_")[:80])
 
 
+def remembered(sid: str, field: str) -> str:
+    """A field the session's ctx file remembers (REMEMBERED), or ""."""
+    return str(_context(sid).get(field) or "") if field in REMEMBERED else ""
+
+
 def _context(sid: str) -> dict:
     if not sid:
         return {}
@@ -109,9 +115,10 @@ def _context(sid: str) -> dict:
 
 
 def context(sid: str, **fields) -> None:
-    """What every later event of the session is stamped with: the model, the ticket kind, its size. Empty values are ignored. Never raises."""
+    """What every later event of the session is stamped with: the model, the ticket kind, its size; and where its transcript is (remembered, not
+    stamped). Empty values are ignored. Never raises."""
     try:
-        fields = {k: v for k, v in fields.items() if k in STAMPS and v not in (None, "")}
+        fields = {k: v for k, v in fields.items() if k in STAMPS + REMEMBERED and v not in (None, "")}
         if not sid or not fields:
             return
         cur = _context(sid)

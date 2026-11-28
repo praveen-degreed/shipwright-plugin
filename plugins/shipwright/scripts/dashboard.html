@@ -189,7 +189,7 @@ function renderRuns(rs) {
   if (!list.length) add(box, el("div", {class: "empty"}, "No runs match."));
   for (const r of list) add(box, el("div", {class: "row click", style: g, onclick: () => openRun(r.key, r.session)},
     el("span", {class: "mono"}, r.key), el("span", {class: "muted"}, r.kind || "?"), el("span", {}, el("span", {class: cls(r.state)}, r.state)),
-    el("span", {}, r.outcome, el("div", {class: "faint"}, ago(r.start) + (r.v ? " · plugin " + r.v : "") + (r.from_summary ? " · from saved summary" : "") + (!r.transcript && !r.from_summary ? " · no transcript here: cost and time split unknown" : ""))),
+    el("span", {}, r.outcome, el("div", {class: "faint"}, ago(r.start) + (r.v ? " · plugin " + r.v : "") + (r.from_summary ? " · from saved summary" : "") + (r.from_heartbeat ? " · time from the plugin's heartbeat; cost unknown" : "") + (!r.transcript && !r.from_summary && !r.from_heartbeat ? " · no transcript here: cost and time split unknown" : ""))),
     el("span", {class: "hide-s"}, bar(r.working_min, r.waiting_min, r.idle_min), el("div", {class: "faint"}, dur(r.wall_min) + (r.working_min !== null && r.working_min !== undefined ? " (" + dur(r.working_min) + " working)" : ""))),
     el("span", {class: "r"}, money(r.usd)), el("span", {class: "r mono" + (r.failures > 5 ? " err" : "")}, r.failures)));
 }
@@ -230,7 +230,9 @@ function renderDetail() {
     card("Cost, estimated", money(d.usd), d.usd_agents ? "subagents " + money(d.usd_agents) : ""),
     card("Agents", d.agents ?? "?", models),
     card("Failures", Object.values(d.failures_by_type).reduce((a, b) => a + b, 0), Object.entries(d.failures_by_type).map(([k, n]) => `${TYPE[k]} ${n}`).join(", "))));
-  if (!d.transcript) add(box, el("div", {class: "faint", style: "margin-top:8px"}, d.from_summary ? "The transcript is gone; totals come from the saved summary, steps have no split." : "No transcript of this session on this machine: per-step time split, cost and agents are unknown."));
+  if (!d.transcript) add(box, el("div", {class: "faint", style: "margin-top:8px"}, d.from_summary ? "The transcript is gone; totals come from the saved summary, steps have no split."
+    : d.from_heartbeat ? "No transcript of this session on this machine: each step's time comes from the plugin's heartbeat marks; cost, agents and errors are unknown."
+    : "No transcript of this session on this machine: per-step time split, cost and agents are unknown."));
 
   const tb = el("div", {class: "toolbar", style: "margin-top:14px"},
     el("span", {class: "legend"}, el("span", {}, el("span", {class: "sw", style: "background:var(--work)"}), "working"),

@@ -69,7 +69,7 @@ def _task(tmp_path, monkeypatch, item="W2"):
     t = taskstate.new_task("PD-9", "feature", [], {})
     t.update({"item": item, "breakdown": "PD-9"})
     bd = tmp_path / "surfaces.json"
-    bd.write_text(json.dumps({"work_items": [{"id": "W1"}, {"id": "W2"}, {"id": "W3"}]}))
+    bd.write_text(json.dumps({"ticket_kind": "epic", "work_items": [{"id": "W1"}, {"id": "W2"}, {"id": "W3"}]}))
     t["surfaces"] = str(bd)
     taskstate.save(tmp_path, t)
     return t
@@ -94,7 +94,8 @@ def test_tokens_and_dollars_are_booked_per_item_and_phase(tmp_path, monkeypatch)
     marks = [r for r in rows() if r["event"] == "cost_mark"]
     assert [(m["work"], m["phase"]) for m in marks] == [("PD-9 W2", "start"), ("PD-9 W2", "plan"), ("PD-9 W2", "implement")]
     assert [r["phase"] for r in rows() if r["event"] == "phase_entered"] == ["plan", "implement", "verify"]
-    assert rows()[-1]["ticket_kind"] == "feature" and rows()[-1]["ticket_size"] == 3 and rows()[-1]["model"] == "claude-opus-5-5"
+    # the item's task says "feature"; the ticket is the breakdown's epic (0.21.3: an epic's run read "kind ?")
+    assert rows()[-1]["ticket_kind"] == "epic" and rows()[-1]["ticket_size"] == 3 and rows()[-1]["model"] == "claude-opus-5-5"
     w = telemetry.work_costs(rows())["PD-9 W2"]
     assert w["phases"] == {"start": 1000, "plan": 4500, "implement": 5000}
     assert w["usd"] == round((5000 * 4 + 1100 * 20) / 1e6, 2)
