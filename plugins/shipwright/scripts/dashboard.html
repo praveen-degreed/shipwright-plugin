@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shipwright runs</title>
+<style>
+:root{--bg:#fafaf8;--card:#fff;--text:#1f1f1d;--muted:#6b6a65;--faint:#9a988f;--line:#e6e4dc;--chip:#f1efe8;
+--blue:#185FA5;--blue-bg:#e6f1fb;--amber:#BA7517;--amber-bg:#faeeda;--red:#A32D2D;--red-bg:#fcebeb;--green:#3B6D11;--green-bg:#eaf3de;
+--work:#185FA5;--wait:#EF9F27;--idle:#d3d1c7;--hover:#f4f2ec}
+@media (prefers-color-scheme:dark){:root{--bg:#171716;--card:#1f1f1e;--text:#ecebe6;--muted:#a3a29b;--faint:#7b7a74;--line:#33322f;--chip:#2a2a28;
+--blue:#85B7EB;--blue-bg:#0c2a48;--amber:#EF9F27;--amber-bg:#3a2a0c;--red:#F09595;--red-bg:#3d1717;--green:#97C459;--green-bg:#1c2e0c;
+--work:#378ADD;--wait:#EF9F27;--idle:#4a4945;--hover:#262624}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:20px;font-weight:600;margin:0}
+h2{font-size:14px;font-weight:600;color:var(--muted);margin:26px 0 8px;display:flex;align-items:center;gap:8px}
+.top{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.sub{color:var(--faint);font-size:12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:14px}
+.card{background:var(--chip);border-radius:8px;padding:10px 14px}
+.card .l{font-size:12px;color:var(--muted)}.card .v{font-size:22px;font-weight:600}.card .n{font-size:11px;color:var(--faint)}
+.box{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.row{display:grid;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.click{cursor:pointer}.click:hover{background:var(--hover)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.muted{color:var(--muted)}.faint{color:var(--faint);font-size:12px}
+.r{text-align:right}
+.pill{display:inline-block;font-size:11px;padding:1px 8px;border-radius:6px;white-space:nowrap}
+.s-running,.s-PR-open{background:var(--blue-bg);color:var(--blue)}
+.s-waiting-on-its-work{background:var(--blue-bg);color:var(--blue)}
+.s-waiting-on-you,.s-blocked{background:var(--amber-bg);color:var(--amber)}
+.s-stuck{background:var(--red-bg);color:var(--red)}
+.s-done{background:var(--green-bg);color:var(--green)}
+.s-abandoned{background:var(--chip);color:var(--muted)}
+.empty{padding:10px 12px;color:var(--faint);font-size:13px}
+button{font:inherit;font-size:12px;background:transparent;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:3px 10px;cursor:pointer}
+button:hover{background:var(--hover)}
+a{color:var(--blue)}
+.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.bar{display:flex;height:12px;border-radius:3px;overflow:hidden;background:var(--chip);min-width:40px}
+.bar span{display:block;height:12px;font-size:9px;line-height:12px;text-align:center;white-space:nowrap;overflow:hidden;color:#444441}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--muted);flex-wrap:wrap;align-items:center}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:-1px;margin-right:4px}
+.exp{padding:10px 14px;background:var(--bg);border-bottom:1px solid var(--line);font-size:13px}
+.exp h3{font-size:12px;font-weight:600;color:var(--muted);margin:10px 0 4px}
+.exp h3:first-child{margin-top:0}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{background:var(--chip);border-radius:6px;padding:1px 8px;font-size:12px}
+.err{color:var(--red)}
+select{font:inherit;font-size:12px;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:2px 6px}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px;font-size:12px;color:var(--muted)}
+.copied{color:var(--green);font-size:12px}
+#detail{scroll-margin-top:10px}
+.q{margin:4px 0 0 0;padding-left:18px}
+@media (max-width:700px){.hide-s{display:none}}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><h1>Shipwright runs</h1><span class="sub" id="gen"></span></div>
+<div class="sub">Shows every run's metrics and blockers. It changes nothing: act in the Claude session, your terminal or GitHub, as each blocker says.</div>
+<div class="cards" id="cards"></div>
+
+<h2>Running now</h2>
+<div class="box" id="running"></div>
+
+<h2>Needs you</h2>
+<div class="box" id="needs"></div>
+
+<h2>Where runs failed, by type <span class="faint">click a type for every occurrence</span></h2>
+<div class="box" id="fails"></div>
+
+<h2>Runs</h2>
+<div class="toolbar">
+  <label>State <select id="fstate"><option value="">all</option></select></label>
+  <label>Kind <select id="fkind"><option value="">all</option></select></label>
+  <label>Sort <select id="sort"><option value="start">newest</option><option value="usd">cost</option><option value="wall_min">time</option><option value="failures">failures</option></select></label>
+</div>
+<div class="box" id="runs"></div>
+
+<div id="detail"></div>
+</main>
+<script>
+"use strict";
+let OV = null, OPEN = null, OPEN_FAIL = null, OPEN_STEP = null, SHOW_ROUTINE = false, COST_MODE = "with";
+const $ = id => document.getElementById(id);
+const add = (p, ...kids) => p.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") e.className = v; else if (k === "style") e.style.cssText = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+}
+const money = v => v === null || v === undefined ? "unknown" : (v < 10 ? "$" + v.toFixed(2) : "$" + Math.round(v));
+function dur(m) {
+  if (m === null || m === undefined) return "?";
+  if (m < 90) return Math.round(m) + "m";
+  return (m / 60).toFixed(1) + "h";
+}
+const cls = s => "pill s-" + String(s).replace(/ /g, "-");
+const ago = iso => { if (!iso) return ""; const s = (Date.now() - Date.parse(iso)) / 1000; return s < 90 ? Math.round(s) + "s ago" : s < 5400 ? Math.round(s / 60) + "m ago" : s < 172800 ? (s / 3600).toFixed(1) + "h ago" : Math.round(s / 86400) + "d ago"; };
+const TYPE = {gate_failed: "Gate failed", evidence_refused: "Evidence refused", guard_denied: "Guard denied", permission_refused: "Permission refused", api_error: "API error", tool_error: "Tool error"};
+
+function act(a) {
+  if (a.kind === "link") return el("a", {href: a.url, target: "_blank", rel: "noopener"}, el("button", {}, a.label + " ↗"));
+  const note = el("span", {class: "copied"});
+  return el("span", {}, el("button", {title: a.hint || a.text, onclick: async () => {
+    try { await navigator.clipboard.writeText(a.text); note.textContent = "copied: " + a.text; }
+    catch (e) { note.textContent = a.text; }
+  }}, a.label), " ", note);
+}
+
+function bar(work, wait, idle, total, scale) {
+  // idle over an hour is drawn as one band of fixed width with its length on it, never while work ran (the server only counts true gaps)
+  const b = el("div", {class: "bar", title: `working ${dur(work)} · waiting on you ${dur(wait)} · idle ${dur(idle)}`});
+  if (work === null || work === undefined) { b.append(el("span", {style: "width:100%;background:transparent;color:var(--faint)"}, "no transcript")); return b; }
+  const cap = 60, bigIdle = idle > cap, shown = work + wait + (bigIdle ? cap : idle);
+  const w = x => (100 * x / Math.max(scale || shown, 1)).toFixed(2) + "%";
+  b.append(el("span", {style: `width:${w(work)};background:var(--work)`}));
+  if (wait) b.append(el("span", {style: `width:${w(wait)};background:var(--wait)`}));
+  if (idle) b.append(el("span", {style: `width:${w(bigIdle ? cap : idle)};background:var(--idle)`}, bigIdle ? dur(idle) + " idle" : ""));
+  return b;
+}
+
+function renderCards(t) {
+  const c = $("cards"); c.replaceChildren();
+  const card = (l, v, n) => el("div", {class: "card"}, el("div", {class: "l"}, l), el("div", {class: "v"}, v), n ? el("div", {class: "n"}, n) : null);
+  c.append(card("Running now", t.running), card("Needs you", t.needs),
+    card("Spend, estimated", money(t.usd), OV.price_table + (t.usd_unknown ? "; " + t.usd_unknown + " run(s) unknown" : "")),
+    card("Failures", t.failures, "across " + t.runs + " runs"));
+}
+
+function renderRunning(rs) {
+  const box = $("running"); box.replaceChildren();
+  if (!rs.length) { add(box, el("div", {class: "empty"}, "Nothing running. A live run shows its item and step, the minutes on it, what it waits on, and turns stuck when nothing moves.")); return; }
+  for (const r of rs) add(box, el("div", {class: "row click", style: "grid-template-columns:110px 150px minmax(0,1fr) auto", onclick: () => openRun(r.key, r.session)},
+    el("span", {class: "mono"}, r.key), el("span", {class: cls(r.state)}, r.state),
+    el("span", {}, r.current ? `${r.current.title} · ${dur(r.current.minutes)}` : "", r.detail ? el("div", {class: "faint"}, r.detail) : null),
+    el("span", {class: "faint"}, r.last_beat_s !== null ? "heartbeat " + r.last_beat_s + "s" : "")));
+}
+
+function renderNeeds(ns) {
+  const box = $("needs"); box.replaceChildren();
+  if (!ns.length) { add(box, el("div", {class: "empty"}, "Nothing waits on you.")); return; }
+  for (const n of ns) {
+    const qs = n.questions && n.questions.length ? el("div", {}, el("div", {class: "faint"}, `${n.questions.length} question(s) to answer in the session:`),
+      el("ol", {class: "q"}, n.questions.map(q => el("li", {}, q.text, q.default ? el("span", {class: "faint"}, " (default: " + q.default + ")") : "")))) : null;
+    add(box, el("div", {class: "row", style: "grid-template-columns:110px minmax(0,1fr) auto"},
+      el("span", {class: "mono click", onclick: () => openRun(n.key, n.session)}, n.key),
+      el("div", {}, n.reason, n.more.map(m => el("div", {class: "faint"}, m)), qs, n.act.length ? el("div", {class: "acts"}, n.act.map(act)) : null),
+      el("span", {class: cls(n.state)}, n.state)));
+  }
+}
+
+function renderFails(f) {
+  const box = $("fails"); box.replaceChildren();
+  const keys = Object.keys(f);
+  if (!keys.length) { add(box, el("div", {class: "empty"}, "No failures recorded.")); return; }
+  keys.sort((a, b) => f[b].count - f[a].count);
+  for (const k of keys) {
+    const t = f[k];
+    add(box, el("div", {class: "row click", style: "grid-template-columns:160px 50px minmax(0,1fr)", onclick: () => { OPEN_FAIL = OPEN_FAIL === k ? null : k; renderFails(OV.failures); }},
+      el("span", {}, t.label), el("span", {class: "mono r"}, t.count), el("span", {class: "muted"}, t.top.map(([s, n]) => s + " " + n).join(", "))));
+    if (OPEN_FAIL === k) add(box, el("div", {class: "exp"}, t.items.slice().reverse().map(i =>
+      el("div", {class: "row", style: "grid-template-columns:100px 60px 110px minmax(0,1fr);padding:4px 0;border:0"},
+        el("span", {class: "mono click", onclick: () => openRun(i.key, i.session)}, i.key), el("span", {class: "faint"}, i.step ? "step " + i.step : ""),
+        el("span", {class: "faint"}, ago(i.at)), el("span", {}, el("span", {class: "muted"}, i.source + ": "), i.text)))));
+  }
+}
+
+function renderRuns(rs) {
+  const fs = $("fstate"), fk = $("fkind");
+  for (const [sel, vals] of [[fs, [...new Set(rs.map(r => r.state))]], [fk, [...new Set(rs.map(r => r.kind).filter(Boolean))]]]) {
+    const cur = sel.value; sel.replaceChildren(el("option", {value: ""}, "all"), ...vals.map(v => el("option", {value: v}, v))); sel.value = vals.includes(cur) ? cur : "";
+  }
+  let list = rs.filter(r => (!fs.value || r.state === fs.value) && (!fk.value || r.kind === fk.value));
+  const s = $("sort").value;
+  if (s !== "start") list = list.slice().sort((a, b) => (b[s] ?? -1) - (a[s] ?? -1));
+  const box = $("runs"); box.replaceChildren();
+  const g = "grid-template-columns:110px 70px 120px minmax(0,1fr) 150px 70px 60px";
+  add(box, el("div", {class: "row faint", style: g}, el("span", {}, "Ticket"), el("span", {}, "Kind"), el("span", {}, "State"), el("span", {}, "Outcome"), el("span", {class: "hide-s"}, "Time"), el("span", {class: "r"}, "Cost"), el("span", {class: "r"}, "Fail")));
+  if (!list.length) add(box, el("div", {class: "empty"}, "No runs match."));
+  for (const r of list) add(box, el("div", {class: "row click", style: g, onclick: () => openRun(r.key, r.session)},
+    el("span", {class: "mono"}, r.key), el("span", {class: "muted"}, r.kind || "?"), el("span", {}, el("span", {class: cls(r.state)}, r.state)),
+    el("span", {}, r.outcome, el("div", {class: "faint"}, ago(r.start) + (r.v ? " · plugin " + r.v : "") + (r.from_summary ? " · from saved summary" : "") + (!r.transcript && !r.from_summary ? " · no transcript here: cost and time split unknown" : ""))),
+    el("span", {class: "hide-s"}, bar(r.working_min, r.waiting_min, r.idle_min), el("div", {class: "faint"}, dur(r.wall_min) + (r.working_min !== null && r.working_min !== undefined ? " (" + dur(r.working_min) + " working)" : ""))),
+    el("span", {class: "r"}, money(r.usd)), el("span", {class: "r mono" + (r.failures > 5 ? " err" : "")}, r.failures)));
+}
+
+async function loadOverview() {
+  try {
+    const r = await fetch("/api/overview", {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status);
+    OV = await r.json();
+  } catch (e) { $("gen").textContent = "could not refresh: " + e.message; return; }
+  $("gen").textContent = "updated " + new Date().toLocaleTimeString() + " · refreshes every " + OV.refresh_s + "s";
+  renderCards(OV.totals); renderRunning(OV.running); renderNeeds(OV.needs); renderFails(OV.failures); renderRuns(OV.runs);
+  if (OPEN && OV.runs.some(r => r.key === OPEN.key && r.session === OPEN.session && ["running", "waiting on its work", "waiting on you", "stuck"].includes(r.state))) openRun(OPEN.key, OPEN.session, true);
+}
+
+async function openRun(key, session, quiet) {
+  if (!quiet || !OPEN || OPEN.key !== key) OPEN_STEP = quiet ? OPEN_STEP : null;
+  const r = await fetch(`/api/run?key=${encodeURIComponent(key)}&session=${encodeURIComponent(session)}`, {cache: "no-store"});
+  const d = await r.json();
+  OPEN = d; renderDetail();
+  if (!quiet) $("detail").scrollIntoView({behavior: "smooth"});
+}
+
+function costOf(s) { return COST_MODE === "own" ? s.usd_own : (s.usd_own === null || s.usd_own === undefined ? null : s.usd_own + (s.usd_agents || 0)); }
+
+function renderDetail() {
+  const d = OPEN, box = $("detail"); box.replaceChildren();
+  if (!d || !d.key) return;
+  const card = (l, v, n) => el("div", {class: "card"}, el("div", {class: "l"}, l), el("div", {class: "v"}, v), n ? el("div", {class: "n"}, n) : null);
+  const models = Object.entries(d.replies).map(([m, n]) => `${m} ${n}`).concat(Object.entries(d.sub_replies).map(([m, n]) => `${m} ${n} in agents`)).join(", ");
+  add(box, el("h2", {}, "Run detail: ", el("span", {class: "mono"}, d.key), el("span", {class: cls(d.state)}, d.state),
+    el("button", {onclick: () => { OPEN = null; box.replaceChildren(); }}, "close")));
+  add(box, el("div", {}, d.outcome), d.detail && d.detail !== d.outcome ? el("div", {class: "faint"}, d.detail) : null,
+    d.you.length ? el("div", {style: "margin-top:4px"}, d.you.map(y => el("div", {class: "muted"}, "Needs you: " + y))) : null,
+    d.act.length ? el("div", {class: "acts"}, d.act.map(act)) : null);
+  add(box, el("div", {class: "cards"},
+    card("Time (working)", `${dur(d.wall_min)} (${dur(d.working_min)})`, d.waiting_min ? `waiting on you ${dur(d.waiting_min)}, idle ${dur(d.idle_min)}` : (d.idle_min ? `idle ${dur(d.idle_min)}` : "")),
+    card("Cost, estimated", money(d.usd), d.usd_agents ? "subagents " + money(d.usd_agents) : ""),
+    card("Agents", d.agents ?? "?", models),
+    card("Failures", Object.values(d.failures_by_type).reduce((a, b) => a + b, 0), Object.entries(d.failures_by_type).map(([k, n]) => `${TYPE[k]} ${n}`).join(", "))));
+  if (!d.transcript) add(box, el("div", {class: "faint", style: "margin-top:8px"}, d.from_summary ? "The transcript is gone; totals come from the saved summary, steps have no split." : "No transcript of this session on this machine: per-step time split, cost and agents are unknown."));
+
+  const tb = el("div", {class: "toolbar", style: "margin-top:14px"},
+    el("span", {class: "legend"}, el("span", {}, el("span", {class: "sw", style: "background:var(--work)"}), "working"),
+      el("span", {}, el("span", {class: "sw", style: "background:var(--wait)"}), "waiting on you"), el("span", {}, el("span", {class: "sw", style: "background:var(--idle)"}), "idle")),
+    el("label", {style: "margin-left:auto"}, "Cost ", el("select", {onchange: e => { COST_MODE = e.target.value; renderDetail(); }},
+      el("option", {value: "with", selected: COST_MODE === "with" ? "" : null}, "with its subagents"), el("option", {value: "own", selected: COST_MODE === "own" ? "" : null}, "own only"))),
+    el("label", {}, el("input", {type: "checkbox", checked: SHOW_ROUTINE ? "" : null, onchange: e => { SHOW_ROUTINE = e.target.checked; renderDetail(); }}), " show routine steps"));
+  add(box, tb);
+  const g = "grid-template-columns:minmax(150px,220px) minmax(0,1fr) 110px 70px 50px 40px";
+  const st = el("div", {class: "box"});
+  st.append(el("div", {class: "row faint", style: g}, el("span", {}, "Step"), el("span", {}, "Time"), el("span", {class: "r"}, "Wall / work"), el("span", {class: "r"}, "Cost"), el("span", {class: "r"}, "Agents"), el("span", {class: "r"}, "Fail")));
+  const scale = Math.max(...d.steps.map(s => (s.working_min || 0) + (s.waiting_min || 0) + Math.min(s.idle_min || 0, 60)), 1);
+  for (const s of d.steps) {
+    st.append(el("div", {class: "row click", style: g, onclick: () => { OPEN_STEP = OPEN_STEP === s.id ? null : s.id; renderDetail(); }},
+      el("span", {}, s.title, " ", s.open ? el("span", {class: "pill s-running"}, "open, to now") : (s.status !== "done" ? el("span", {class: "faint"}, s.status) : null)),
+      bar(s.working_min, s.waiting_min, s.idle_min, s.wall_min, scale),
+      el("span", {class: "r mono"}, `${dur(s.wall_min)} / ${s.working_min === null || s.working_min === undefined ? "?" : dur(s.working_min)}`),
+      el("span", {class: "r"}, money(costOf(s))), el("span", {class: "r"}, s.agents.length || (d.transcript ? 0 : "?")),
+      el("span", {class: "r mono" + (s.failures.length > 5 ? " err" : "")}, s.failures.length)));
+    if (OPEN_STEP === s.id) st.append(stepDetail(d, s));
+  }
+  add(box, st);
+  add(box, el("div", {class: "faint", style: "margin-top:6px"}, "Agents per step counts every subagent active in it: one that spans two steps is in both, so the column is not a sum. Idle over an hour is drawn as one band."));
+
+  if (d.criteria.length) {
+    add(box, el("h2", {}, "Acceptance criteria"));
+    const cb = el("div", {class: "box"});
+    for (const c of d.criteria) cb.append(el("div", {class: "row", style: "grid-template-columns:40px minmax(0,1fr) 100px"},
+      el("span", {class: "mono"}, "AC" + c.n), el("div", {}, c.text, c.evidence ? el("div", {class: "faint"}, "evidence: " + c.evidence + (c.where ? " (" + c.where + ")" : "")) : null),
+      el("span", {class: "pill " + (c.result === "pass" ? "s-done" : c.result === "fail" ? "s-stuck" : "s-abandoned")}, c.result)));
+    add(box, cb);
+  }
+}
+
+function stepDetail(d, s) {
+  const x = el("div", {class: "exp"});
+  add(x, el("div", {class: "faint"}, `${new Date(s.start).toLocaleString()} to ${new Date(s.end).toLocaleString()}`));
+  const acts = s.activity.filter(([n]) => SHOW_ROUTINE || !d.routine_names.includes(n));
+  const hidden = s.activity.filter(([n]) => !SHOW_ROUTINE && d.routine_names.includes(n)).reduce((a, [, c]) => a + c, 0);
+  add(x, el("h3", {}, "Activity"), acts.length || hidden ? el("div", {class: "chips"}, acts.map(([n, c]) => el("span", {class: "chip"}, n + " " + c)),
+    hidden ? el("span", {class: "faint"}, `(+${hidden} routine reads and searches hidden)`) : null) : el("div", {class: "faint"}, d.transcript ? "none" : "unknown: no transcript"));
+  const own = Object.entries(s.usd_by_model).map(([m, v]) => `${m} ${money(v)}`), sub = Object.entries(s.usd_agents_by_model).map(([m, v]) => `${m} ${money(v)} in agents`);
+  if (own.length || sub.length) add(x, el("h3", {}, "Cost by model"), el("div", {}, own.concat(sub).join(", ")));
+  if (s.agents.length) add(x, el("h3", {}, `Agents (${s.agents.length})`), el("div", {class: "chips"}, s.agents.map(a => el("span", {class: "chip"}, `${a.type} · ${dur(a.minutes)} · ${money(a.usd)}`))));
+  if (s.failures.length) {
+    add(x, el("h3", {}, `Failures (${s.failures.length})`));
+    for (const f of s.failures) {
+      const t = el("span", {class: "muted"});
+      add(x, el("div", {}, el("span", {class: "err"}, TYPE[f.type]), " · ", f.source, " · ", el("span", {class: "faint"}, new Date(f.at).toLocaleTimeString()), " ",
+        el("button", {onclick: async ev => { ev.stopPropagation(); const r = await fetch(`/api/error?key=${encodeURIComponent(d.key)}&session=${encodeURIComponent(d.session)}&i=${f.id}`); const j = await r.json(); t.textContent = j.text || "(no text)"; }}, "show text"), " ", t));
+    }
+  }
+  const done = d.items_done[s.id];
+  if (done) add(x, el("h3", {}, "Criteria"), el("div", {}, `${done.passed ?? 0} of ${done.criteria ?? "?"} passed on the stack${done.stack ? " (" + done.stack + ")" : ""}, ${done.unverified ?? 0} unverified`));
+  return x;
+}
+
+for (const id of ["fstate", "fkind", "sort"]) $(id).addEventListener("change", () => OV && renderRuns(OV.runs));
+(async function tick() { await loadOverview(); setTimeout(tick, 1000 * ((OV && OV.refresh_s) || 8)); })();
+</script>
+</body>
+</html>

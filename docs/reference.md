@@ -72,6 +72,7 @@ status [--json] [--all]     where the work stands (what the live mod shows), wit
 health [--json]             each recent run: working, waiting on you, waiting on its work (what, since when), or stalled
 outcome KEY                 whether the PR merged and whether anyone edited it after the last push
 telemetry [KEY] [report]    each run in plain sentences: outcome, time, models, tokens, cost, errors, what got in the way, what waits on you
+dashboard [--port N]        every run's metrics and blockers on one local page (read-only; act in the session, terminal or GitHub)
 doctor [--json]             is this machine ready (never prints a secret)
 playbook check|show         the repo's gates, experts and rules, each cited
 pack check|status PACK.json a cited repo knowledge pack
