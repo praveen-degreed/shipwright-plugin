@@ -106,6 +106,18 @@ def _ago(sec: int) -> str:
 def main(a: list) -> int:
     tasks = collect("--all" in a)
     if "--json" in a:
+        try:   # each task's run health, for the mod's one line: the newest run that worked on the ticket
+            import health
+            runs = health.runs()
+            on = lambda r, k: str((r.get("now") or {}).get("work") or "").split(" ")[0] == k  # noqa: E731
+            for t in tasks:
+                # the run working on the ticket now; a run that only worked on it earlier, and works on nothing it names now, after that
+                r = next((r for r in runs if on(r, t.get("ticket"))), None) or next(
+                    (r for r in runs if not (r.get("now") or {}).get("work") and any(str(w).split(" ")[0] == t.get("ticket") for w in (r.get("phases") or {}))), None)
+                if r:
+                    t["health"] = {"state": r["state"], "detail": r["detail"][:200]}
+        except Exception:  # noqa: BLE001
+            pass
         print(json.dumps(tasks))
         return 0
     try:   # each run's health first: working, waiting on you, waiting on its work, or stalled
@@ -115,6 +127,17 @@ def main(a: list) -> int:
     except Exception:  # noqa: BLE001
         pass
     print(render(tasks))
+    try:   # what each listed ticket's latest run achieved, where the plugin cost it, and what waits on the person
+        import telemetry
+        keys = [t.get("ticket") for t in tasks]
+        latest = {}
+        for r in telemetry.runs(telemetry._all_rows()):
+            if r["key"] in keys:
+                latest[r["key"]] = r
+        if latest:
+            print("\nfindings:\n" + telemetry.findings_text([latest[k] for k in reversed(keys) if k in latest]))
+    except Exception:  # noqa: BLE001
+        pass
     return 0
 
 

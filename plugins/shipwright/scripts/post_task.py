@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import taskstate  # noqa: E402
@@ -94,15 +95,17 @@ def phase_mark(event: dict) -> None:
         if not sid or not work:
             return
         if t:
-            telemetry.context(sid, kind=t.get("kind", ""), size=_size(t))
+            telemetry.context(sid, ticket_kind=t.get("kind", ""), ticket_size=_size(t))
         with health._locked(sid):
             d = health.load(sid)
             prev = (d.get("phases") or {}).get(work)
+            if (d.get("now") or {}).get("work") != work or prev != ph:
+                d["now"] = {"work": work, "phase": ph, "since": time.time()}    # what the run works on now, for the live views
             if prev != ph:
                 d.setdefault("phases", {})[work] = ph
-                d.setdefault("session", sid)
                 d["shipwright"] = True
-                health._save(sid, d)
+            d.setdefault("session", sid)
+            health._save(sid, d)
         if prev != ph:
             cost_mark(event, work, prev or "start", sid)
             telemetry.emit("phase_entered", session=sid, key=key, item=work, phase=ph)

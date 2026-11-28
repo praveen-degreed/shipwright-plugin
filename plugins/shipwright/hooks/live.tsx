@@ -7,7 +7,7 @@ const PANE = 'shipwright-live'
 
 // Change a tag when a row's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const tasks = atom({ plugin: 'shipwright', key: 'tasks' } as const, [], { shape: 'tasks-2' })
+const tasks = atom({ plugin: 'shipwright', key: 'tasks' } as const, [], { shape: 'tasks-3' })
 const agents = atom({ plugin: 'shipwright', key: 'agents' } as const, [], { shape: 'agents-1' })
 // Tasks whose pane was opened for the person already: a task opens it once, and closing it stays closed.
 const opened = atom({ plugin: 'shipwright', key: 'opened' } as const, [], { shape: 'opened-1' })
@@ -61,9 +61,10 @@ export const register: Register = on => {
       const where = task?.checklist
         ? `${task.checklist.kind} ${task.checklist.closed}/${task.checklist.total}` + (task.checklist.blocked ? ` · blocked at ${task.checklist.item}` : '')
         : task ? `${task.phase} · AC ${done}/${task.criteria?.length ?? 0}` : ''
+      const run = task?.health && task.health.state !== 'working' ? ` · ${task.health.state === 'stalled' ? '⚠ stalled' : task.health.state}` : ''
       $.ui.status(
         task
-          ? `ship ${task.ticket} · ${where}` +
+          ? `ship ${task.ticket} · ${where}${run}` +
             (working.length ? ` · ${working.length} agent${working.length > 1 ? 's' : ''}` : '')
           : working.length
             ? `ship · ${working.length} agent${working.length > 1 ? 's' : ''} working`
@@ -106,6 +107,11 @@ export const register: Register = on => {
                 {task.status === 'done' ? ' · done' : ''}
               </Text>
             </Text>
+            {task.health && (
+              <Text color={task.health.state === 'stalled' ? 'error' : task.health.state === 'working' ? 'success' : 'warning'}>
+                run: {task.health.state} · {clip(task.health.detail, wide - task.health.state.length - 9)}
+              </Text>
+            )}
             {task.checklist && (
               <Text color={task.checklist.blocked ? 'warning' : undefined}>
                 checklist {task.checklist.closed}/{task.checklist.total} · {clip(task.checklist.now, wide - 18)}
