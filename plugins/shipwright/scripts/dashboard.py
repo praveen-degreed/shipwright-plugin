@@ -110,7 +110,43 @@ def steps(run: dict, rows: list, end: float) -> list:
             out.append({"id": "after", "title": "After the last item closed" + (" (at item %s)" % last if last else ""), "start": t_prev, "end": end,
                         "status": "open", "open": True})
         return out
+    phases = [r for r in rows if r["event"] == "phase_entered" and (r.get("item") or r.get("key")) == run["key"]]
+    if phases:                      # a single task (a feature, a story without a breakdown): its phases are its steps
+        for i, r in enumerate(phases):
+            t0 = _ts(r["ts"])
+            t1 = _ts(phases[i + 1]["ts"]) if i + 1 < len(phases) else end
+            last = i + 1 == len(phases)
+            out.append({"id": r.get("phase") or "?", "title": "Phase: %s" % (r.get("phase") or "?"), "start": t0, "end": t1,
+                        "status": "open" if last else "done", "open": last})
+        if out and out[0]["start"] - start > 60:
+            out.insert(0, {"id": "start", "title": "Before the first phase", "start": start, "end": out[0]["start"], "status": "done"})
+        return out
     return [{"id": "run", "title": "The whole run", "start": start, "end": end, "status": "open"}]
+
+
+SPLIT_WORK = ("model_working", "tools", "agents")
+
+
+def split_between(rows: list, a: float, b: float) -> dict:
+    """Working, waiting and idle minutes between a and b from the heartbeat's split that the plugin's marks carry (cumulative seconds): the
+    numbers for a run whose transcript is not on this machine. {} when no two marks bracket the window."""
+    marks = [(_ts(r["ts"]), r) for r in rows if r["event"] in ("cost_mark", "usage_mark", "time_split")
+             and any(k.startswith("split_") or k in SPLIT_WORK for k in r)]
+    if not marks:
+        return {}
+    val = lambda r, k: telemetry._f(r.get("split_" + k, r.get(k)))  # noqa: E731   time_split carries the buckets bare
+    before = [r for t, r in marks if t <= a + 60]
+    after = [r for t, r in marks if t >= b - 60]
+    if not after:
+        return {}
+    r0, r1 = (before[-1] if before else None), after[0]
+    d = {k: val(r1, k) - (val(r0, k) if r0 else 0.0) for k in SPLIT_WORK + ("waiting_on_you", "stalled")}
+    if any(v < 0 for v in d.values()):
+        return {}                   # a mark from another session's heartbeat, or a reset: no honest answer
+    win = max(0.0, b - a) / 60
+    work = min(win, sum(d[k] for k in SPLIT_WORK) / 60)
+    wait = min(max(0.0, win - work), d["waiting_on_you"] / 60)
+    return {"active_min": round(work, 1), "waiting_min": round(wait, 1), "idle_min": round(max(0.0, win - work - wait), 1), "from_heartbeat": True}
 
 
 # ---------------------------------------------------------------- failures
@@ -161,7 +197,7 @@ def _questions(key: str) -> list:
              "answered": bool(x.get("answer"))} for x in q.get("questions") or [] if isinstance(x, dict)]
 
 
-def state_of(run: dict, live: dict, what: str, now: float) -> tuple:
+def state_of(run: dict, live: dict, what: str, now: float, turn_ended: bool = False) -> tuple:
     """(state, detail) of a run: from the heartbeat while its turn is open or its own work is going, else from how it ended."""
     if live and (live.get("turn") != "ended" or live.get("state") == "waiting on its work"):
         return LIVE_STATES.get(live.get("state"), live.get("state") or "running"), live.get("detail", "")
@@ -174,7 +210,14 @@ def state_of(run: dict, live: dict, what: str, now: float) -> tuple:
         return ("PR open" if "draft PR open" in what else "done"), what
     if live:                                   # its turn ended recently with nothing recorded: the run waits for the person to reply
         return "waiting on you", live.get("detail", "")
-    return "abandoned", "it ended without recording how: %s" % what
+    if turn_ended:                             # the Stop hook let its turn end: it stopped for the person, it did not crash
+        return "waiting on you", "its turn ended with no outcome recorded (%s): reply in the session to go on" % what
+    return "abandoned", "it ended without recording how (no clean turn end): %s" % what
+
+
+def _turn_ended(rows: list) -> bool:
+    """True when the run's last record is a clean turn end (the Stop hook wrote the time split as it let the turn end)."""
+    return bool(rows) and rows[-1]["event"] == "time_split"
 
 
 def where_to_act(run: dict, live: dict, state: str, you: list) -> list:
@@ -256,11 +299,14 @@ def overview(now: float = None, show_all: bool = False, rows: list = None, live_
         lv = live.get(r["session"])
         task = telemetry.task_snapshot(r["key"])
         what, you = telemetry.outcome(r, task)
-        st, detail = state_of(r, lv, what, now)
+        st, detail = state_of(r, lv, what, now, _turn_ended(by.get((r["key"], r["session"]), [])))
         is_live = st in ("running", "waiting on its work", "waiting on you", "stuck") and bool(lv)
         end = now if is_live else _ts(r.get("end"))
         ts = run_stats(r, end, saved, detail=True)
-        sl = steps(r, by.get((r["key"], r["session"]), []), end)
+        rrows = by.get((r["key"], r["session"]), [])
+        if not ts:
+            ts = split_between(rrows, _ts(r.get("start")), end)
+        sl = steps(r, rrows, end)
         fl = failures(r, by.get((r["key"], r["session"]), []), ts, sl)
         for f in fl:
             fails.append(dict(f, key=r["key"], session=r["session"]))
@@ -271,7 +317,8 @@ def overview(now: float = None, show_all: bool = False, rows: list = None, live_
                "working_min": ts.get("active_min"), "waiting_min": ts.get("waiting_min"), "idle_min": ts.get("idle_min"),
                "usd": ts.get("usd") if ts.get("usd") is not None else r.get("dollars"), "usd_agents": ts.get("usd_agents"),
                "agents": ts.get("agents"), "models": sorted(set(ts.get("replies") or {}) | set(ts.get("sub_replies") or {})),
-               "failures": len(fl), "transcript": bool(ts) and not ts.get("from_summary"), "from_summary": bool(ts.get("from_summary")),
+               "failures": len(fl), "transcript": bool(ts) and not ts.get("from_summary") and not ts.get("from_heartbeat"),
+               "from_summary": bool(ts.get("from_summary")), "from_heartbeat": bool(ts.get("from_heartbeat")),
                "current": {"id": cur["id"], "title": cur["title"], "minutes": round((now - cur["start"]) / 60, 1)} if cur and is_live else None,
                "last_beat_s": round(now - float(lv.get("last_at") or now)) if lv else None}
         out_runs.append(row)
@@ -308,11 +355,13 @@ def _context(key: str, session: str, now: float, rows: list, live_runs: list):
         lv = None
     task = telemetry.task_snapshot(key)
     what, you = telemetry.outcome(run, task)
-    st, why = state_of(run, lv, what, now)
+    st, why = state_of(run, lv, what, now, _turn_ended(by))
     is_live = st in ("running", "waiting on its work", "waiting on you", "stuck") and bool(lv)
     end = now if is_live else _ts(run.get("end"))
     saved = _load_summaries()
     whole = run_stats(run, end, saved, detail=True)
+    if not whole:
+        whole = split_between(by, _ts(run.get("start")), end)
     sl = steps(run, by, end)
     fl = failures(run, by, whole, sl)
     return {"run": run, "by": by, "live": lv, "task": task, "what": what, "you": you, "state": st, "why": why, "is_live": is_live, "end": end,
@@ -335,9 +384,11 @@ def detail(key: str, session: str, now: float = None, rows: list = None, live_ru
                 ts = transcripts.stats(session, s["start"], s["end"], price=telemetry.cost_usd, detail=True)
             except Exception:  # noqa: BLE001
                 ts = {}
+        if not ts:
+            ts = split_between(c["by"], s["start"], s["end"])
         calls = ts.get("calls") or {}
         own = None if ts.get("usd") is None else round(ts["usd"] - (ts.get("usd_agents") or 0), 2)
-        out_steps.append({"id": s["id"], "title": s["title"], "status": s["status"], "open": bool(s.get("open")) and is_live,
+        out_steps.append({"id": s["id"], "title": s["title"], "status": s["status"], "open": bool(s.get("open")) and is_live, "from_heartbeat": bool(ts.get("from_heartbeat")),
                           "start": _iso(s["start"]), "end": _iso(s["end"]), "wall_min": round((s["end"] - s["start"]) / 60, 1),
                           "working_min": ts.get("active_min"), "waiting_min": ts.get("waiting_min"), "idle_min": ts.get("idle_min"),
                           "usd_own": own, "usd_agents": ts.get("usd_agents"), "usd_by_model": ts.get("usd_by_model") or {},
@@ -357,7 +408,7 @@ def detail(key: str, session: str, now: float = None, rows: list = None, live_ru
             "usd_by_model": whole.get("usd_by_model") or {}, "usd_agents_by_model": whole.get("usd_agents_by_model") or {},
             "agents": whole.get("agents"), "replies": whole.get("replies") or {}, "sub_replies": whole.get("sub_replies") or {},
             "transcript": bool(whole) and not whole.get("from_summary"), "from_summary": bool(whole.get("from_summary")),
-            "steps": out_steps, "items_done": {str(k): v for k, v in (b.get("done") or {}).items()}, "criteria": crit, "pr": task.get("pr") or "",
+            "from_heartbeat": any(st.get("from_heartbeat") for st in out_steps), "steps": out_steps, "items_done": {str(k): v for k, v in (b.get("done") or {}).items()}, "criteria": crit, "pr": task.get("pr") or "",
             "failures_by_type": dict(Counter(f["type"] for f in fl)), "routine_names": list(ROUTINE)}
 
 

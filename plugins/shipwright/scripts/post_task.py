@@ -72,14 +72,34 @@ def _size(t: dict):
     return 1
 
 
+def _breakdown_kind(t: dict) -> str:
+    """The kind of the ticket an item belongs to, from its breakdown file (`ticket_kind`: epic or story), or ""."""
+    try:
+        return str(json.loads(open(t["surfaces"]).read()).get("ticket_kind") or "")
+    except (OSError, ValueError, TypeError, KeyError):
+        return ""
+
+
 def cost_mark(event: dict, work: str, phase: str, sid: str) -> None:
     """The session's cumulative tokens now, booked to WORK in PHASE: the tokens since the mark before were spent there."""
     import telemetry
     u = telemetry.usage(event.get("transcript_path") or "")
     if not u:
         return
-    telemetry.context(sid, model=u.get("model", ""))
-    telemetry.emit("cost_mark", session=sid, work=work, phase=phase or "?", **{k: u.get(k) for k in telemetry.TOKEN_KEYS + ("turns", "model") if k in u})
+    telemetry.context(sid, model=u.get("model", ""), transcript=event.get("transcript_path") or "")
+    telemetry.emit("cost_mark", session=sid, work=work, phase=phase or "?", **{k: u.get(k) for k in telemetry.TOKEN_KEYS + ("turns", "model") if k in u},
+                   **split_now(sid))
+
+
+def split_now(sid: str) -> dict:
+    """The heartbeat's time split so far (cumulative seconds per bucket), as split_<bucket> fields: two marks give the time between them
+    as working, waiting on the person and stalled, for runs whose transcript is not on the machine. {} when the session has no heartbeat."""
+    try:
+        import health
+        d = health.load(sid)
+        return {"split_" + k: v for k, v in health.split(d).items()} if d else {}
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def phase_mark(event: dict) -> None:
@@ -94,8 +114,9 @@ def phase_mark(event: dict) -> None:
         work, ph, key, t = where(event)
         if not sid or not work:
             return
-        if t:
-            telemetry.context(sid, ticket_kind=t.get("kind", ""), ticket_size=_size(t))
+        telemetry.context(sid, transcript=event.get("transcript_path") or "")
+        if t:          # an item's task is not the ticket: the ticket's kind (epic, story) is its breakdown's (0.21.3: an epic's run read "kind ?")
+            telemetry.context(sid, ticket_kind=_breakdown_kind(t) if t.get("breakdown") else t.get("kind", ""), ticket_size=_size(t))
         with health._locked(sid):
             d = health.load(sid)
             prev = (d.get("phases") or {}).get(work)
@@ -135,7 +156,9 @@ def record(event: dict) -> None:
             u = telemetry.usage(event.get("transcript_path") or "")
             if u:
                 item = int(m.group(2)) if m.group(2) else (cur["id"] if cur else 0)
-                telemetry.emit("usage_mark", key=key, item=item, step=m.group(1), **{k: u.get(k) for k in telemetry.TOKEN_KEYS + ("turns", "model") if k in u})
+                telemetry.context(sid, transcript=event.get("transcript_path") or "")
+                telemetry.emit("usage_mark", key=key, item=item, step=m.group(1), **{k: u.get(k) for k in telemetry.TOKEN_KEYS + ("turns", "model") if k in u},
+                               **split_now(sid))
         elif tool in ("Agent", "Task"):
             inp, res = event.get("tool_input") or {}, event.get("tool_response")
             res = res if isinstance(res, dict) else {}

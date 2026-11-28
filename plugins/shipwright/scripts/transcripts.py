@@ -39,6 +39,16 @@ def find(session: str) -> tuple:
     root = claude_dir() / "projects"
     main = sorted(root.glob("*/%s*.jsonl" % sid))
     subs = sorted(p for p in root.glob("*/%s*/subagents" % sid) if p.is_dir() and next(p.glob("*.jsonl"), None))   # a folder of .meta.json alone holds no transcript
+    if not main and not subs:       # a session run under another Claude config folder (a bench, a second profile): where its hooks saw it
+        try:
+            import telemetry
+            seen = telemetry.remembered(sid, "transcript")
+        except Exception:  # noqa: BLE001
+            seen = ""
+        if seen and Path(seen).name.startswith(sid) and Path(seen).suffix == ".jsonl":
+            sub = Path(seen).with_suffix("") / "subagents"
+            main = [Path(seen)] if Path(seen).is_file() else []
+            subs = [sub] if sub.is_dir() and next(sub.glob("*.jsonl"), None) else []
     return (main[0] if main else None), (subs[0] if subs else None)
 
 

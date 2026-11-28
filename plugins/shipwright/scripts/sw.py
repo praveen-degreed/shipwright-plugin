@@ -2939,6 +2939,9 @@ def main(argv: list) -> int:
                     ts._atomic_write(pf, json.dumps(prog, indent=1))
                 except (OSError, ValueError):
                     pass
+                # the ticket's kind (epic, story) and size for every later event of the session: an epic's run was "kind ?" (0.21.3)
+                telemetry.context(os.environ.get("CLAUDE_CODE_SESSION_ID", ""), ticket_kind=doc["ticket_kind"],
+                                  ticket_size=len(doc.get("work_items") or []) or None)
             print("accepted: %s" % (doc.get("area") or doc.get("ticket")))
             return 0
         if a[:2] == ["playbook", "check"] and len(a) >= 3:
