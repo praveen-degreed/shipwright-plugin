@@ -20,6 +20,7 @@ A new learning is general, names no ticket, customer, person, branch, PR or addr
 - **37.** A run can call the place a value shows "the source". The source is a claim; try to prove it wrong.
 - **39.** Where a run searches decides what it finds. Search every clone and name what was searched.
 - **46.** When a fix spans two repos, a run drops the half in the other repo, and says so.
+- **84.** Tickets reported apart are not separate work because they were filed apart: when several bugs are worked at once, compare their sources, fix places, touched files and open PRs before any of them is built, and design the ones that overlap as one breakdown. A per-ticket recheck that finds another ticket's source has found a design question, not a line for the PR, and a coordinator that dispatches a builder as each ticket's questions are answered will duplicate and collide; the stop has to be in the CLI, not only in the coordinator's prose.
 
 ## Review and evidence
 

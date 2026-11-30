@@ -5,6 +5,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
     shipwright triage start --text FILE [--type Bug] [--key NEW-1]   the same from a pasted report (redacted; a NEW-n key when none is given)
     shipwright step [start KEY|list|done N|verify|skip N|block N] ...   the guided checklist: one item at a time, each closed on evidence the code checks
+    shipwright batch plan KEY KEY...|design|question|ask|show   several bug tickets: compare their sources, fix places, files and open PRs after phase 1; overlap is one design, one question round, built in order
     shipwright telemetry [KEY] [--month YYYY-MM] [--json]      what runs cost and where they stalled (steps, rejections, gates, denials, subagents, tokens)
     shipwright dashboard [--port N] [--no-open] [--all] [--json [KEY]]   every run's metrics and blockers on one local page (127.0.0.1, read-only)
     shipwright triage check REPORT.json [--root repo=path ...]   verify a triage report; exit 1 lists what to fix
@@ -2960,6 +2961,9 @@ def main(argv: list) -> int:
         if a[:1] == ["ask"]:
             import journey
             return journey.main(a)
+        if a[:1] == ["batch"]:
+            import batch
+            return batch.main(a[1:])
         if a[:2] in (["surface", "review"], ["surface", "done"], ["surface", "next"], ["surface", "question"], ["surface", "block"],
                      ["surface", "verify"]) and len(a) >= 3:
             print(surface_cmd(a))

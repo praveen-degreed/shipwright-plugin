@@ -1118,6 +1118,11 @@ def show(key: str, s: dict) -> str:
         return "\n".join(lines)
     if sp.get("optional") and it.get("plan_why"):
         lines.append("  in this ticket's plan because %s" % it["plan_why"])
+    if it["id"] == 9 and s.get("kind") == "bug":
+        import batch
+        wait = batch.gate(key, s)
+        if wait:
+            lines.append("  first: " + wait)
     left = unmet_needs(sp, it["evidence"], s)
     lines.append("  closes with: %s%s" % (", ".join(needs(sp, s)), ("  (still needed: %s)" % ", ".join(left)) if it["evidence"] else ""))
     if sp.get("sections"):
@@ -1159,6 +1164,11 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
                         "--reason TEXT` (the finding and its evidence), or correct the answer with `shipwright step facts ... --answers FILE`")
     if n == 9 and (s.get("phase1") or {}).get("answers") and not source_left(s) and not clarify_needed(s):
         why = source_check_missing(s)
+        if why:
+            raise StepError(why)
+    if n == 9:
+        import batch                              # several bug tickets in flight: planned together, one round, built in the planned order
+        why = batch.gate(key, s)
         if why:
             raise StepError(why)
     if n == 9 and (((s.get("phase1") or {}).get("answers") or {}).get("questions")):
@@ -2070,9 +2080,12 @@ def open_places(s: dict) -> list:
         return []
     first = {_key_of(p) for p in c[-2].get("producers") or [] if not p.get("covered")}
     out, seen = [], set()
+    import batch
     for p in c[-1].get("producers") or []:
         if p.get("covered") or _fix_covers(s, p) or _key_of(p) in seen:
             continue
+        if s.get("ticket") and batch.designed_file(s["ticket"], p.get("repo") or "", p.get("path") or ""):
+            continue                              # the batch design builds it in one of its items: built, not a line in the PR
         seen.add(_key_of(p))
         why = _reason_for(s, p)
         if why:
@@ -2228,9 +2241,25 @@ def source_check(key: str, s: dict, run=subprocess.run) -> str:
         sr = {"verdict": "incomplete", "producers": [], "why": "the reviewer returned no structured answer: %s" % str(
             (res or {}).get("result") or (r.stderr if r else "") or "")[-300:]}
     rec = store_source_check(key, s, sr, run)
+    import batch
+    shared = batch.shared_places(key, rec)
+    if shared:                                    # the same source in another ticket: widen the design through the batch plan, not PR text
+        rec["shared"] = shared
+        s["source_checks"][-1] = rec
+        save(key, s)
+        journal(key, "[phase 1] the source recheck found places other open tickets share: %s" % "; ".join(
+            "%s %s:%s" % (x["key"], x["repo"], x["path"]) for x in shared))
+        telemetry.emit("source_shared", key=key, tickets=len({x["key"] for x in shared}), places=len(shared))
+        others = sorted({x["key"] for x in shared})
+        widen = ("the recheck found places other open tickets share (%s): the same source in %s. That widens the design; it is not text for the "
+                 "PR. Finish phase 1 of each, then plan them together: `shipwright batch plan %s` (item 9 of %s is refused until then)\n"
+                 % ("; ".join("%s:%s, %s's" % (x["repo"] or "?", x["path"], x["key"]) for x in shared[:6]), ", ".join(others),
+                    " ".join(sorted([key] + others)), key))
+    else:
+        widen = ""
     if rec["verdict"] == "confirmed":
-        return "source recheck: confirmed (%d place(s), all covered). Item 9 may close. Report: %s" % (len(rec["producers"]), rec["file"])
-    return "source recheck: %s\n%s" % (rec["verdict"], source_check_missing(s) or "item 9 may close; uncovered places go in the PR: %s" % "; ".join(
+        return widen + "source recheck: confirmed (%d place(s), all covered). Item 9 may close. Report: %s" % (len(rec["producers"]), rec["file"])
+    return widen + "source recheck: %s\n%s" % (rec["verdict"], source_check_missing(s) or "item 9 may close; uncovered places go in the PR: %s" % "; ".join(
         "%s %s:%s" % (p["repo"], p["path"], p["line"]) for p in open_places(s)))
 
 

@@ -34,7 +34,7 @@ GIT_INTERNALS = re.compile(r"(^|/)\.git(/|$)")
 def state_file() -> re.Pattern:
     """The records pattern, read at call time: SHIPWRIGHT_HOME may be set for this run."""
     homes = "|".join(re.escape(h.rstrip("/")) for h in {os.path.expanduser("~/.shipwright"), os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")})
-    return re.compile(r"(^|/)\.shipwright/(task|base|stack)\.json$|(?:(^|/)\.shipwright|^(?:%s))/(tasks/[^/\s]+/(checklist[^/\s]*|state)\.json|telemetry/[^/\s]+\.jsonl)$" % homes)
+    return re.compile(r"(^|/)\.shipwright/(task|base|stack)\.json$|(?:(^|/)\.shipwright|^(?:%s))/(tasks/[^/\s]+/(checklist[^/\s]*|state)\.json|batches/[^/\s]+\.json|telemetry/[^/\s]+\.jsonl)$" % homes)
 STATE_WORDS = re.compile(r"\b(task|checklist[\w.-]*|state)\.json|events-[\w-]+\.jsonl")
 CODE_WRITES = re.compile(r"write_text|\.write\(|json\.dump\b|writeFileSync|writeFile\b|open\s+\S+\s+(w|a|r\+|wb|ab)\b|os\.replace|shutil\.(copy|move)|unlink|os\.remove")
 PROTECTED = re.compile(r"^(main|master|develop|release/.+)$")

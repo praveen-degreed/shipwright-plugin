@@ -236,8 +236,13 @@ def _render(b: dict) -> str:
     return "\n".join(lines)
 
 
-def ask_open(key: str) -> str:
+def ask_open(key: str, from_batch: bool = False) -> str:
     f = _bfile(key)
+    if not from_batch:
+        import batch
+        why = batch.round_refusal(key)       # several bug tickets in flight: one round for all of them, after their batch plan
+        if why:
+            raise ValueError(why)
     b = _read(f)
     if b.get("status") == "closed":
         raise ValueError("%s's questions were asked and the batch is closed: the work goes on with the answers and defaults (`shipwright ask show %s`)" % (key, key))
