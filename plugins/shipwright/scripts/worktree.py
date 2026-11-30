@@ -55,6 +55,9 @@ def new(repo: str, key: str, branch: str = "", run=subprocess.run, force: bool =
         raise ValueError("--repo NAME (a repo name)")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", key or ""):
         raise ValueError("a ticket key like PD-12345")
+    why = _batch_refusal(key, item, base_ref, repo)
+    if why:
+        raise ValueError(why)
     clone = repos_root() / repo
     if not (clone / ".git").exists():
         raise ValueError("no clone of %s under %s: the work is done in a worktree of your own clone (set SHIPWRIGHT_REPOS_ROOT)" % (repo, repos_root()))
@@ -89,6 +92,20 @@ def new(repo: str, key: str, branch: str = "", run=subprocess.run, force: bool =
     (path / ".shipwright").mkdir(exist_ok=True)
     (path / ".shipwright" / "base.json").write_text(json.dumps({"base_ref": base, "base_sha": sha}))
     return path
+
+
+def _batch_refusal(key: str, item: str, base_ref: str, repo: str) -> str:
+    """A bug ticket in flight with others gets no worktree before their batch plan, its one question round and its turn in the planned order."""
+    if item:
+        return ""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import batch
+    import checklist
+    try:
+        s = checklist.load(key) if checklist.exists(key) else {}
+    except ValueError:
+        return ""
+    return batch.gate(key, s, worktree=True, base_ref=base_ref, repo=repo) if s else ""
 
 
 def prepare(clone: Path, path: Path, run=subprocess.run) -> list:
