@@ -41,6 +41,24 @@ def _base(root, base: str):
     return None
 
 
+def diff_point(root, base: str, main: str = "origin/main"):
+    """What the branch's own change is measured from: the merge-base with BASE, and when BASE is not main (a stacked item) also main's, so main's
+    own commits never count as this change. A stacked base that lags main, on a branch that took main in, made the gate count main's test changes
+    as weakened tests (2026-11-30). When one merge-base contains the other, the newer one; when neither does, the tree of the two merged (git
+    merge-tree); when they conflict, BASE's merge-base as before. None when BASE does not resolve."""
+    mb = _base(root, base)
+    if not mb or base in (main, main.replace("origin/", "", 1)):
+        return mb
+    mm = _base(root, main)
+    if not mm or mm == mb or _git(root, "merge-base", "--is-ancestor", mm, mb).returncode == 0:
+        return mb
+    if _git(root, "merge-base", "--is-ancestor", mb, mm).returncode == 0:
+        return mm
+    r = _git(root, "merge-tree", "--write-tree", mb, mm)
+    tree = (r.stdout or "").split("\n")[0].strip()
+    return tree if r.returncode == 0 and tree else mb
+
+
 def analyze(diff: str, status: str) -> list:
     """Findings from a `git diff -U0` text and a `git diff --name-status -M` text. Pure, so it is easy to test."""
     findings = []
@@ -91,8 +109,8 @@ def analyze(diff: str, status: str) -> list:
 
 
 def check(root, base: str = "origin/main") -> list:
-    """Findings for the work in `root` against the merge-base with `base`. Empty means clean. Cannot read the diff: that is a finding (fails closed)."""
-    mb = _base(root, base)
+    """Findings for the work in `root` against `diff_point(root, base)`. Empty means clean. Cannot read the diff: that is a finding (fails closed)."""
+    mb = diff_point(root, base)
     if not mb:
         return ["the base branch %r cannot be resolved (merge-base failed): inspect the test changes by hand" % base]
     d = _git(root, "diff", "-U0", "--no-color", "-M", mb)

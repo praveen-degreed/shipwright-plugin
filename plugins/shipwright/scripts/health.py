@@ -135,11 +135,21 @@ def beat(event: dict, what: str, now: float = None, phase: str = "pre") -> None:
     are left out. Only a session that touched Shipwright is watched. Never raises."""
     try:
         sid = _sid(event)
-        if not sid or (event or {}).get("agent_id"):
+        if not sid:
             return
         now = now or time.time()
+        key = _key_of(event) if phase != "prompt" else ""
+        if (event or {}).get("agent_id"):
+            if key and _file(sid).exists():          # a subagent's call is its ticket's last action, never the session's turn
+                with _locked(sid):
+                    d = load(sid)
+                    _by_key(d, key, what, now, str(event.get("agent_id")))
+                    _save(sid, d)
+            return
         with _locked(sid):
             d = load(sid)
+            if key:
+                _by_key(d, key, what, now, "")
             d.update({"session": sid, "cwd": (event or {}).get("cwd") or d.get("cwd") or os.getcwd(), "last_at": now, "last": what[:120], "turn": "open"})
             if _is_shipwright(event):
                 d["shipwright"] = True
@@ -153,6 +163,37 @@ def beat(event: dict, what: str, now: float = None, phase: str = "pre") -> None:
             _save(sid, d)
     except Exception:  # noqa: BLE001
         pass
+
+
+def _key_of(event: dict) -> str:
+    try:
+        import whose
+        return whose.key_of(event)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _by_key(d: dict, key: str, what: str, now: float, agent: str) -> None:
+    """The last action per ticket: with several tickets in one session (a subagent each), the session's own last tool says nothing about any one
+    of them (2026-11-30: every row of nine showed the session's latest tool)."""
+    d.setdefault("by_key", {})[key] = {"last": what[:120], "at": now, "agent": agent}
+
+
+def for_key(d: dict, key: str, now: float = None) -> dict:
+    """A session's live record as one ticket sees it: its own last action and how long ago, when the session worked several tickets."""
+    bk = (d or {}).get("by_key") or {}
+    if not d or len(bk) < 2 or not key:
+        return d
+    e = bk.get(key)
+    now = now or time.time()
+    out = dict(d)
+    if not e:
+        out["detail"] = "%s; nothing recorded for %s in this session" % (d.get("state", "?"), key)
+        return out
+    out.update({"last": e["last"], "last_key_at": e["at"]})
+    if d.get("state") == "working":
+        out["detail"] = "last for %s: %s, %s ago%s" % (key, e["last"], _ago(now - float(e["at"])), " (a subagent)" if e.get("agent") else "")
+    return out
 
 
 def mark(sid: str, **fields) -> None:

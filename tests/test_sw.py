@@ -1113,9 +1113,12 @@ def test_a_whole_delivery_walks_every_gate_through_the_real_cli(tmp_path):
 
 
 def test_task_init_refuses_a_flag_as_the_ticket_key(tmp_path):
-    for bad in (["task", "init", "--help"], ["task", "init", "-h"], ["task", "init"], ["task", "init", "notakey"]):
+    for bad in (["task", "init"], ["task", "init", "notakey"]):
         r = _cli(tmp_path, *bad)
         assert r.returncode != 0 and "KEY is a ticket key" in r.stderr
+    for helped in (["task", "init", "--help"], ["task", "init", "-h"]):     # 0.21.4: help prints the usage and never runs the command
+        r = _cli(tmp_path, *helped)
+        assert r.returncode == 0 and "shipwright task init" in r.stdout
     assert taskstate.find_task(tmp_path) == (None, None)  # nothing was created
     assert _cli(tmp_path, "task", "init", "SCRATCH-1", "--kind", "feature").returncode == 0
 

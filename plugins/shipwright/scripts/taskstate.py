@@ -153,16 +153,60 @@ def snapshot(root, t: dict) -> dict:
     }
 
 
-def write_snapshot(root, t: dict) -> None:
-    """Best effort: a display must never break the task."""
+def repo_slug(root, t: dict) -> str:
+    """The name a worktree's copy goes under in the ticket's folder: its repo (the playbook), else the worktree folder's name."""
+    import re
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", str(t.get("playbook") or Path(str(root)).name or "repo")).strip("_")[:60] or "repo"
+
+
+def _ticket_dir(t: dict) -> Path:
     import os
+    return Path(os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")) / "tasks" / str(t.get("ticket"))
+
+
+def write_snapshot(root, t: dict) -> None:
+    """Best effort: a display must never break the task. A ticket may have a task in several repos' worktrees (one per repo): each writes its own
+    copy under worktrees/<repo>.json, and state.json is the one just written plus every repo's line, so a task init in a second repo no longer
+    replaces the first one's record (2026-11-30)."""
     try:
-        home = os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")
-        d = Path(home) / "tasks" / str(t.get("ticket"))
-        d.mkdir(parents=True, exist_ok=True)
-        _atomic_write(d / "state.json", json.dumps(snapshot(root, t), indent=1))
+        d = _ticket_dir(t)
+        (d / "worktrees").mkdir(parents=True, exist_ok=True)
+        snap = snapshot(root, t)
+        _atomic_write(d / "worktrees" / ("%s.json" % repo_slug(root, t)), json.dumps(snap, indent=1))
+        snap["repos"] = repo_lines(d)
+        if len(snap["repos"]) > 1 and any(r.get("status") == "active" for r in snap["repos"]):
+            snap["status"] = "active"            # the ticket is active while any of its repos is
+        _atomic_write(d / "state.json", json.dumps(snap, indent=1))
     except Exception:  # noqa: BLE001
         pass
+
+
+def repo_lines(d: Path) -> list:
+    """One line per repo worktree of a ticket: repo, worktree, status, phase, next step, PR, sessions, updated."""
+    out = []
+    for f in sorted((Path(d) / "worktrees").glob("*.json")):
+        try:
+            s = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        out.append({"repo": s.get("repo") or f.stem, "worktree": s.get("worktree", ""), "status": s.get("status"), "phase": s.get("phase"),
+                    "next": (s.get("next") or "")[:200], "pr": s.get("pr") or "", "sessions": s.get("sessions") or [], "updated": s.get("updated", 0)})
+    return out
+
+
+def write_handoff_copy(root, t: dict, text: str) -> Path:
+    """The final handoff kept in the ticket's folder: one section per repo worktree when the ticket has several, so a second repo's handoff no
+    longer overwrites the first one's. Returns the combined file."""
+    d = _ticket_dir(t)
+    (d / "worktrees").mkdir(parents=True, exist_ok=True)
+    (d / "worktrees" / ("%s.handoff.md" % repo_slug(root, t))).write_text(text)
+    parts = sorted((d / "worktrees").glob("*.handoff.md"))
+    if len(parts) == 1:
+        body = parts[0].read_text()
+    else:
+        body = "\n".join("## %s\n\n%s" % (f.name[:-len(".handoff.md")], f.read_text().strip() + "\n") for f in parts)
+    (d / "handoff.md").write_text(body)
+    return d / "handoff.md"
 
 
 # Decisions the person keeps: hard to undo, or something the code cannot make safe. Everything else is resolved by looking, then by a recorded default.

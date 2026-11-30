@@ -13,8 +13,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 from common import home
@@ -53,8 +56,40 @@ def available() -> bool:
     return bool(shutil.which(CLI))
 
 
+PROFILE_IN_USE = re.compile(r"in use|SingletonLock|ProcessSingleton|already running|being used by another|profile.*locked|lock.*profile", re.I)
+_DEADLINE = []          # the end of the current check: every call within it gets only the time left
+
+
+def budget_s() -> int:
+    """How long one origin's check may take in all (SHIPWRIGHT_BROWSER_TIMEOUT_S, default 300): each playwright-cli call takes tens of seconds on
+    some machines (0.1.24 took about 25 s even for --version on 2026-11-30), so a check is bounded as a whole and says where it stood."""
+    try:
+        return max(30, int(os.environ.get("SHIPWRIGHT_BROWSER_TIMEOUT_S") or 300))
+    except ValueError:
+        return 300
+
+
 def pw(session: str, args: list, run=subprocess.run, timeout: int = 90):
-    return run([CLI, "-s=%s" % session] + list(args), cwd=str(work_dir()), capture_output=True, text=True, timeout=timeout)
+    """Run playwright-cli. Its stdin is closed (a prompt it shows must never wait on a person who cannot see it: `browser check` hung), and its time
+    is capped by the running check's deadline. Says on stderr what it runs, so a slow check is visibly working."""
+    if _DEADLINE:
+        left = int(_DEADLINE[-1] - time.time())
+        if left <= 0:
+            raise subprocess.TimeoutExpired([CLI] + list(args), 0)
+        timeout = min(timeout, left)
+    print("browser: playwright-cli %s ..." % " ".join(str(x) for x in args[:2]), file=sys.stderr, flush=True)
+    return run([CLI, "-s=%s" % session] + list(args), cwd=str(work_dir()), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+
+
+def _failed(r) -> str:
+    """The CLI's own failure, as the ENV line to report, or "" when the call worked."""
+    if r is None or getattr(r, "returncode", 0) == 0:
+        return ""
+    out = " ".join(((getattr(r, "stderr", "") or "") + " " + (getattr(r, "stdout", "") or "")).split())
+    if PROFILE_IN_USE.search(out):
+        return ("ENV: PROFILE IN USE: another process holds this browser profile (another run's browser, or a window left open). The host was not "
+                "checked. Close that browser (`playwright-cli -s=SESSION close`, or the window), then check again: %s" % out[:160])
+    return "ENV: playwright-cli failed (exit %s): %s" % (getattr(r, "returncode", "?"), out[:200] or "no output")
 
 
 def lock(session: str) -> int:
@@ -73,7 +108,7 @@ def lock(session: str) -> int:
 
 def open_session(session: str, url: str, run=subprocess.run, headed: bool = False):
     profile_dir(session).mkdir(parents=True, exist_ok=True)
-    pw(session, ["close"], run, timeout=30)                       # one browser per session: a stale one would keep an old page and profile lock
+    pw(session, ["close"], run, timeout=60)                       # one browser per session: a stale one would keep an old page and profile lock
     args = ["open", url, "--persistent", "--profile", str(profile_dir(session)), "--config", str(config_path())] + (["--headed"] if headed else [])
     return pw(session, args, run)
 
@@ -91,17 +126,26 @@ def current_url(session: str, run=subprocess.run) -> str:
 def check_one(url: str, session: str, run=subprocess.run, live: bool = False) -> tuple:
     """(signed_in, text) for one origin: open /me and see where it lands; only a /account/login URL means signed out. Never signs in, never types.
     `live`: look in the browser that is already open (the window the person signed in to) instead of opening a fresh one."""
+    _DEADLINE.append(time.time() + budget_s())
     try:
         if live:
-            pw(session, ["goto", url + "/me"], run)
+            r = pw(session, ["goto", url + "/me"], run)
         else:
-            open_session(session, "about:blank", run)
-            if state_file(session).is_file():
+            r = open_session(session, "about:blank", run)
+            if not _failed(r) and state_file(session).is_file():
                 pw(session, ["state-load", str(state_file(session))], run, timeout=30)
-            pw(session, ["goto", url + "/me"], run)
+            if not _failed(r):
+                r = pw(session, ["goto", url + "/me"], run)
+        if _failed(r):
+            return False, _failed(r)            # the browser never got to the host: that says nothing about the host (it was read as UNREACHABLE)
         landed = current_url(session, run)
+    except subprocess.TimeoutExpired:
+        return False, ("ENV: the browser check of %s did not finish within %ss (playwright-cli is slow or stuck on this machine; "
+                       "SHIPWRIGHT_BROWSER_TIMEOUT_S sets the limit). Not a stop: record the browser criteria unverified and go on." % (url, budget_s()))
     except (OSError, subprocess.SubprocessError) as e:
         return False, "ENV: could not run %s (%s): install it (`npm i -g @playwright/cli`), or record every browser criterion unverified" % (CLI, type(e).__name__)
+    finally:
+        _DEADLINE.pop()
     if landed.startswith(("chrome-error:", "about:")) or not landed:
         return False, ("ENV: UNREACHABLE: %s did not load (the browser showed its own error page). Start the app on that origin first (a dev server or the local stack), "
                        "then check again. Not a stop: record the browser criteria unverified and go on." % url)

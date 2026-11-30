@@ -11,6 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import taskstate  # noqa: E402
+import whose  # noqa: E402
 
 
 REDIRECT = re.compile(r"(?:^|[\s;&|])\d*>>?\s*([^\s;&|<>]+)")
@@ -75,15 +76,15 @@ def decide(event: dict):
         for target in bash_write_paths(str(ti.get("command", ""))):
             full = os.path.expanduser(target)
             full = full if os.path.isabs(full) else os.path.join(cwd, full)
-            out = decide({"tool_name": "Write", "tool_input": {"file_path": full}, "cwd": cwd, "_bash": True})
+            out = decide(dict(event, tool_name="Write", tool_input={"file_path": full}, _bash=True))
             if out:
                 return out
         return None
     path = ti.get("file_path") or ti.get("notebook_path")
     if not path:
         return None
-    try:
-        root, t = taskstate.find_task(cwd)
+    try:            # the file's own task, else the subagent's, else the folder's (whose.py): one session may work several tickets at once
+        root, t = whose.task_of(dict(event, tool_input={"file_path": path}))
     except taskstate.TaskStateError as e:
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": taskstate.state_warning(e)}}
     if not t or t.get("status") != "active":

@@ -268,8 +268,26 @@ def _owners(rows: list) -> list:
     return out
 
 
+def _deltas(rows: list) -> None:
+    """Each usage or cost mark's tokens since the mark before it of the same kind in the same session and agent, as r["_delta"]. A mark holds the
+    session's cumulative tokens, so the difference must be taken along the session, not along one ticket's rows: with several tickets in one
+    session, the first mark of each ticket held every token the session had spent on the others, and the same dollars were counted under each
+    (2026-11-30, nine tickets in one session)."""
+    prev = {}
+    for i in sorted(range(len(rows)), key=lambda i: (rows[i].get("ts", ""), i)):
+        r = rows[i]
+        if r.get("event") not in ("usage_mark", "cost_mark"):
+            continue
+        k = (r["event"], r.get("session") or "?", r.get("agent") or "")
+        cur = {t: int(r.get(t) or 0) for t in TOKEN_KEYS}
+        p = prev.get(k, {})
+        r["_delta"] = {t: max(0, cur[t] - p.get(t, 0)) for t in TOKEN_KEYS}
+        prev[k] = cur
+
+
 def runs(rows: list) -> list:
     """One record per run (a session working a ticket): how it ended, per-item time, tokens, cost, refusals and subagents, and how it reasoned."""
+    _deltas(rows)
     by = defaultdict(list)
     for r, owner in zip(rows, _owners(rows)):
         by[(owner, r.get("session") or "?")].append(r)
@@ -296,7 +314,7 @@ def runs(rows: list) -> list:
                 items[n]["rejected"].append(r.get("why", ""))
             elif ev == "usage_mark" and n:
                 cur = {k: int(r.get(k) or 0) for k in TOKEN_KEYS}
-                delta = {k: max(0, cur[k] - prev.get(k, 0)) for k in TOKEN_KEYS}
+                delta = r.get("_delta") or {k: max(0, cur[k] - prev.get(k, 0)) for k in TOKEN_KEYS}
                 prev = cur
                 items[n]["units"] += cost_units(delta)
                 items[n]["tokens"] += sum(delta.values())
@@ -333,7 +351,7 @@ def runs(rows: list) -> list:
                   for name, rng in PHASES}
         work = work_costs(rs, usage.get("model") or stamp["model"])
         own = [r for r in rs if r.get("key") == key] or rs            # the run's own span: rows the hooks wrote for the session around it do not stretch it
-        out.append({"key": key, "session": sid, "start": own[0].get("ts"), "end": own[-1].get("ts"), "minutes": _minutes(own[0].get("ts"), own[-1].get("ts")),
+        out.append({"key": key, "session": sid, "session_tickets": sorted(tickets_in[sid]), "start": own[0].get("ts"), "end": own[-1].get("ts"), "minutes": _minutes(own[0].get("ts"), own[-1].get("ts")),
                     "breakdown": bd if (bd["started"] or bd["round"] or bd["blocked"]) else None,
                     "ended": {k: state.get(k) for k in ("furthest", "current", "blocked", "blocked_class", "pr", "closed", "items") if k in state},
                     "model": usage.get("model") or state.get("model", "") or stamp["model"], "turns": usage.get("turns"),
@@ -362,7 +380,7 @@ def work_costs(rs: list, model: str = "") -> dict:
     for r in rs:
         if r["event"] == "cost_mark":
             cur = {k: int(r.get(k) or 0) for k in TOKEN_KEYS}
-            delta = {k: max(0, cur[k] - prev.get(k, 0)) for k in TOKEN_KEYS}
+            delta = r.get("_delta") or {k: max(0, cur[k] - prev.get(k, 0)) for k in TOKEN_KEYS}
             prev = cur
             w = out[r.get("work") or "?"]
             u = cost_units(delta)
@@ -579,7 +597,7 @@ def findings(r: dict, task: dict = None, live: dict = None) -> list:
     titles, w = _titles(r.get("kind")), r.get("weak") or {}
     try:       # time, models, tokens, cost, errors and activity from the session's transcripts: they hold all of it, older runs too
         import transcripts
-        ts = transcripts.stats(r["session"], _ts({"ts": r.get("start")}), _ts({"ts": r.get("end")}), price=cost_usd)
+        ts = transcripts.stats(r["session"], _ts({"ts": r.get("start")}), _ts({"ts": r.get("end")}), price=cost_usd, key=r["key"], known=r.get("session_tickets") or ())
     except Exception:  # noqa: BLE001
         ts = {}
     cost = ts.get("usd") if ts.get("usd") is not None else r.get("dollars")
