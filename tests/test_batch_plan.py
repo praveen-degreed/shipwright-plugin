@@ -372,3 +372,24 @@ def test_a_file_already_right_on_main_is_unchanged_with_a_reason_not_an_empty_it
     doc["unchanged"][0]["why"] = "already clamped to 100 on origin/main (clamp.py:21), nothing to change"
     f, r = design_file(tmp_path, doc)
     assert "design recorded" in batch.design("PD-1", f, r, "pass")
+
+
+def test_a_ticket_the_design_does_not_build_is_dropped_with_a_reason_and_builds_nothing(monkeypatch, tmp_path, quiet):
+    """One of the ten tickets was closed as designed: the design must be able to leave it out, and its item 9 says how it ends."""
+    ticket("PD-1", CATALOG, monkeypatch=monkeypatch)
+    ticket("PD-2", [CATALOG, "app/maestro/save.py"], monkeypatch=monkeypatch)
+    batch.plan(["PD-1", "PD-2"], prs=[])
+    doc = {"items": [{"id": "W1", "repo": "degreed-coach-builder", "tickets": ["PD-1"], "files": [CATALOG, "app/maestro/save.py"]}],
+           "pr_strategy": {"degreed-coach-builder": "whole"}, "merge_order": ["W1"], "dropped": [{"ticket": "PD-2", "why": "no"}]}
+    f, r = design_file(tmp_path, doc)
+    with pytest.raises(batch.BatchError) as e:
+        batch.design("PD-1", f, r, "pass")
+    assert "dropped PD-2 needs a reason" in str(e.value)
+    doc["dropped"][0]["why"] = "the Jira ticket was closed as designed on 2026-11-27"
+    f, r = design_file(tmp_path, doc)
+    batch.design("PD-1", f, r, "pass")
+    batch.ask_open("PD-1")
+    batch.ask_close("PD-1")
+    out = batch.gate("PD-2", cl.load("PD-2"))
+    assert "drops PD-2" in out and "--ask invalid" in out
+    assert batch.gate("PD-1", cl.load("PD-1")) == ""

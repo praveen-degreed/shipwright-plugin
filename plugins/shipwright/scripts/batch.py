@@ -11,8 +11,9 @@
         {"items": [{"id": "W1", "repo": R, "title": T, "tickets": [KEY...], "owner": KEY, "files": [PATH...], "depends_on": [ID...]}],
          "pr_strategy": {R: "stacked"|"whole"}, "merge_order": [ID...],
          "reopen": [{"pr": URL, "ticket": KEY, "item": ID}], "keep_prs": [{"pr": URL, "why": TEXT}],
-         "unchanged": [{"repo": R, "path": PATH, "why": TEXT}]}
-        checked: every ticket of an overlapping group is in exactly one item, and that item is (or depends on) every item holding one of
+         "unchanged": [{"repo": R, "path": PATH, "why": TEXT}], "dropped": [{"ticket": KEY, "why": TEXT}]}
+        checked: every ticket of an overlapping group is in exactly one item (or in `dropped` with a reason: not valid, closed as designed,
+        already fixed on main; its checklist then ends with `step block 9 --ask invalid`), and that item is (or depends on) every item holding one of
         its fix places, so the item can prove it; each shared file and each fix place is in exactly one item's files, or in `unchanged`
         with a reason (already right on main, or left as it is on purpose): the file-overlap check before the first build; the merge
         order holds every item once, after what it depends on; every repo has a strategy; every open PR found on the group's tickets or files is reopened as work on that PR or kept with a reason.
@@ -421,7 +422,20 @@ def check_design(b: dict, doc: dict) -> tuple:
     for i, ts in tickets_of.items():
         for t in ts:
             where.setdefault(t, []).append(i)
+    dropped = {}
+    for x in doc.get("dropped") or []:
+        k = str((x or {}).get("ticket") or "") if isinstance(x, dict) else ""
+        if k not in b["keys"]:
+            errs.append("dropped %r is not a ticket of batch %s" % (k, b["id"]))
+            continue
+        if len(" ".join(str(x.get("why") or "").split())) < 20:
+            errs.append("dropped %s needs a reason (`why`: the ticket is not valid, closed as designed, or already fixed on main)" % k)
+        if k in where:
+            errs.append("%s is both dropped and in item %s" % (k, ", ".join(where[k])))
+        dropped[k] = x
     for t in need:
+        if t in dropped:
+            continue
         if t not in where:
             errs.append("%s overlaps with the others and is in no item: every ticket of the group is fixed by exactly one item" % t)
         elif len(where[t]) > 1:
@@ -513,6 +527,7 @@ def check_design(b: dict, doc: dict) -> tuple:
                                 "with a reason (`keep_prs`: {pr, why})" % u)
     design = {"items": items, "tickets": tickets_of, "owner": owner, "repo": repo_of, "depends_on": deps, "pr_strategy": strat,
               "merge_order": order, "reopen": list(reopen.values()), "keep_prs": list(keep.values()), "unchanged": list(unchanged.values()),
+              "dropped": list(dropped.values()),
               "ticket_item": {t: its[0] for t, its in where.items() if len(its) == 1}}
     return errs, design
 
@@ -736,6 +751,11 @@ def gate(key: str, s: dict, worktree: bool = False, base_ref: str = "", repo: st
     if not g.get("overlap"):
         return ""
     d = b.get("design") or {}
+    drop = next((x for x in d.get("dropped") or [] if x.get("ticket") == key), None)
+    if drop:
+        return ("batch %s's design drops %s (%s): nothing is built for it. Record its valid answer as \"not valid: ...\" with the reason and its cite (`shipwright step facts %s ... "
+                "--answers FILE`), then end its checklist with `shipwright step block 9 %s --ask invalid --reason TEXT`; or record the design again "
+                "with it in an item" % (b["id"], key, drop.get("why", ""), key, key))
     it = (d.get("ticket_item") or {}).get(key)
     if not it:
         return "batch %s's design has no item for %s: record the design again with it in one item (`shipwright batch design %s ...`)" % (b["id"], key, b["id"])
