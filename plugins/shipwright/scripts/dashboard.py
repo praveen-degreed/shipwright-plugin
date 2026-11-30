@@ -173,13 +173,77 @@ def failures(run: dict, rows: list, ts: dict, step_list: list) -> list:
     if ts.get("errors") is not None:
         for t, kind, src, txt, who in ts["errors"]:
             typ = "api_error" if kind == "api" else ("guard_denied" if src in GUARD_SOURCES else ("permission_refused" if src in PERMISSION_SOURCES else "tool_error"))
-            out.append({"type": typ, "t": t, "step": step_of(t), "source": src + ("" if who == "session" else " (subagent)"), "text": telemetry._clip(txt, 160)})
+            out.append(owned({"type": typ, "t": t, "step": step_of(t), "source": src + ("" if who == "session" else " (subagent)"), "text": telemetry._clip(txt, 160)}, run["key"]))
     else:
         for r in rows:
             if r["event"] == "guard_denied":
                 t = _ts(r["ts"])
-                out.append({"type": "guard_denied", "t": t, "step": step_of(t), "source": "Shipwright guard", "text": telemetry._clip(r.get("reason"), 160)})
+                out.append(owned({"type": "guard_denied", "t": t, "step": step_of(t), "source": "Shipwright guard", "text": telemetry._clip(r.get("reason"), 160)}, run["key"]))
     return sorted(out, key=lambda f: f["t"])
+
+
+KEY_IN = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,9}-\d{1,7})(?![0-9])")
+TOOK_FOR = re.compile(r"this task is ([A-Z][A-Z0-9]{1,9}-\d{1,7})")
+
+
+def owned(f: dict, key: str, known=()) -> dict:
+    """A failure with the ticket it was about: KEY (the run it happened in, which for a session that worked several tickets is the subagent's
+    own ticket), else, for the session's own thread, the one ticket of KNOWN its text names, else "" (shared). A guard denial that took the
+    call for another ticket says so, so a misrouted denial is not charged to the ticket the guard named (0.21.7)."""
+    out = dict(f)
+    if not key:
+        named = [k for k in KEY_IN.findall(f.get("text") or "") if k in known]
+        key = named[0] if len(set(named)) == 1 else ""
+    out["key"] = key
+    m = TOOK_FOR.search(f.get("text") or "")
+    if key and m and m.group(1) != key:
+        out["note"] = "the guard took this call for %s; it was %s's work" % (m.group(1), key)
+    return out
+
+
+def failure_groups(fails: list) -> dict:
+    """Failures by type, each group with its top sources and the tickets it was about (shared: the session's own thread, no one ticket)."""
+    by_type = {}
+    for typ, label in FAILURE_TYPES:
+        fs = [f for f in fails if f["type"] == typ]
+        if fs:
+            by_type[typ] = {"label": label, "count": len(fs), "top": Counter(f["source"] for f in fs).most_common(4),
+                            "tickets": Counter(f.get("key") or "shared" for f in fs).most_common(6),
+                            "items": [dict({k: f.get(k, "") for k in ("key", "session", "step", "source", "text", "note")}, at=_iso(f["t"])) for f in fs[-200:]]}
+    return by_type
+
+
+def shared_sessions(rs: list, out_runs: list, now: float) -> tuple:
+    """Sessions that worked several tickets: what the session spent that no ticket's own subagents did (the chief's own thread, and agents
+    no brief ties to one ticket), counted once, and the session's own failures, each given the ticket it names or marked shared. The per-ticket
+    numbers cover each ticket's own subagents only, so adding these makes the total count every transcript line once (0.21.7: $1966 summed
+    the whole session window under each of nine tickets)."""
+    out, fails = [], []
+    sess = defaultdict(list)
+    for r, row in zip(rs, out_runs):
+        if len(r.get("session_tickets") or []) > 1:
+            sess[r["session"]].append((r, row))
+    for sid, pairs in sess.items():
+        known = pairs[0][0]["session_tickets"]
+        start = min(_ts(r.get("start")) for r, _ in pairs)
+        live = any(row["last_beat_s"] is not None for _, row in pairs)
+        end = now if live else max(_ts(r.get("end")) for r, _ in pairs)
+        try:
+            whole = transcripts.stats(sid, start, end, price=telemetry.cost_usd, detail=True)
+        except Exception:  # noqa: BLE001
+            whole = {}
+        if not whole:
+            continue
+        own = sum(row["usd"] or 0 for r, row in pairs)
+        usd = None if whole.get("usd") is None else round(max(0.0, whole["usd"] - own), 2)
+        out.append({"session": sid, "tickets": known, "usd": usd})
+        for t, kind, src, txt, who in whole.get("errors") or []:
+            if who != "session":
+                continue                    # a subagent's failure is already its ticket's
+            typ = "api_error" if kind == "api" else ("guard_denied" if src in GUARD_SOURCES else ("permission_refused" if src in PERMISSION_SOURCES else "tool_error"))
+            fails.append(dict(owned({"type": typ, "t": t, "step": "", "source": src + " (the session's own thread)", "text": telemetry._clip(txt, 160)}, "", known),
+                              session=sid))
+    return out, fails
 
 
 # ---------------------------------------------------------------- state and blockers
@@ -195,6 +259,47 @@ def _questions(key: str) -> list:
         return []
     return [{"n": x.get("n"), "text": telemetry._clip(x.get("text") or x.get("question"), 300), "default": telemetry._clip(x.get("default"), 200),
              "answered": bool(x.get("answer"))} for x in q.get("questions") or [] if isinstance(x, dict)]
+
+
+PERSON_ASKS = ("merge", "auth", "schema", "prompts", "personal-data", "production", "deploy", "product", "clarify", "invalid")
+
+
+def finished(key: str, task: dict = None) -> str:
+    """Why a ticket's work is over whatever a live session says, or "": its task is done, or its checklist is closed or stopped at a person's
+    step (item 14's merge). A run like that is never shown running, nor at an earlier item."""
+    if (task or {}).get("status") == "done":
+        return "its task is done"
+    try:
+        import checklist
+        if checklist.exists(key):
+            s = checklist.load(key)
+            cur = checklist.current(s)
+            if cur is None:
+                return "its checklist is closed"
+            if cur.get("status") == "blocked" and (cur.get("ask") or "") in PERSON_ASKS:
+                return "its checklist stopped at item %s for a person (%s)" % (cur["id"], cur.get("ask"))
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+def newest_runs(rs: list) -> dict:
+    """ticket -> its newest run (latest start). Only that run speaks for the ticket now: an older run's blocker is history, not a need."""
+    out = {}
+    for r in rs:
+        cur = out.get(r["key"])
+        if cur is None or (r.get("start") or "") > (cur.get("start") or ""):
+            out[r["key"]] = r
+    return out
+
+
+def live_for(run: dict, live: dict, newest: dict, task: dict, now: float):
+    """The heartbeat that speaks for this run, or None: an older run of the ticket, a ticket whose work is over, and a ticket that has done
+    nothing of its own lately in a session that works several (health.for_key) are not live, whatever the session is doing."""
+    top = newest.get(run["key"]) or run
+    if (top.get("session"), top.get("start")) != (run.get("session"), run.get("start")) or finished(run["key"], task):
+        return None
+    return health.for_key(live.get(run["session"]), run["key"], now)
 
 
 def state_of(run: dict, live: dict, what: str, now: float, turn_ended: bool = False) -> tuple:
@@ -295,11 +400,16 @@ def overview(now: float = None, show_all: bool = False, rows: list = None, live_
         live = {}
     saved = _load_summaries()
     out_runs, needs, fails = [], [], []
+    newest = newest_runs(rs)
     for r in rs:
-        lv = health.for_key(live.get(r["session"]), r["key"], now)     # this ticket's own last action when the session worked several
         task = telemetry.task_snapshot(r["key"])
+        lv = live_for(r, live, newest, task, now)        # only the ticket's newest run, still working, with actions of its own lately
         what, you = telemetry.outcome(r, task)
         st, detail = state_of(r, lv, what, now, _turn_ended(by.get((r["key"], r["session"]), [])))
+        later = newest[r["key"]] if newest[r["key"]]["session"] != r["session"] else None
+        if later:       # an older run: kept as history, never a blocker or a live row (PD-139761's old blocked run outranked its finished one)
+            st, detail = "superseded", "an older run; the newest (session %s, started %s) speaks for %s. This one ended: %s" % (
+                later["session"][:8], later.get("start"), r["key"], detail or what)
         is_live = st in ("running", "waiting on its work", "waiting on you", "stuck") and bool(lv)
         end = now if is_live else _ts(r.get("end"))
         ts = run_stats(r, end, saved, detail=True)
@@ -309,7 +419,7 @@ def overview(now: float = None, show_all: bool = False, rows: list = None, live_
         sl = steps(r, rrows, end)
         fl = failures(r, by.get((r["key"], r["session"]), []), ts, sl)
         for f in fl:
-            fails.append(dict(f, key=r["key"], session=r["session"]))
+            fails.append(dict(f, key=f.get("key") or r["key"], session=r["session"]))
         qs = _questions(r["key"])
         cur = next((s for s in reversed(sl) if s.get("open")), None)
         row = {"key": r["key"], "session": r["session"], "kind": r.get("kind") or ("breakdown" if (r.get("breakdown") or {}).get("started") else ""), "v": r.get("v") or "", "state": st, "detail": detail,
@@ -329,17 +439,17 @@ def overview(now: float = None, show_all: bool = False, rows: list = None, live_
     _save_summaries(saved)
     order = {"waiting on you": 0, "stuck": 1, "blocked": 2, "abandoned": 3, "PR open": 4, "done": 5}
     needs.sort(key=lambda n: order.get(n["state"], 9))
-    by_type = {}
-    for typ, label in FAILURE_TYPES:
-        fs = [f for f in fails if f["type"] == typ]
-        if fs:
-            by_type[typ] = {"label": label, "count": len(fs), "top": Counter(f["source"] for f in fs).most_common(4),
-                            "items": [{k: f[k] for k in ("key", "session", "step", "source", "text")} | {"at": _iso(f["t"])} for f in fs[-200:]]}
-    known = [x["usd"] for x in out_runs if x["usd"] is not None]
+    shared, shared_fails = shared_sessions(rs, out_runs, now)
+    fails += shared_fails
+    fails.sort(key=lambda f: f["t"])
+    by_type = failure_groups(fails)
+    known = [x["usd"] for x in out_runs if x["usd"] is not None] + [x["usd"] for x in shared if x["usd"] is not None]
     running = [x for x in out_runs if x["state"] in ("running", "waiting on its work", "waiting on you", "stuck") and x["last_beat_s"] is not None]
     return {"generated": _iso(now), "refresh_s": REFRESH_S, "price_table": "list prices, cached 2026-11-03" + (" with %s" % os.environ["SHIPWRIGHT_PRICES_FILE"] if os.environ.get("SHIPWRIGHT_PRICES_FILE") else ""),
             "totals": {"runs": len(out_runs), "running": len(running), "needs": len(needs), "usd": round(sum(known), 2) if known else None,
-                       "usd_unknown": len(out_runs) - len(known), "failures": len(fails)},
+                       "usd_unknown": len(out_runs) - len([x for x in out_runs if x["usd"] is not None]), "failures": len(fails),
+                       "usd_shared": round(sum(x["usd"] or 0 for x in shared), 2)},
+            "shared": shared,
             "running": running, "needs": needs, "failures": by_type, "runs": list(reversed(out_runs))}
 
 
@@ -350,8 +460,8 @@ def _context(key: str, session: str, now: float, rows: list, live_runs: list):
         return None
     by = _rows_by_run(rows).get((key, session), [])
     try:
-        lv = next((r for r in (health.runs(now) if live_runs is None else live_runs) if r.get("session") == session), None)
-        lv = health.for_key(lv, key, now)
+        lvs = {r.get("session"): r for r in (health.runs(now) if live_runs is None else live_runs)}
+        lv = live_for(run, lvs, newest_runs([x for x in telemetry.runs(rows) if x["key"] == key]), telemetry.task_snapshot(key), now)
     except Exception:  # noqa: BLE001
         lv = None
     task = telemetry.task_snapshot(key)

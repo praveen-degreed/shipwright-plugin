@@ -381,4 +381,4 @@ def test_each_ticket_shows_its_own_last_action(tmp_path):
     one, two = health.for_key(d, "PD-1", now), health.for_key(d, "PD-2", now)
     assert "last for PD-1: Read, 10m ago" in one["detail"]
     assert "last for PD-2: Bash" in two["detail"] and "(a subagent)" in two["detail"]
-    assert health.for_key(d, "PD-3", now)["detail"].endswith("nothing recorded for PD-3 in this session")
+    assert health.for_key(d, "PD-3", now) is None              # 0.21.7: no action of its own in this session: not live here
