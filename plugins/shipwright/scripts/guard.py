@@ -629,12 +629,13 @@ OTHER_TASK = re.compile(r"\.shipwright/(?:tasks|investigations)/([A-Z][A-Z0-9]{1
 
 
 def other_task_folder(event: dict) -> str | None:
-    """Inside a task's worktree, another ticket's notes are off limits: one task's conclusions must not leak into another's (a plan reviewer once read the original run's files)."""
-    cwd = event.get("cwd") or os.getcwd()
+    """Inside a task's work, another ticket's notes are off limits: one task's conclusions must not leak into another's (a plan reviewer once read the
+    original run's files). The task is the call's own (whose.task_of: the paths it acts on, a subagent's brief, then the working directory), not
+    the session's folder: a subagent for one ticket started while the session sat in another ticket's worktree is that ticket's work."""
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        import taskstate
-        _root, t = taskstate.find_task(cwd)
+        import whose
+        _root, t = whose.task_of(event)
     except Exception:  # noqa: BLE001 - never block on our own failure
         return None
     if not t or t.get("status") != "active":

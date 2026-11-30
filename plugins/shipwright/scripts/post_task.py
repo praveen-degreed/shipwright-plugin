@@ -13,6 +13,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import taskstate  # noqa: E402
+import whose  # noqa: E402
 
 
 def decide(event: dict):
@@ -20,7 +21,7 @@ def decide(event: dict):
     if "shipwright" not in cmd or " task " not in cmd + " ":
         return None
     try:
-        _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
+        _root, t = whose.task_of(event)
     except taskstate.TaskStateError as e:
         return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": taskstate.state_warning(e)}}
     if not t:
@@ -41,7 +42,7 @@ def where(event: dict) -> tuple:
     """(work, phase, key, task) for the session now: the task in the working directory ("KEY" or "KEY W3" for a breakdown's item) and its phase;
     without a task, the bug checklist's key and the phase of its current item; ("", "", "", None) when neither exists."""
     try:
-        _root, t = taskstate.find_task(event.get("cwd") or os.getcwd())
+        _root, t = whose.task_of(event)
     except taskstate.TaskStateError:
         t = None
     if t:
@@ -146,30 +147,46 @@ def record(event: dict) -> None:
         import telemetry
         import checklist
         sid = str(event.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")
-        key, s = checklist.session_checklist(sid)
-        cur = checklist.current(s) if s else None
         tool = event.get("tool_name") or ""
+        inp = event.get("tool_input") or {}
+        if tool == "Bash" and not STEP_CMD.search(inp.get("command") or ""):
+            return
+        # the ticket the call names (a `step` command's KEY, a subagent's brief), else the session's latest checklist: with several tickets in
+        # one session, the latest checklist is some other ticket's (2026-11-30)
+        named = whose.keys_in(inp.get("command") or "") if tool == "Bash" else []
+        if tool in ("Agent", "Task"):
+            _r, bt = whose.task_of_text(inp.get("prompt") or "")
+            one = (bt.get("breakdown") or bt.get("ticket")) if bt else whose.ticket_of_brief(inp.get("prompt") or "")
+            named = [one] if one else []
+        key, s = checklist.session_checklist(sid)
+        if named and named[0] != key:
+            key, s = named[0], (checklist.load(named[0]) if checklist.exists(named[0]) else None)
+        cur = checklist.current(s) if s else None
         if tool == "Bash":
             m = STEP_CMD.search((event.get("tool_input") or {}).get("command") or "")
             if not m:
                 return
-            u = telemetry.usage(event.get("transcript_path") or "")
+            aid = str(event.get("agent_id") or "")
+            # a subagent's step command marks the subagent's own tokens (its transcript), not the session's: the marks are diffed per session and agent
+            af = whose._agent_file(event, aid) if aid else None
+            u = telemetry.usage(str(af) if af else (event.get("transcript_path") or ""))
             if u:
                 item = int(m.group(2)) if m.group(2) else (cur["id"] if cur else 0)
-                telemetry.context(sid, transcript=event.get("transcript_path") or "")
-                telemetry.emit("usage_mark", key=key, item=item, step=m.group(1), **{k: u.get(k) for k in telemetry.TOKEN_KEYS + ("turns", "model") if k in u},
+                if not aid:
+                    telemetry.context(sid, transcript=event.get("transcript_path") or "")
+                telemetry.emit("usage_mark", key=key, item=item, step=m.group(1), agent=aid, **{k: u.get(k) for k in telemetry.TOKEN_KEYS + ("turns", "model") if k in u},
                                **split_now(sid))
         elif tool in ("Agent", "Task"):
-            inp, res = event.get("tool_input") or {}, event.get("tool_response")
+            res = event.get("tool_response")
             res = res if isinstance(res, dict) else {}
             if res.get("isAsync") or inp.get("run_in_background"):
                 # a background agent returns at once: the run now waits on it until SubagentStop (its time and tokens come then, not here)
                 import health
-                health.wait(sid, "agent", inp.get("subagent_type") or "general-purpose", ref=str(res.get("agentId") or ""), work=where(event)[0])
+                health.wait(sid, "agent", inp.get("subagent_type") or "general-purpose", ref=str(res.get("agentId") or ""), work=named[0] if named else where(event)[0])
                 return
             usage = res.get("usage") if isinstance(res.get("usage"), dict) else {}
             fields = {k: int(usage.get(k) or 0) for k in telemetry.TOKEN_KEYS if k in usage}
-            telemetry.emit("subagent_end", key=key, item=cur["id"] if cur else 0, type=inp.get("subagent_type") or "general-purpose", work=where(event)[0],
+            telemetry.emit("subagent_end", key=key, item=cur["id"] if cur else 0, type=inp.get("subagent_type") or "general-purpose", work=named[0] if named else where(event)[0],
                            seconds=round((res.get("totalDurationMs") or 0) / 1000), total_tokens=int(res.get("totalTokens") or 0),
                            tool_uses=int(res.get("totalToolUseCount") or 0), error=bool(res.get("is_error") or res.get("error")),
                            response_fields="" if fields or res.get("totalTokens") else ",".join(sorted(res))[:200], **fields)

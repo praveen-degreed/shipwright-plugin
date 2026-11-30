@@ -268,8 +268,8 @@ KEEP = ("usd", "usd_agents", "active_min", "waiting_min", "idle_min", "window_mi
 def run_stats(run: dict, end: float, saved: dict, detail: bool = False) -> dict:
     """The run's transcript numbers; the saved summary when the transcript is gone, marked as such."""
     k = "%s|%s" % (run["key"], run["session"])
-    try:
-        ts = transcripts.stats(run["session"], _ts(run.get("start")), end, price=telemetry.cost_usd, detail=detail)
+    try:          # with several tickets in the session, only this ticket's own subagents (transcripts.stats): the same dollars are never under two
+        ts = transcripts.stats(run["session"], _ts(run.get("start")), end, price=telemetry.cost_usd, detail=detail, key=run["key"], known=run.get("session_tickets") or ())
     except Exception:  # noqa: BLE001
         ts = {}
     if ts:
@@ -296,7 +296,7 @@ def overview(now: float = None, show_all: bool = False, rows: list = None, live_
     saved = _load_summaries()
     out_runs, needs, fails = [], [], []
     for r in rs:
-        lv = live.get(r["session"])
+        lv = health.for_key(live.get(r["session"]), r["key"], now)     # this ticket's own last action when the session worked several
         task = telemetry.task_snapshot(r["key"])
         what, you = telemetry.outcome(r, task)
         st, detail = state_of(r, lv, what, now, _turn_ended(by.get((r["key"], r["session"]), [])))
@@ -320,7 +320,7 @@ def overview(now: float = None, show_all: bool = False, rows: list = None, live_
                "failures": len(fl), "transcript": bool(ts) and not ts.get("from_summary") and not ts.get("from_heartbeat"),
                "from_summary": bool(ts.get("from_summary")), "from_heartbeat": bool(ts.get("from_heartbeat")),
                "current": {"id": cur["id"], "title": cur["title"], "minutes": round((now - cur["start"]) / 60, 1)} if cur and is_live else None,
-               "last_beat_s": round(now - float(lv.get("last_at") or now)) if lv else None}
+               "last_beat_s": round(now - float(lv.get("last_key_at") or lv.get("last_at") or now)) if lv else None}
         out_runs.append(row)
         if st in ("waiting on you", "blocked", "stuck", "abandoned", "PR open", "done") and (you or qs or st in ("waiting on you", "stuck")):
             reason = you[0] if you else (detail or what)
@@ -351,6 +351,7 @@ def _context(key: str, session: str, now: float, rows: list, live_runs: list):
     by = _rows_by_run(rows).get((key, session), [])
     try:
         lv = next((r for r in (health.runs(now) if live_runs is None else live_runs) if r.get("session") == session), None)
+        lv = health.for_key(lv, key, now)
     except Exception:  # noqa: BLE001
         lv = None
     task = telemetry.task_snapshot(key)
@@ -381,7 +382,7 @@ def detail(key: str, session: str, now: float = None, rows: list = None, live_ru
         ts = {}
         if whole and not whole.get("from_summary"):
             try:
-                ts = transcripts.stats(session, s["start"], s["end"], price=telemetry.cost_usd, detail=True)
+                ts = transcripts.stats(session, s["start"], s["end"], price=telemetry.cost_usd, detail=True, key=key, known=run.get("session_tickets") or ())
             except Exception:  # noqa: BLE001
                 ts = {}
         if not ts:

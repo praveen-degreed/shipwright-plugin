@@ -93,6 +93,9 @@ def render(tasks: list) -> str:
             lines.append("  needs you: " + n)
         if s.get("pr"):
             lines.append("  PR: " + s["pr"])
+        if len(s.get("repos") or []) > 1:                    # one ticket, a task in several repos: each repo's own line
+            for r in s["repos"]:
+                lines.append("  repo %s: %s, %s%s  (%s)" % (r.get("repo"), r.get("status"), r.get("phase"), ("  PR " + r["pr"]) if r.get("pr") else "", r.get("worktree")))
         for l in s.get("scratchpad", [])[-3:]:
             lines.append("  . " + l)
         lines.append("")

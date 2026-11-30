@@ -7,7 +7,10 @@
     shipwright step [KEY]                                the current item: what to do and what closes it
     shipwright step list [KEY]                           every item with its state
     shipwright step done N [KEY] EVIDENCE...             add evidence to the current item; it closes when its needs are met
-    shipwright step verify "CLAIM" --result confirmed|refuted|unconfirmed EVIDENCE... [--instead T] [--missing T] [--item N] [KEY]
+    shipwright step verify [KEY] "CLAIM" --result confirmed|refuted|unconfirmed EVIDENCE... [--instead T] [--missing T] [--item N]
+    shipwright step worktree PATH --reason TEXT [KEY]    after item 9: the work moved to a new worktree (a re-based or recut branch); the
+                                                         items proven on the old one reopen
+    KEY may be left out only when one checklist is open or the folder is a task's worktree; with several open, a keyless command is refused
     shipwright step skip N --reason TEXT [KEY]           only items marked skippable
     shipwright step probe [KEY]                          before any work: is a signed-in browser on staging ready, and is the local stack set up?
                                                          The CLI records what it found (item 3 and the browser checks read it)
@@ -293,11 +296,37 @@ def blocked(s: dict):
 
 
 def worktree(s: dict) -> str:
+    """The work's worktree: the last one recorded (item 9, or `step worktree` when the work moved to a re-based branch)."""
+    found = ""
     for it in s["items"]:
         for e in it.get("evidence", []):
             if e.get("kind") == "worktree" and e.get("ok"):
-                return e["path"]
-    return ""
+                found = e["path"]
+    return found
+
+
+def move_worktree(key: str, s: dict, path: str, reason: str, run=subprocess.run) -> str:
+    """Record a new worktree for the work after item 9 closed: a stacked base was re-based or the branch recut. Item 9 kept the first worktree
+    forever, so the later items checked a folder the work had left (2026-11-30). The new one must pass item 9's own check; the fresh items proven
+    on the old one reopen on the next command (their fingerprint no longer matches)."""
+    nine = item(s, 9)
+    if nine["status"] not in CLOSED:
+        raise StepError("item 9 is not closed yet: record the worktree with `shipwright step done 9 %s --worktree PATH`" % key)
+    if not path or not (reason or "").strip():
+        raise StepError("usage: shipwright step worktree PATH --reason TEXT %s (why the work moved)" % key)
+    old = worktree(s)
+    e = check_worktree(path, run)
+    if not e.get("ok"):
+        raise StepError("%s cannot be the work's worktree: %s" % (path, e.get("why", "?")))
+    if e["path"] == old:
+        return "the work is already in %s" % old
+    e.update({"replaces": old, "reason": reason.strip()[:300], "at": int(time.time())})
+    nine.setdefault("evidence", []).append(e)
+    save(key, s)
+    journal(key, "[checklist] the work moved from %s to %s: %s" % (old, e["path"], reason.strip()))
+    telemetry.emit("worktree_moved", key=key, item=9, reason=reason.strip())
+    again = refresh(key, s, run)
+    return "worktree is now %s (was %s)%s" % (e["path"], old, "; reopened item(s) %s" % ", ".join(map(str, again)) if again else "")
 
 
 # ---------------------------------------------------------------- journal (the scratchpad)
@@ -346,7 +375,9 @@ def _brief(e: dict) -> str:
         return "commit %s pushed" % e.get("head", "?")[:9]
     if k == "pr":
         ci = e.get("ci") or {}
-        return e.get("url", "") + (" (CI: %d passing, %d pending, %d failing)" % (ci.get("passing", 0), ci.get("pending", 0), len(ci.get("failing") or [])) if ci and not ci.get("unknown") else "")
+        return e.get("url", "") + (" (CI: %d passing, %d pending, %d failing%s)" % (ci.get("passing", 0), ci.get("pending", 0), len(ci.get("failing") or []),
+                                                                                  ", waiting on a person's approval: %s" % ", ".join(ci["awaiting_person"]) if ci.get("awaiting_person") else "")
+                                   if ci and not ci.get("unknown") else "")
     if k == "clean":
         return "no added line contains %r" % e["pattern"]
     if k == "fix":
@@ -711,18 +742,32 @@ def check_pr(url: str, wt: str, run=subprocess.run) -> dict:
         if ci.get("failing"):
             e["ok"], e["why"] = False, ("CI fails on the PR head: %s. Fix it on the same branch (the fix and gate items reopen when the code changes), push, "
                                         "and record the PR again" % ", ".join(ci["failing"][:5]))
+        elif ci.get("awaiting_person"):
+            e["waiting_on_person"] = ("required approval: %s fails until a person approves the PR; that is not a CI failure and nothing in the code fixes it"
+                                      % ", ".join(ci["awaiting_person"][:5]))
     return e
+
+
+# A required check that fails only until a person approves (check-human-approval, a code-owner or review-required gate): waiting on a person, not
+# failing CI. 2026-11-30: item 14 stayed open on four PRs whose only red check was check-human-approval.
+APPROVAL_CHECK = re.compile(r"approv|code[-_ ]?owners?\b|reviews?[-_ ]required|required[-_ ]reviews?", re.I)
+
+
+def approval_check(row: dict) -> bool:
+    return bool(APPROVAL_CHECK.search("%s %s" % (row.get("name") or "", row.get("description") or "")))
 
 
 def ci_state(url: str, run=subprocess.run) -> dict:
     """The repo's own CI on the PR head: {passing: n, pending: n, failing: [names]}. A check still running is not a failure; one that failed is."""
     try:
-        r = run(["gh", "pr", "checks", url, "--json", "name,bucket"], capture_output=True, text=True, timeout=60)
+        r = run(["gh", "pr", "checks", url, "--json", "name,bucket,description"], capture_output=True, text=True, timeout=60)
         rows = json.loads(r.stdout or "[]") if r.stdout.strip().startswith("[") else []
     except (OSError, subprocess.SubprocessError, ValueError):
         return {"unknown": True}
+    red = [x for x in rows if x.get("bucket") == "fail"]
     return {"passing": sum(1 for x in rows if x.get("bucket") == "pass"), "pending": sum(1 for x in rows if x.get("bucket") == "pending"),
-            "failing": [x.get("name", "?") for x in rows if x.get("bucket") == "fail"]}
+            "failing": [x.get("name", "?") for x in red if not approval_check(x)],
+            "awaiting_person": [x.get("name", "?") for x in red if approval_check(x)]}
 
 
 def check_clean(pattern: str, wt: str, run=subprocess.run) -> dict:
@@ -2382,12 +2427,17 @@ def _key(a: list) -> str:
         try:
             s = json.loads(f.read_text())
             if current(s) is not None:
-                cands.append((f.stat().st_mtime, f.parent.name))
+                cands.append(f.parent.name)
         except (OSError, ValueError):
             continue
     if not cands:
         raise StepError("no open checklist found: shipwright step start KEY --kind bug")
-    return max(cands)[1]
+    if len(cands) > 1:
+        # the most recently touched one is whichever ticket another agent touched last: with several tickets in flight a keyless command
+        # recorded its evidence on the wrong ticket (2026-11-30, nine tickets in one session)
+        raise StepError("%d checklists are open (%s): name the ticket, e.g. `shipwright step %s ...`; a keyless command acts only when one is open "
+                        "or the folder is a task's worktree" % (len(cands), ", ".join(sorted(cands)), sorted(cands)[0]))
+    return cands[0]
 
 
 def main(a: list, run=subprocess.run) -> int:
@@ -2403,9 +2453,12 @@ def main(a: list, run=subprocess.run) -> int:
             print(show(key, s))
             return 0
         if sub == "verify":
-            if not rest:
-                raise StepError("usage: shipwright step verify \"CLAIM\" --result ... EVIDENCE")
-            key = _key(rest[1:])
+            key = ""
+            if rest and KEY_RE.match(rest[0]):         # `step verify KEY "CLAIM" ...`: the key is not the claim (it was recorded as one, on another ticket)
+                key, rest = rest[0], rest[1:]
+            if not rest or rest[0].startswith("--") or KEY_RE.match(rest[0]):
+                raise StepError("usage: shipwright step verify [KEY] \"CLAIM\" --result ... EVIDENCE (the claim is a sentence, not a ticket key)")
+            key = key or _key(rest[1:])
             s = load(key)
             print(verify(key, s, rest[0], rest[1:], run))
             return 0
@@ -2442,6 +2495,9 @@ def main(a: list, run=subprocess.run) -> int:
             if not rest or not rest[0].isdigit():
                 raise StepError("usage: shipwright step need N --reason TEXT")
             print(need(key, s, int(rest[0]), _val(rest, "--reason")))
+        elif sub == "worktree":
+            path = next((x for x in rest if not x.startswith("--") and not KEY_RE.match(x) and x != _val(rest, "--reason")), "")
+            print(move_worktree(key, s, path, _val(rest, "--reason"), run))
         elif sub == "unblock":
             if not rest or not rest[0].isdigit():
                 raise StepError("usage: shipwright step unblock N --decision TEXT")

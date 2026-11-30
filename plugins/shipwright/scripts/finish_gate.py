@@ -28,12 +28,13 @@ def recent_task(max_age_s: int = 1200, now: float = None, session_id: str = ""):
             snap = json.loads(f.read_text())
         except (OSError, ValueError):
             continue
-        if snap.get("status") != "active" or now - snap.get("updated", 0) > max_age_s or not snap.get("worktree"):
-            continue
-        if session_id and snap.get("sessions") and session_id not in snap["sessions"]:
-            continue   # another session's task (a watcher, a second delivery): never held by it
-        if best is None or snap.get("updated", 0) > best.get("updated", 0):
-            best = snap
+        for one in snap.get("repos") or [snap]:          # a ticket with a task in several repos: each repo's worktree is a candidate
+            if one.get("status") != "active" or now - one.get("updated", 0) > max_age_s or not one.get("worktree"):
+                continue
+            if session_id and one.get("sessions") and session_id not in one["sessions"]:
+                continue   # another session's task (a watcher, a second delivery): never held by it
+            if best is None or one.get("updated", 0) > best.get("updated", 0):
+                best = one
     if best is None:
         return None, None
     try:

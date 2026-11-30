@@ -80,7 +80,7 @@ def test_a_failing_ci_check_on_the_pr_head_keeps_the_pr_item_open():
     e = cl.check_pr("https://github.com/degreed/fe-workspace/pull/1", "", _gh([{"name": "lint", "bucket": "pass"}, {"name": "unit-tests", "bucket": "fail"}]))
     assert not e["ok"] and "unit-tests" in e["why"] and "CI fails" in e["why"]
     e = cl.check_pr("https://github.com/degreed/fe-workspace/pull/1", "", _gh([{"name": "lint", "bucket": "pass"}, {"name": "build", "bucket": "pending"}]))
-    assert e["ok"] and e["ci"] == {"passing": 1, "pending": 1, "failing": []} and "1 pending" in cl._brief(e)
+    assert e["ok"] and e["ci"] == {"passing": 1, "pending": 1, "failing": [], "awaiting_person": []} and "1 pending" in cl._brief(e)
 
 
 def test_the_pr_proof_comes_from_the_checklist_evidence(tmp_path):

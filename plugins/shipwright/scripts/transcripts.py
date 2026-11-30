@@ -19,8 +19,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import home  # noqa: E402
 
 TOKENS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
-SCAN_VERSION = "5"             # change it when scan() reads something new: cached scans of the old shape are read again
+SCAN_VERSION = "6"             # change it when scan() reads something new: cached scans of the old shape are read again
 ACTIVE_GAP_S = 5 * 60          # a gap longer than this between two transcript lines, with no command running, is time nobody was working
+KEY_IN = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,9}-\d{1,7})(?![0-9])")
 SOURCES = ((re.compile(r"Shipwright guard"), "Shipwright guard"), (re.compile(r"Shipwright scope"), "Shipwright scope"),
            (re.compile(r"auto mode classifier|classifier gave no verdict"), "auto-mode classifier"),
            (re.compile(r"doesn't want to proceed|rejected"), "you declined"), (re.compile(r"hook error"), "another hook"),
@@ -83,6 +84,7 @@ def scan(path: Path) -> dict:
     """The transcript as compact records: times, replies (model and tokens, each reply once), errors, tool calls and how long each command ran.
     A line it cannot read is skipped; one bad line never hides the rest."""
     times, replies, api, tool_err, calls, started, spans, prompts = [], {}, [], [], [], {}, [], []
+    brief = None
     try:
         fh = open(path, errors="replace")
     except OSError:
@@ -97,6 +99,8 @@ def scan(path: Path) -> dict:
                 if t:
                     times.append(t)
                 m = d.get("message") if isinstance(d.get("message"), dict) else {}
+                if brief is None and d.get("type") == "user" and m.get("role") == "user":
+                    brief = KEY_IN.findall(_text(m.get("content"))[:4000])               # the tickets its first prompt names: only the keys are kept
                 if t and _is_prompt(d, m):
                     prompts.append(t)                                                # the person spoke: the gap before it was a wait on them
                 if d.get("isApiErrorMessage"):
@@ -128,7 +132,8 @@ def scan(path: Path) -> dict:
                             tool_err.append((t, _source(txt), txt[:90]))
             except Exception:  # noqa: BLE001
                 continue
-    return {"times": times, "replies": list(replies.values()), "api": api, "tool_err": tool_err, "calls": calls, "spans": spans, "prompts": prompts}
+    return {"times": times, "replies": list(replies.values()), "api": api, "tool_err": tool_err, "calls": calls, "spans": spans, "prompts": prompts,
+            "brief_keys": sorted(set(brief or []))}
 
 
 def _is_prompt(d: dict, m: dict) -> bool:
@@ -209,7 +214,29 @@ def _clip_to(intervals: list, lo: float, hi: float) -> list:
     return [(max(a, lo), min(b, hi)) for a, b in intervals if min(b, hi) > max(a, lo)]
 
 
-def stats(session: str, start: float = 0, end: float = 0, price=None, detail: bool = False) -> dict:
+def owners(sub_dir: Path, known, cache: dict) -> dict:
+    """agent file -> the ticket it worked on, for a session that worked several tickets: the one ticket among KNOWN its brief names, else its
+    parent agent's, else "" (shared: it is nobody's alone)."""
+    out, parent = {}, {}
+    for f in sorted(sub_dir.glob("*.jsonl")) if sub_dir else []:
+        try:
+            ks = [k for k in _cached(f, cache).get("brief_keys") or [] if k in known]
+        except OSError:
+            ks = []
+        out[f] = ks[0] if len(ks) == 1 else ("" if ks else None)
+        try:
+            parent[f] = sub_dir / ("agent-%s.jsonl" % (json.loads(f.with_suffix(".meta.json").read_text()).get("parentAgentId") or "-"))
+        except (OSError, ValueError, AttributeError):
+            parent[f] = None
+    for f in out:
+        g, n = f, 0
+        while out.get(g) is None and parent.get(g) and n < 4:
+            g, n = parent[g], n + 1
+        out[f] = out.get(g) or ""
+    return out
+
+
+def stats(session: str, start: float = 0, end: float = 0, price=None, detail: bool = False, key: str = "", known=()) -> dict:
     """Time, models, tokens, cost, errors and activity of a session between start and end (epoch seconds; 0 = open). {} when no transcript.
 
     Time inside a window is split three ways, each second in one: working (a transcript line within ACTIVE_GAP_S of the last, the session's or a
@@ -223,6 +250,12 @@ def stats(session: str, start: float = 0, end: float = 0, price=None, detail: bo
     lo, hi = start or 0, end or float("inf")
     inside = lambda t: lo - 60 <= t <= hi + 60  # noqa: E731
     files = ([main_path] if main_path else []) + (sorted(sub_dir.glob("*.jsonl")) if sub_dir else [])
+    shared = bool(key) and len(set(known)) > 1
+    if shared:
+        # several tickets in one session: a ticket's numbers are its own subagents' (by their brief). The session's own thread worked them
+        # all and is nobody's alone, so it is left out here rather than counted under each (2026-11-30, nine tickets in one session)
+        own = owners(sub_dir, set(known), cache)
+        files = [f for f in files if f != main_path and own.get(f) == key]
     times, work, prompts = [], [], []
     replies, sub_replies = Counter(), Counter()
     tok, sub_tok = defaultdict(lambda: [0, 0, 0, 0]), defaultdict(lambda: [0, 0, 0, 0])
@@ -297,7 +330,7 @@ def stats(session: str, start: float = 0, end: float = 0, price=None, detail: bo
            "replies": dict(replies), "sub_replies": dict(sub_replies), "agents": agents,
            "tokens": {m: dict(zip(TOKENS, u)) for m, u in all_tok.items()}, "usd": usd(all_tok), "usd_agents": usd(sub_tok),
            "usd_by_model": {m: usd({m: u}) for m, u in tok.items()}, "usd_agents_by_model": {m: usd({m: u}) for m, u in sub_tok.items()},
-           "api_errors": dict(api), "tool_errors": dict(tool_err), "calls": dict(calls)}
+           "api_errors": dict(api), "tool_errors": dict(tool_err), "calls": dict(calls), "own_agents_only": shared}
     if detail:
         out["errors"] = sorted(errors)
         for ag in agent_list:
