@@ -693,7 +693,13 @@ def findings_text(rs: list, live: dict = None) -> str:
     if len(rs) > 1:
         parts.append("\n".join(plugin_costs(rs)))
     for r in reversed(rs):
-        parts.append("\n".join(findings(r, task_snapshot(r["key"]), live.get(r["session"]))))
+        lv = live.get(r["session"])
+        try:            # a session that works several tickets is "running now" only for the tickets with actions of their own lately
+            import health
+            lv = health.for_key(lv, r["key"])
+        except Exception:  # noqa: BLE001
+            pass
+        parts.append("\n".join(findings(r, task_snapshot(r["key"]), lv)))
     return "\n\n".join(p for p in parts if p) + "\n"
 
 

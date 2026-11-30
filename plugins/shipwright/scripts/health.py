@@ -180,15 +180,20 @@ def _by_key(d: dict, key: str, what: str, now: float, agent: str) -> None:
 
 
 def for_key(d: dict, key: str, now: float = None) -> dict:
-    """A session's live record as one ticket sees it: its own last action and how long ago, when the session worked several tickets."""
+    """A session's live record as one ticket sees it, when the session worked several tickets: its own last action and how long ago; None when
+    the session is alive but this ticket is not (no action of its own, its subagent's included, within the stall limit, and no background work
+    of its own alive). 0.21.7: eight finished tickets read "running" because they shared one live session."""
     bk = (d or {}).get("by_key") or {}
     if not d or len(bk) < 2 or not key:
         return d
     e = bk.get(key)
     now = now or time.time()
+    mine = [w for w in live_waits(d, now) if w.get("kind") != "person" and str(w.get("work") or "").split(" ")[0] == key]
+    if (not e or now - float(e.get("at") or 0) > stall_min() * 60) and not mine:
+        return None
     out = dict(d)
     if not e:
-        out["detail"] = "%s; nothing recorded for %s in this session" % (d.get("state", "?"), key)
+        out["detail"] = "waiting on its own work: %s" % _list(mine, now)
         return out
     out.update({"last": e["last"], "last_key_at": e["at"]})
     if d.get("state") == "working":
