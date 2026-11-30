@@ -149,6 +149,16 @@ def record(event: dict) -> None:
         sid = str(event.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")
         tool = event.get("tool_name") or ""
         inp = event.get("tool_input") or {}
+        if tool == "SendMessage":
+            # a message to a finished subagent resumes it in the background: the run waits on it again until its SubagentStop (2026-11-30, a
+            # resumed design author was not seen, and the Stop hook held the session on an item the batch plan itself was holding)
+            res = event.get("tool_response")
+            res = res if isinstance(res, dict) else {}
+            aid = str(res.get("resumedAgentId") or "")
+            if aid and sid:
+                import health
+                health.wait(sid, "agent", "resumed", ref=aid, work=where(event)[0])
+            return
         if tool == "Bash" and not STEP_CMD.search(inp.get("command") or ""):
             return
         # the ticket the call names (a `step` command's KEY, a subagent's brief), else the session's latest checklist: with several tickets in

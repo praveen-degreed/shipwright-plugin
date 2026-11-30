@@ -2390,6 +2390,13 @@ def session_hold(session_id: str) -> str:
         if cur is None or cur["status"] == "blocked" or (s.get("cause_only") and cur["id"] >= 9):
             continue
         key = s.get("ticket") or f.parent.name
+        if cur["id"] == 9 and s.get("kind") == "bug":
+            import batch                          # item 9 waits for the batch: the hold names the batch's own next step, never "do item 9"
+            wait = batch.gate(key, s)
+            if wait:
+                return ("Shipwright: %s's item 9 waits for its batch, and the run goes on with the batch's next step, not with item 9.\n%s\n"
+                        "`shipwright batch show %s` says where the batch stands. A question round open with the person lets the session wait; a "
+                        "subagent writing the design or reviewing it is waited for in the foreground or recorded as background work." % (key, wait, key))
         sp = spec(s, cur["id"])
         out = ["Shipwright checklist %s is open at item %d (%s); a run does not end on an open item." % (key, cur["id"], cur["title"]),
                "Never end a turn to wait for a background job or a background agent: in a headless run that ends the run. Run the check in the foreground through "

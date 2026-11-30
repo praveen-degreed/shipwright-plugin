@@ -393,3 +393,21 @@ def test_a_ticket_the_design_does_not_build_is_dropped_with_a_reason_and_builds_
     out = batch.gate("PD-2", cl.load("PD-2"))
     assert "drops PD-2" in out and "--ask invalid" in out
     assert batch.gate("PD-1", cl.load("PD-1")) == ""
+
+
+def test_the_stop_hook_names_the_batch_step_not_item_9(monkeypatch):
+    """With ten tickets waiting for their batch design, the Stop hook said 'do item 9', which the CLI itself refused."""
+    ticket("PD-1", CATALOG, monkeypatch=monkeypatch)
+    ticket("PD-2", CATALOG, monkeypatch=monkeypatch)
+    out = cl.session_hold("sess-1")
+    assert "waits for its batch" in out and "batch plan PD-1 PD-2" in out and "Run the check in the foreground" not in out
+
+
+def test_a_subagent_resumed_by_a_message_is_background_work_of_the_run(monkeypatch, tmp_path):
+    import health
+    import post_task
+    seen = []
+    monkeypatch.setattr(health, "wait", lambda sid, kind, what, **kw: seen.append((sid, kind, kw.get("ref"))))
+    post_task.record({"session_id": "s1", "tool_name": "SendMessage", "tool_input": {"to": "a1", "message": "fix B1"},
+                      "tool_response": {"success": True, "resumedAgentId": "a1"}, "cwd": str(tmp_path)})
+    assert seen == [("s1", "agent", "a1")]
