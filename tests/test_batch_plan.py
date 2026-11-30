@@ -330,3 +330,45 @@ def test_the_source_recheck_says_to_widen_the_design_when_another_ticket_shares_
     with pytest.raises(cl.StepError) as e:
         cl.done("PD-1", cl.load("PD-1"), 9, ["--worktree", str(repo)])
     assert "batch plan PD-1 PD-2" in str(e.value)
+
+
+# ---------------------------------------------------------------- 0.21.8: what the first real batch design showed
+
+def test_a_ticket_sits_in_the_last_item_that_holds_its_fix_places(monkeypatch, tmp_path):
+    """The ten-ticket design put a ticket in W1 while its clone loops were W2's files: W1's PR could not prove it."""
+    ticket("PD-1", CATALOG, monkeypatch=monkeypatch)
+    ticket("PD-2", [CATALOG, "app/maestro/save.py"], monkeypatch=monkeypatch)
+    ticket("PD-3", "app/maestro/clone.py", fix=["app/maestro/clone.py", CATALOG], monkeypatch=monkeypatch)
+    batch.plan(["PD-1", "PD-2", "PD-3"], prs=[])
+    early = json.loads(json.dumps(GOOD))
+    early["items"][0]["tickets"] = ["PD-1", "PD-2", "PD-3"]      # PD-3's clone.py is W2's file, and W1 does not depend on W2
+    early["items"][1]["tickets"], early["items"][1]["owner"] = ["PD-1"], "PD-1"
+    early["items"][0]["tickets"].remove("PD-1")
+    early["items"][0]["owner"] = "PD-2"
+    f, r = design_file(tmp_path, early)
+    with pytest.raises(batch.BatchError) as e:
+        batch.design("PD-1", f, r, "pass")
+    assert "PD-3 is in W1, but its fix places are also in W2" in str(e.value)
+    f, r = design_file(tmp_path, GOOD)                              # PD-3 in W2, which depends on W1 (the catalog): proven there
+    assert "design recorded" in batch.design("PD-1", f, r, "pass")
+
+
+def test_a_file_already_right_on_main_is_unchanged_with_a_reason_not_an_empty_item(monkeypatch, tmp_path):
+    """The ten-ticket design needed a coach-builder item with nothing in it: its fix places were already on main."""
+    ticket("PD-1", CATALOG, monkeypatch=monkeypatch)
+    ticket("PD-2", [CATALOG, "app/maestro/save.py"], fix=[CATALOG, "app/maestro/save.py", "app/gen/clamp.py"], monkeypatch=monkeypatch)
+    batch.plan(["PD-1", "PD-2"], prs=[])
+    doc = {"items": [{"id": "W1", "repo": "degreed-coach-builder", "tickets": ["PD-1", "PD-2"], "files": [CATALOG, "app/maestro/save.py"]}],
+           "pr_strategy": {"degreed-coach-builder": "whole"}, "merge_order": ["W1"]}
+    f, r = design_file(tmp_path, doc)
+    with pytest.raises(batch.BatchError) as e:
+        batch.design("PD-1", f, r, "pass")
+    assert "fix place degreed-coach-builder:app/gen/clamp.py is in no item's files" in str(e.value) and "`unchanged`" in str(e.value)
+    doc["unchanged"] = [{"repo": "degreed-coach-builder", "path": "app/gen/clamp.py", "why": "short"}]
+    f, r = design_file(tmp_path, doc)
+    with pytest.raises(batch.BatchError) as e:
+        batch.design("PD-1", f, r, "pass")
+    assert "needs a reason" in str(e.value)
+    doc["unchanged"][0]["why"] = "already clamped to 100 on origin/main (clamp.py:21), nothing to change"
+    f, r = design_file(tmp_path, doc)
+    assert "design recorded" in batch.design("PD-1", f, r, "pass")
