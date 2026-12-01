@@ -611,7 +611,13 @@ def ask_open(bid: str) -> str:
         f = journey._bfile(k)
         kb = journey._read(f)
         if kb.get("status") == "closed":
-            continue
+            if (kb.get("closed_at") or 0) < (b.get("at") or 0):
+                # closed before this batch was planned (an earlier per-ticket run): asked again in the one round, its answers shown as defaults
+                journey.reopen_round(k, "batch %s planned after this round closed" % bid)
+                kb = journey._read(f)
+            else:
+                raise BatchError("%s's own question round was closed after batch %s was planned, outside the one round: the batch's questions "
+                                 "cannot reach it. Its answers stand; reopen nothing by hand: report it" % (k, bid))
         have = {(q.get("source"), q.get("ref")) for q in kb.get("questions") or []}
         for q in b.get("questions") or []:
             if k in q["tickets"] and ("batch", q["n"]) not in have:

@@ -257,6 +257,13 @@ def start(key: str, kind: str = "", force: bool = False, cause_only: bool = Fals
         keep = task_dir(key) / ("checklist.%s.%s.json" % (old.get("kind", "old"), time.strftime("%Y%m%d%H%M%S")))
         state_path(key).rename(keep)        # kept, never deleted: its evidence may close items of the new one
         journal(key, "[checklist] the earlier %s checklist was kept as %s" % (old.get("kind", ""), keep.name))
+        try:
+            import journey
+            n = journey.reopen_round(key, "checklist restarted (the earlier %s one kept as %s)" % (old.get("kind", ""), keep.name))
+            if n:
+                journal(key, "[checklist] the earlier question round was reopened: its %d answer(s) are now defaults for the person to confirm" % n)
+        except ValueError:
+            pass
     tpl = template(kind)
     s = {"ticket": key, "kind": kind, "started": _today(), "started_ts": time.time(), "items": [
         {"id": it["id"], "title": it["title"], "status": "open", "evidence": []} for it in tpl["items"]], "verifications": [],
