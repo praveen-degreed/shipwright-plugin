@@ -59,6 +59,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -954,6 +955,74 @@ def gather(a: list, s: dict, sections=(), run=subprocess.run) -> list:
     return out
 
 
+SERVED_WORDS = {"true", "false", "null", "none", "undefined"}
+
+
+def check_consumed(key: str, s: dict, a: list, timeout: int, run=subprocess.run) -> dict:
+    """Item 11 for a batch item that consumes what another item serves: item 3's loop sets up the input the way main serves it, so it can stay
+    red on a correct consumer until the producer is deployed. The CLI makes a copy of that loop's script with one stated substitution that adds
+    what the producer serves, and runs three things: the unchanged loop on the fix (red: why this is needed), the copy on the fix (green) and
+    the copy on main (red: the served value alone does not fix it, the consumer's change does)."""
+    import batch
+    pid, old, new, env_name = _val(a, "--consumes"), _val(a, "--edit"), _val(a, "--with"), _val(a, "--source-env")
+    if not (pid and old and new and env_name):
+        raise StepError("--consumes ITEM goes with --edit TEXT --with TEXT (the one substitution in item 3's script that adds what ITEM serves) and "
+                        "--source-env NAME (the variable that script reads to take its sources from a checkout; without it, it reads main)")
+    wt = worktree(s)
+    e = {"kind": "run", "consumes": pid, "expect": "pass", "cwd": wt, "ok": False, "cmd": "", "edit": [old, new]}
+    d = (batch.batch_of(key) or {}).get("design") or {}
+    mine = (d.get("ticket_item") or {}).get(key)
+    if not mine or pid not in (d.get("depends_on") or {}).get(mine, []):
+        e["why"] = "only a batch item's own dependency can be consumed: %s's item %s does not depend on %s" % (key, mine or "(none)", pid)
+        return e
+    owner = d["owner"][pid]
+    if not batch._built(owner):
+        e["why"] = "%s (%s) is not built yet: its item 13 is open" % (pid, owner)
+        return e
+    pwt = worktree(load(owner))
+    base = run(["git", "-C", pwt, "merge-base", "origin/main", "HEAD"], capture_output=True, text=True).stdout.strip()
+    diff = run(["git", "-C", pwt, "diff", base, "HEAD"], capture_output=True, text=True).stdout if base else ""
+    added = "\n".join(l[1:] for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++")).lower()
+    words = [w for w in re.findall(r"[A-Za-z_]\w+", new) if w not in re.findall(r"[A-Za-z_]\w+", old) and w.lower() not in SERVED_WORDS]
+    missing = [w for w in words if w.lower() not in added]
+    if not words or missing:
+        e["why"] = ("the substitution may add only what %s serves: %s" % (pid, "%s is not in the lines %s adds" % (", ".join(missing), owner)
+                                                                         if missing else "it adds no name %s's change introduces" % owner))
+        return e
+    reds = [r for r in item(s, 3)["evidence"] if r["kind"] == "run" and r.get("ok") and r.get("expect") == "fail" and not r.get("replay")]
+    if not reds:
+        e["why"] = "item 3 has no red run to take the loop from"
+        return e
+    red = reds[-1]
+    scripts = [(t, Path(os.path.expanduser(t))) for t in red.get("files") or {}]
+    scripts = [(t, f if f.is_absolute() else Path(red["cwd"]) / f) for t, f in scripts]
+    hit = [(t, f) for t, f in scripts if f.is_file() and f.read_text().count(old) == 1]
+    if len(hit) != 1:
+        e["why"] = "--edit TEXT must appear exactly once in one script item 3's loop names (%s)" % (", ".join(t for t, _ in scripts) or "it names none")
+        return e
+    tok, f = hit[0]
+    if hashlib.sha256(f.read_bytes()).hexdigest() != red["files"][tok]:
+        e["why"] = "%s changed since it went red in item 3" % tok
+        return e
+    copy = f.with_name(f.stem + ".served" + f.suffix)
+    copy.write_text(f.read_text().replace(old, new))
+    on_fix = "%s=%s " % (env_name, shlex.quote(wt))
+    variant = red["cmd"].replace(tok, str(copy))
+    sym = red.get("symptom", "")
+    runs = (("the unchanged loop on the fix", on_fix + red["cmd"], "fail"), ("the served-value loop on the fix", on_fix + variant, "pass"),
+            ("the served-value loop on main", "env -u %s %s" % (env_name, variant), "fail"))
+    got = []
+    for label, cmd, expect in runs:
+        r = check_run(cmd, expect, red["cwd"], timeout, run, "", sym if expect == "fail" else "")
+        got.append({"label": label, "cmd": cmd, "expect": expect, "exit": r.get("exit"), "ok": r["ok"]})
+        if not r["ok"]:
+            e.update({"cmd": cmd, "runs3": got, "why": "%s did not %s: %s" % (label, expect, r.get("why", ""))})
+            return e
+    e.update({"ok": True, "cmd": on_fix + variant, "runs3": got, "fingerprint": fingerprint(wt, run), "files": named_files(variant, red["cwd"]),
+              "tail": "needs %s deployed: item 3's loop stays red on the fix alone, passes with what %s serves, and stays red on main" % (pid, pid)})
+    return e
+
+
 REPLAY_RUNS = 10          # trials per replay; a model's behaviour is a rate, not one answer
 RED_RATE = 0.3            # main shows the bug in at least this share of trials
 GREEN_RATE = 0.2          # the fix shows it in at most this share, and in at most half of main's share
@@ -1198,6 +1267,10 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
                         "--datadog \"query=...; env=...; window=...; count=N\" | --datadog-none TEXT --docs REPO:PATH | --docs-none TEXT` "
                         "(after `shipwright step probe`): nothing is discovered after the build starts")
     new = gather(a, s, sp.get("sections", ()), run)
+    if "--consumes" in a:
+        if n != 11:
+            raise StepError("--consumes belongs to item 11")
+        new.append(check_consumed(key, s, a, int(_val(a, "--timeout", RUN_TIMEOUT)), run))
     if not new:
         raise StepError("no evidence given; item %d closes with: %s" % (n, ", ".join(sp["need"])))
     allowed = {alt.partition(":")[0] for r in sp["need"] for alt in r.split("|")}
@@ -1257,7 +1330,7 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
     reds = [r for x in srcs for r in item(s, x)["evidence"] if r["kind"] == "run" and r.get("ok") and r.get("expect") == "fail"]
     if reds:                                      # item 11: the fix is proven by the very test (item 10) and loop (item 3) that went red, not by any passing command
         for e in new:
-            if e["kind"] == "run" and e.get("ok") and e.get("expect") == "pass" and not any(repeats(e, r) for r in reds):
+            if e["kind"] == "run" and e.get("ok") and e.get("expect") == "pass" and not e.get("consumes") and not any(repeats(e, r) for r in reds):
                 e["ok"], e["why"] = False, ("not a command that went red in item %s: run %s unchanged (only --cwd may differ), with every script and test "
                                             "file it names unchanged (a test copied into the worktree as it is); a renamed test, a new filter or an edited "
                                             "file proves a different loop" % (" or ".join(map(str, srcs)), " / ".join(" ".join(r["cmd"].split())[:120] for r in reds[:2])))
