@@ -236,6 +236,30 @@ def _render(b: dict) -> str:
     return "\n".join(lines)
 
 
+def reopen_round(key: str, why: str) -> int:
+    """A closed round from earlier work on KEY (a restarted checklist, a batch planned after it) is asked again, not inherited: each answer
+    becomes the question's default ("earlier answer: ..."), so the person confirms or changes it in the new round. Returns how many reopened."""
+    f = _bfile(key)
+    b = _read(f)
+    if b.get("status") != "closed":
+        return 0
+    n = 0
+    for q in b.get("questions") or []:
+        if q.get("status") in ("answered", "default"):
+            was = q.get("answer") if q.get("status") == "answered" else q.get("default")
+            q["earlier"] = {"status": q["status"], "answer": was or "", "closed_at": b.get("closed_at")}
+            q["default"] = "earlier answer: %s" % (was or "-")
+            q["status"] = "open"
+            q.pop("answer", None)
+            n += 1
+    b.setdefault("reopened", []).append({"at": int(time.time()), "why": why, "closed_at": b.get("closed_at")})
+    b["status"] = "reopened"
+    b.pop("closed_at", None)
+    _write(f, b)
+    _emit("batch_reopened", key=key, questions=n, why=why)
+    return n
+
+
 def ask_open(key: str, from_batch: bool = False) -> str:
     f = _bfile(key)
     if not from_batch:
@@ -290,6 +314,9 @@ def ask_close(key: str) -> str:
     b = _read(f)
     if b.get("status") == "closed":
         return "%s: the batch is already closed" % key
+    if b.get("status") == "reopened":
+        raise ValueError("%s's earlier round was reopened (%s): ask it again first, `shipwright ask open %s`; each earlier answer is the default "
+                         "the person confirms or changes" % (key, (b.get("reopened") or [{}])[-1].get("why", ""), key))
     if b.get("status") != "open":
         if sources(key):
             raise ValueError("%s has open questions and they were not asked: `shipwright ask open %s` first" % (key, key))

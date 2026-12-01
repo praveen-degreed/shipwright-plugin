@@ -411,3 +411,43 @@ def test_a_subagent_resumed_by_a_message_is_background_work_of_the_run(monkeypat
     post_task.record({"session_id": "s1", "tool_name": "SendMessage", "tool_input": {"to": "a1", "message": "fix B1"},
                       "tool_response": {"success": True, "resumedAgentId": "a1"}, "cwd": str(tmp_path)})
     assert seen == [("s1", "agent", "a1")]
+
+
+# ---------------------------------------------------------------- 0.21.9: a restart asks again, it does not inherit
+
+def test_a_restarted_checklist_reopens_its_earlier_round_with_each_answer_as_the_default(monkeypatch, quiet):
+    ticket("PD-1", CATALOG, questions=["Truncate or refuse?"], monkeypatch=monkeypatch)
+    journey.ask_open("PD-1")
+    journey.ask_answer("PD-1", 1, "Refuse with 400")
+    journey.ask_close("PD-1")
+    assert journey.batch_closed("PD-1")
+    cl.start("PD-1", "bug", force=True, reopen=True)    # "start fresh"
+    kb = journey.load_batch("PD-1")
+    assert kb["status"] == "reopened" and not journey.batch_closed("PD-1")
+    q = kb["questions"][0]
+    assert q["status"] == "open" and q["default"] == "earlier answer: Refuse with 400" and q["earlier"]["answer"] == "Refuse with 400"
+    with pytest.raises(ValueError) as e:
+        journey.ask_close("PD-1")                       # asked again first, never closed on the old answers
+    assert "ask open" in str(e.value)
+
+
+def test_the_batch_round_reaches_tickets_whose_own_round_closed_before_the_batch(monkeypatch, tmp_path, quiet):
+    import time as _t
+    for k, src in (("PD-1", CATALOG), ("PD-2", [CATALOG, "app/maestro/save.py"])):
+        ticket(k, src, monkeypatch=monkeypatch)
+        journey._write(journey._bfile(k), {"key": k, "status": "closed", "closed_at": int(_t.time()) - 100, "questions": [
+            {"source": "digest", "ref": 1, "n": 1, "class": "product", "question": "One PR per ticket?", "default": "yes",
+             "status": "answered", "answer": "One PR per ticket, stacked"}]})
+    ticket("PD-3", "app/maestro/clone.py", fix=["app/maestro/clone.py"], monkeypatch=monkeypatch)
+    batch.plan(["PD-1", "PD-2", "PD-3"], prs=[])
+    doc = json.loads(json.dumps(GOOD))
+    doc["items"][1]["depends_on"] = []
+    f, r = design_file(tmp_path, doc)
+    batch.design("PD-1", f, r, "pass")
+    batch.question("PD-1", "merge", "Two stacked PRs W1 -> W2?", "yes", "design pr_strategy", [])
+    batch.ask_open("PD-1")
+    rnd = batch.load("PD-1")["round"]["questions"]
+    pack = next(q for q in rnd if q["question"].startswith("Two stacked"))
+    assert sorted(a[0] for a in pack["applies"]) == ["PD-1", "PD-2", "PD-3"]          # not dropped for the closed tickets
+    old = next(q for q in rnd if q["question"].startswith("One PR per ticket"))
+    assert old["status"] == "open" and old["default"] == "earlier answer: One PR per ticket, stacked"   # confirmed again, not inherited
