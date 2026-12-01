@@ -7,7 +7,7 @@
     {
       "name": "shipwright",
       "description": "Take a ticket to a reviewed draft PR with enforced gates, independent review and evidence. Layers on each repo's own skills and reviewers.",
-      "version": "0.21.10",
+      "version": "0.21.11",
       "source": "./plugins/shipwright",
       "category": "development"
     }

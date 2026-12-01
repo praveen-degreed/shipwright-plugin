@@ -969,7 +969,7 @@ def check_consumed(key: str, s: dict, a: list, timeout: int, run=subprocess.run)
         raise StepError("--consumes ITEM goes with --edit TEXT --with TEXT (the one substitution in item 3's script that adds what ITEM serves) and "
                         "--source-env NAME (the variable that script reads to take its sources from a checkout; without it, it reads main)")
     wt = worktree(s)
-    e = {"kind": "run", "consumes": pid, "expect": "pass", "cwd": wt, "ok": False, "cmd": "", "edit": [old, new]}
+    e = {"kind": "run", "consumes": pid, "expect": "pass", "cwd": wt, "ok": False, "cmd": "--consumes %s" % pid, "exit": None, "edit": [old, new]}
     d = (batch.batch_of(key) or {}).get("design") or {}
     mine = (d.get("ticket_item") or {}).get(key)
     if not mine or pid not in (d.get("depends_on") or {}).get(mine, []):
@@ -1012,13 +1012,22 @@ def check_consumed(key: str, s: dict, a: list, timeout: int, run=subprocess.run)
     runs = (("the unchanged loop on the fix", on_fix + red["cmd"], "fail"), ("the served-value loop on the fix", on_fix + variant, "pass"),
             ("the served-value loop on main", "env -u %s %s" % (env_name, variant), "fail"))
     got = []
-    for label, cmd, expect in runs:
-        r = check_run(cmd, expect, red["cwd"], timeout, run, "", sym if expect == "fail" else "")
-        got.append({"label": label, "cmd": cmd, "expect": expect, "exit": r.get("exit"), "ok": r["ok"]})
-        if not r["ok"]:
-            e.update({"cmd": cmd, "runs3": got, "why": "%s did not %s: %s" % (label, expect, r.get("why", ""))})
+    for i, (label, cmd, expect) in enumerate(runs):
+        # The first run only has to fail: part of the symptom may already be gone on the fix (a counter fixed while the limit the loop feeds still
+        # fails), so item 3's words need not appear; it must still have run. The copy on main keeps item 3's symptom: the bug is still there.
+        if i == 0:
+            r = check_run(cmd, "pass", red["cwd"], timeout, run, "", "")
+            miss = DID_NOT_RUN.search(r.get("tail") or "")
+            ok = r.get("exit") != 0 and r.get("exit") not in NOT_A_RED and not miss
+            why = "exit %s%s" % (r.get("exit"), ", the output says it did not run" if miss else "")
+        else:
+            r = check_run(cmd, expect, red["cwd"], timeout, run, "", sym if expect == "fail" else "")
+            ok, why = r["ok"], r.get("why", "")
+        got.append({"label": label, "cmd": cmd, "expect": expect, "exit": r.get("exit"), "ok": ok})
+        if not ok:
+            e.update({"cmd": cmd, "exit": r.get("exit"), "runs3": got, "why": "%s did not %s: %s" % (label, expect, why)})
             return e
-    e.update({"ok": True, "cmd": on_fix + variant, "runs3": got, "fingerprint": fingerprint(wt, run), "files": named_files(variant, red["cwd"]),
+    e.update({"ok": True, "exit": 0, "cmd": on_fix + variant, "runs3": got, "fingerprint": fingerprint(wt, run), "files": named_files(variant, red["cwd"]),
               "tail": "needs %s deployed: item 3's loop stays red on the fix alone, passes with what %s serves, and stays red on main" % (pid, pid)})
     return e
 

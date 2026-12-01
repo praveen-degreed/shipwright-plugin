@@ -73,6 +73,20 @@ def test_the_loop_with_what_the_producer_serves_proves_the_consumer(case):
     assert [r["expect"] for r in e["runs3"]] == ["fail", "pass", "fail"]
 
 
+def test_part_of_the_symptom_already_gone_on_the_fix_still_counts_as_red(case, tmp_path):
+    loop = Path(case["items"][0]["evidence"][0]["cmd"].split()[1])
+    text = loop.read_text().replace('print("BUG: counted twice")', 'print("BUG: counted twice" if "SRC" not in os.environ else "BUG: still flagged")')
+    loop.write_text(text)
+    case["items"][0]["evidence"][0]["files"] = {str(loop): hashlib.sha256(loop.read_bytes()).hexdigest()}
+    e = cl.check_consumed("PD-2", case, _args(), 60)
+    assert e["ok"], e.get("why")
+
+
+def test_a_rejected_check_can_be_journalled(case):
+    e = cl.check_consumed("PD-2", case, _args(pid="W3"), 60)
+    assert not e["ok"] and cl._brief(e)
+
+
 def test_a_substitution_may_add_only_what_the_producer_serves(case):
     e = cl.check_consumed("PD-2", case, _args('limit = {"max": 200}'), 60)
     assert not e["ok"] and "adds no name" in e["why"]
