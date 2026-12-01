@@ -10,10 +10,13 @@
         one design for every group that overlaps, reviewed once by the plan-reviewer:
         {"items": [{"id": "W1", "repo": R, "title": T, "tickets": [KEY...], "owner": KEY, "files": [PATH...], "depends_on": [ID...]}],
          "pr_strategy": {R: "stacked"|"whole"}, "merge_order": [ID...],
-         "reopen": [{"pr": URL, "ticket": KEY, "item": ID}], "keep_prs": [{"pr": URL, "why": TEXT}]}
-        checked: every ticket of an overlapping group is in exactly one item; each shared file and each fix place is in exactly one item's
-        files (the file-overlap check before the first build); the merge order holds every item once, after what it depends on; every repo
-        has a strategy; every open PR found on the group's tickets or files is reopened as work on that PR or kept with a reason.
+         "reopen": [{"pr": URL, "ticket": KEY, "item": ID}], "keep_prs": [{"pr": URL, "why": TEXT}],
+         "unchanged": [{"repo": R, "path": PATH, "why": TEXT}], "dropped": [{"ticket": KEY, "why": TEXT}]}
+        checked: every ticket of an overlapping group is in exactly one item (or in `dropped` with a reason: not valid, closed as designed,
+        already fixed on main; its checklist then ends with `step block 9 --ask invalid`), and that item is (or depends on) every item holding one of
+        its fix places, so the item can prove it; each shared file and each fix place is in exactly one item's files, or in `unchanged`
+        with a reason (already right on main, or left as it is on purpose): the file-overlap check before the first build; the merge
+        order holds every item once, after what it depends on; every repo has a strategy; every open PR found on the group's tickets or files is reopened as work on that PR or kept with a reason.
     shipwright batch question ID --class C --question Q --default D --evidence E [--tickets K1,K2]
         a packaging question (how the work lands: which PRs, stacked or whole, which open PR is reworked); only after the design
     shipwright batch ask open|show ID               ONE question round for the whole batch: every ticket's questions, merged
@@ -419,7 +422,20 @@ def check_design(b: dict, doc: dict) -> tuple:
     for i, ts in tickets_of.items():
         for t in ts:
             where.setdefault(t, []).append(i)
+    dropped = {}
+    for x in doc.get("dropped") or []:
+        k = str((x or {}).get("ticket") or "") if isinstance(x, dict) else ""
+        if k not in b["keys"]:
+            errs.append("dropped %r is not a ticket of batch %s" % (k, b["id"]))
+            continue
+        if len(" ".join(str(x.get("why") or "").split())) < 20:
+            errs.append("dropped %s needs a reason (`why`: the ticket is not valid, closed as designed, or already fixed on main)" % k)
+        if k in where:
+            errs.append("%s is both dropped and in item %s" % (k, ", ".join(where[k])))
+        dropped[k] = x
     for t in need:
+        if t in dropped:
+            continue
         if t not in where:
             errs.append("%s overlaps with the others and is in no item: every ticket of the group is fixed by exactly one item" % t)
         elif len(where[t]) > 1:
@@ -431,17 +447,55 @@ def check_design(b: dict, doc: dict) -> tuple:
     for f, its in sorted(files.items()):
         if len(its) > 1:
             errs.append("%s:%s is in items %s: a shared file is assigned to exactly one item, or two builders write it" % (f[0], f[1], ", ".join(its)))
-    assigned = {f[1] for f in files} | {"%s|%s" % f for f in files}
+    unchanged = {}
+    for x in doc.get("unchanged") or []:
+        if not isinstance(x, dict) or not x.get("path"):
+            errs.append("each `unchanged` entry is {repo, path, why}")
+            continue
+        f = (str(x.get("repo") or ""), _norm(x["path"]))
+        if len(" ".join(str(x.get("why") or "").split())) < 20:
+            errs.append("unchanged %s:%s needs a reason (`why`, a sentence: already on main, or why it is left as it is)" % (f[0] or "?", f[1]))
+        if f in files:
+            errs.append("%s:%s is both unchanged and in item %s" % (f[0] or "?", f[1], ", ".join(files[f])))
+        unchanged[f] = x
+
+    def item_of(f):
+        """The item a file belongs to, "-" when it is left unchanged with a reason, "" when nobody has it."""
+        hits = [its[0] for (r, pth), its in files.items() if pth == f[1] and (not f[0] or not r or r == f[0])]
+        if hits:
+            return hits[0]
+        return "-" if any(pth == f[1] and (not f[0] or not r or r == f[0]) for r, pth in unchanged) else ""
+
+    how = ("put it in one item's files, or in `unchanged` ({repo, path, why}) when it is already right on main or is left as it is on purpose")
     for g in b.get("groups") or []:
         if not g["overlap"]:
             continue
         for f in g["shared"]:
-            if "%s|%s" % tuple(f) not in assigned and not (not f[0] and f[1] in assigned):
-                errs.append("shared file %s:%s is in no item's files" % (f[0] or "?", f[1]))
+            if not item_of(f):
+                errs.append("shared file %s:%s is in no item's files: %s" % (f[0] or "?", f[1], how))
         for k in g["keys"]:
             for f in (b["tickets"].get(k) or {}).get("places", {}).get("fix_place") or []:
-                if "%s|%s" % tuple(f) not in assigned and not (not f[0] and f[1] in assigned):
-                    errs.append("%s's fix place %s:%s is in no item's files" % (k, f[0] or "?", f[1]))
+                if not item_of(f):
+                    errs.append("%s's fix place %s:%s is in no item's files: %s" % (k, f[0] or "?", f[1], how))
+
+    def upstream(i, seen=None):
+        seen = set() if seen is None else seen
+        for d in deps.get(i) or []:
+            if d not in seen:
+                seen.add(d)
+                upstream(d, seen)
+        return seen
+
+    for t, its in where.items():                  # a ticket is proven by its item only when every item holding its fix places is that item or under it
+        if len(its) != 1:
+            continue
+        mine, under = its[0], upstream(its[0])
+        late = sorted({j for f in (b["tickets"].get(t) or {}).get("places", {}).get("fix_place") or []
+                       for j in [item_of(f)] if j not in ("", "-", mine) and j not in under})
+        if late:
+            errs.append("%s is in %s, but its fix places are also in %s, which %s does not depend on: its item cannot prove it. Put %s in the "
+                        "last item (in merge order) that holds its fix places and let that item depend on the others" % (
+                            t, mine, ", ".join(late), mine, t))
     strat = doc.get("pr_strategy") or {}
     for r in sorted(set(repo_of.values())):
         if r and strat.get(r) not in STRATEGIES:
@@ -472,7 +526,8 @@ def check_design(b: dict, doc: dict) -> tuple:
                     errs.append("open PR %s is on these tickets or files: reopen it as work on that PR (`reopen`: {pr, ticket, item}) or keep it "
                                 "with a reason (`keep_prs`: {pr, why})" % u)
     design = {"items": items, "tickets": tickets_of, "owner": owner, "repo": repo_of, "depends_on": deps, "pr_strategy": strat,
-              "merge_order": order, "reopen": list(reopen.values()), "keep_prs": list(keep.values()),
+              "merge_order": order, "reopen": list(reopen.values()), "keep_prs": list(keep.values()), "unchanged": list(unchanged.values()),
+              "dropped": list(dropped.values()),
               "ticket_item": {t: its[0] for t, its in where.items() if len(its) == 1}}
     return errs, design
 
@@ -696,6 +751,11 @@ def gate(key: str, s: dict, worktree: bool = False, base_ref: str = "", repo: st
     if not g.get("overlap"):
         return ""
     d = b.get("design") or {}
+    drop = next((x for x in d.get("dropped") or [] if x.get("ticket") == key), None)
+    if drop:
+        return ("batch %s's design drops %s (%s): nothing is built for it. Record its valid answer as \"not valid: ...\" with the reason and its cite (`shipwright step facts %s ... "
+                "--answers FILE`), then end its checklist with `shipwright step block 9 %s --ask invalid --reason TEXT`; or record the design again "
+                "with it in an item" % (b["id"], key, drop.get("why", ""), key, key))
     it = (d.get("ticket_item") or {}).get(key)
     if not it:
         return "batch %s's design has no item for %s: record the design again with it in one item (`shipwright batch design %s ...`)" % (b["id"], key, b["id"])
