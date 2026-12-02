@@ -1,8 +1,9 @@
 """The browser for verification: Playwright's `playwright-cli`, the same tool fe-workspace's browser-session and the QA plugins use. Stdlib only.
 
 Sign-in: a person signs in once, as the staging TEST user, in a visible window that uses a persistent profile (`shipwright browser login --host URL`, then
-`--done`). Later runs reuse that profile headless; the plugin types nothing and stores no password. When the site expires the session, the check says
-SIGNED OUT and a person signs in again. Profiles live in $SHIPWRIGHT_HOME/browser/profiles/<session>, private to the user. Snapshots and screenshots the
+`--done`). Later runs reuse that profile headless. The plugin stores no password. The one way it types one is a file the PERSON made for a TEST user,
+$SHIPWRIGHT_HOME/browser.env (private to the user, never in a repo, never written, printed or logged by the plugin): see `creds()`. When the site expires
+the session and that file has an entry for the host, the check signs in again by itself; without one it says SIGNED OUT and a person signs in again. Profiles live in $SHIPWRIGHT_HOME/browser/profiles/<session>, private to the user. Snapshots and screenshots the
 CLI writes land in $SHIPWRIGHT_HOME/browser/work, never in a repo.
 
     pw(session, args)         run `playwright-cli -s=<session> ARGS` with the session's profile and config
@@ -19,6 +20,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 from common import home
 
@@ -26,7 +28,9 @@ CLI = "playwright-cli"
 SETUP = ("one-time sign-in by a person, as the staging TEST user (the password goes into the browser window, never to the plugin):\n"
          "  shipwright browser login --host %(url)s     (a visible window opens; sign in there)\n"
          "  shipwright browser login --done --host %(url)s\n"
-         "after that every run uses the saved profile, until the site expires the session")
+         "after that every run uses the saved profile, until the site expires the session.\n"
+         "or, so nobody is asked again: make %(file)s yourself (chmod 600) with a TEST user per host, and the plugin signs in by itself:\n"
+         "  STAGING_DEGREED_COM_USER=...   STAGING_DEGREED_COM_PASSWORD=...   (localhost, any port: LOCALHOST_USER / LOCALHOST_PASSWORD)")
 
 
 def base_dir() -> Path:
@@ -123,7 +127,119 @@ def current_url(session: str, run=subprocess.run) -> str:
     return out[-1].strip().strip('"') if out else ""
 
 
-def check_one(url: str, session: str, run=subprocess.run, live: bool = False) -> tuple:
+def creds_path() -> Path:
+    return home() / "browser.env"
+
+
+def _cred_key(url: str) -> str:
+    """STAGING_DEGREED_COM for https://staging.degreed.com; LOCALHOST for localhost on any port (cookies differ per port, the test user does not)."""
+    host = (urlparse(url).hostname or "").lower()
+    return "LOCALHOST" if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost") else re.sub(r"[^A-Za-z0-9]+", "_", host).strip("_").upper()
+
+
+TEST_LABELS = ("staging", "dev", "test", "qa", "sandbox", "preview")
+
+
+def cred_host_ok(url: str) -> bool:
+    """The only hosts the plugin ever types a password on: localhost and a named test host (never production)."""
+    host = (urlparse(url).hostname or "").lower()
+    if not host or "production" in url.lower():
+        return False
+    if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost"):
+        return True
+    return any(l in TEST_LABELS for l in host.split("."))
+
+
+def creds(url: str) -> tuple:
+    """(user, password, why): the TEST user the person put in browser.env for this host. `why` says what is wrong when there is none. The file must be
+    private to the user (no group or other access): a loose file is refused, not read. The values are returned to autologin only and never printed."""
+    f = creds_path()
+    if not cred_host_ok(url):
+        return "", "", "no stored sign-in for %s: the plugin signs in by itself only on localhost and a named test host (staging, dev, test, qa, sandbox, preview)" % url
+    if not f.is_file():
+        return "", "", "no %s" % f
+    try:
+        if f.stat().st_mode & 0o077:
+            return "", "", "%s is readable by others: run `chmod 600 %s`; it was not read" % (f, f)
+        text = f.read_text()
+    except OSError as e:
+        return "", "", "could not read %s (%s)" % (f, type(e).__name__)
+    vals = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            vals[k.strip().removeprefix("export ").strip()] = v.strip().strip("\"'")
+    key = _cred_key(url)
+    user, pw_ = vals.get(key + "_USER", ""), vals.get(key + "_PASSWORD", "")
+    if not (user and pw_):
+        return "", "", "%s has no %s_USER and %s_PASSWORD" % (f, key, key)
+    return user, pw_, ""
+
+
+def _textboxes(snapshot: str) -> list:
+    """[(name, ref)] of the text boxes in a Playwright snapshot."""
+    return [(m.group(1) or "", m.group(2)) for m in re.finditer(r'textbox(?: "([^"]*)")?(?: \[active\])? \[ref=(e\d+)\]', snapshot)]
+
+
+def _button(snapshot: str, word: str) -> str:
+    m = re.search(r'button "%s[^"]*"(?: \[[a-z]+\])* \[ref=(e\d+)\]' % re.escape(word), snapshot, re.I)
+    return m.group(1) if m else ""
+
+
+def _settle(session: str, run, seconds: int = 5):
+    pw(session, ["eval", "() => new Promise(r => setTimeout(r, %d))" % (seconds * 1000)], run, timeout=seconds + 30)
+
+
+def _snap(session: str, run) -> str:
+    return (pw(session, ["snapshot"], run, timeout=60).stdout or "")
+
+
+def autologin(url: str, session: str, run=subprocess.run) -> tuple:
+    """(ok, text): sign in as the TEST user of browser.env on the host's own login page (user name, Continue, password, Enter), save the session and lock
+    the profile. The password goes only into that form: it is not printed, not put in the text returned, not logged. Never production."""
+    user, password, why = creds(url)
+    if not user:
+        return False, why
+    _DEADLINE.append(time.time() + budget_s())
+    try:
+        r = open_session(session, url + "/account/login", run)
+        if _failed(r):
+            return False, _failed(r)
+        _settle(session, run)
+        boxes = _textboxes(_snap(session, run))
+        field = next((ref for name, ref in boxes if re.search(r"email|user", name, re.I)), boxes[0][1] if boxes else "")
+        if not field:
+            return False, "the login page of %s shows no user name field: sign in by hand (`shipwright browser login --host %s`)" % (url, url)
+        pw(session, ["fill", field, user], run, timeout=30)
+        snap = _snap(session, run)
+        nxt = _button(snap, "Continue") or _button(snap, "Next") or _button(snap, "Sign in")
+        pw(session, ["click", nxt] if nxt else ["press", "Enter"], run, timeout=30)
+        _settle(session, run)
+        boxes = _textboxes(_snap(session, run))
+        pwd = next((ref for name, ref in boxes if re.search(r"password", name, re.I)), "")
+        if not pwd:
+            return False, "the sign-in of %s did not reach a password field (single sign-on or another step): sign in by hand (`shipwright browser login --host %s`)" % (url, url)
+        pw(session, ["fill", pwd, password], run, timeout=30)
+        pw(session, ["press", "Enter"], run, timeout=30)
+        _settle(session, run, 6)
+        landed = current_url(session, run)
+        if not landed or "/account/login" in landed or landed.startswith(("chrome-error:", "about:")):
+            pw(session, ["close"], run, timeout=60)
+            return False, "the stored TEST user did not sign in on %s (landed on %s): check browser.env; nothing was changed" % (url, landed or "nothing")
+        pw(session, ["state-save", str(state_file(session))], run, timeout=30)
+        pw(session, ["close"], run, timeout=60)
+        lock(session)
+        return True, "signed in on %s as the TEST user of browser.env (session %s)" % (url, session)
+    except subprocess.TimeoutExpired:
+        return False, "ENV: the automatic sign-in on %s did not finish in time" % url
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, "ENV: could not run %s (%s)" % (CLI, type(e).__name__)
+    finally:
+        _DEADLINE.pop()
+
+
+def check_one(url: str, session: str, run=subprocess.run, live: bool = False, auto: bool = True) -> tuple:
     """(signed_in, text) for one origin: open /me and see where it lands; only a /account/login URL means signed out. Never signs in, never types.
     `live`: look in the browser that is already open (the window the person signed in to) instead of opening a fresh one."""
     _DEADLINE.append(time.time() + budget_s())
@@ -150,8 +266,13 @@ def check_one(url: str, session: str, run=subprocess.run, live: bool = False) ->
         return False, ("ENV: UNREACHABLE: %s did not load (the browser showed its own error page). Start the app on that origin first (a dev server or the local stack), "
                        "then check again. Not a stop: record the browser criteria unverified and go on." % url)
     if "/account/login" in landed:
-        return False, ("ENV: SIGNED OUT on %s (session %s). Not a stop: record the browser criteria unverified and go on; never type a password. %s"
-                       % (url, session, SETUP % {"url": url}))
+        if auto and not live and creds(url)[0]:
+            ok, said = autologin(url, session, run)
+            if ok:
+                return check_one(url, session, run, auto=False)
+            return False, "ENV: SIGNED OUT on %s (session %s) and the automatic sign-in failed: %s" % (url, session, said)
+        return False, ("ENV: SIGNED OUT on %s (session %s). Not a stop: record the browser criteria unverified and go on. %s"
+                       % (url, session, SETUP % {"url": url, "file": creds_path()}))
     return True, "signed in on %s (session %s), landed on %s" % (url, session, landed)
 
 

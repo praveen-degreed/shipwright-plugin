@@ -27,7 +27,7 @@ def test_a_signed_in_profile_is_ready_and_nothing_is_typed():
 
 def test_a_signed_out_profile_says_how_a_person_signs_in_once():
     ok, text = browser.check_one("https://staging.degreed.com", "stg", Fake(login_works=False))
-    assert not ok and "SIGNED OUT" in text and "never type a password" in text and "shipwright browser login --host https://staging.degreed.com" in text
+    assert not ok and "SIGNED OUT" in text and "browser.env" in text and "shipwright browser login --host https://staging.degreed.com" in text
 
 
 def test_an_origin_that_does_not_load_is_unreachable_not_signed_out():
@@ -99,3 +99,75 @@ def test_a_fresh_check_loads_the_saved_sign_in(monkeypatch):
     ok, _ = browser.check_one("https://staging.degreed.com", "stg", run)
     order = [c[2] for c in run.calls if len(c) > 2 and c[2] in ("open", "state-load", "goto")]
     assert ok and order == ["open", "state-load", "goto"]
+
+
+class _Login:
+    """A scripted playwright-cli: a two-step login page (user name, Continue, password). Records the calls; `ok` says whether the password is accepted."""
+    def __init__(self, ok=True, steps=True):
+        self.calls, self.step, self.ok, self.steps = [], 0, ok, steps
+
+    def __call__(self, cmd, **kw):
+        import types
+        args = cmd[2:]
+        self.calls.append(list(args))
+        out = ""
+        if args[0] == "snapshot":
+            out = ('- textbox "What is your email or username?" [active] [ref=e34]\n- button "Continue" [ref=e42]' if self.step == 0
+                   else '- textbox "Password" [ref=e50]') if self.steps else '- heading "Single sign-on"'
+        elif args[0] == "click":
+            self.step = 1
+        elif args[0] == "press":
+            self.step = 2
+        elif args[:2] == ["--raw", "eval"] or (args[0] == "eval" and "location.href" in args[1]):
+            out = '"https://staging.degreed.com/me"' if self.step == 2 and self.ok else '"https://staging.degreed.com/account/login"'
+        return type("R", (), {"returncode": 0, "stdout": out, "stderr": ""})()
+
+
+def _env(tmp_path, monkeypatch, text="STAGING_DEGREED_COM_USER=testUser\nSTAGING_DEGREED_COM_PASSWORD=s3cret-value\nLOCALHOST_USER=l\nLOCALHOST_PASSWORD=p\n", mode=0o600):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    f = tmp_path / "browser.env"
+    f.write_text(text)
+    os.chmod(f, mode)
+    return f
+
+
+def test_creds_are_read_only_from_a_private_file_for_test_hosts(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    assert browser.creds("https://staging.degreed.com")[:2] == ("testUser", "s3cret-value")
+    assert browser.creds("https://localhost:44334")[:2] == ("l", "p")                       # any local port
+    assert browser.creds("https://www.degreed.com")[0] == "" and "only on localhost" in browser.creds("https://www.degreed.com")[2]
+    assert browser.creds("https://production.degreed.com")[0] == ""
+    _env(tmp_path, monkeypatch, mode=0o644)
+    user, pw_, why = browser.creds("https://staging.degreed.com")
+    assert (user, pw_) == ("", "") and "chmod 600" in why                                   # a loose file is refused, not read
+
+
+def test_a_signed_out_host_with_stored_creds_signs_in_by_itself_and_never_prints_the_password(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    run = _Login()
+    ok, said = browser.autologin("https://staging.degreed.com", "stg", run)
+    assert ok and "s3cret-value" not in said and "testUser" not in said
+    fills = [c for c in run.calls if c[0] == "fill"]
+    assert [c[2] for c in fills] == ["testUser", "s3cret-value"]
+    assert any(c[0] == "state-save" for c in run.calls)
+
+
+def test_a_refused_password_changes_nothing_and_says_so(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    run = _Login(ok=False)
+    ok, said = browser.autologin("https://staging.degreed.com", "stg", run)
+    assert not ok and "did not sign in" in said and "s3cret-value" not in said
+    assert not any(c[0] == "state-save" for c in run.calls)
+
+
+def test_a_login_that_is_not_user_then_password_is_left_to_the_person(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    ok, said = browser.autologin("https://staging.degreed.com", "stg", _Login(steps=False))
+    assert not ok and "sign in by hand" in said
+
+
+def test_no_stored_user_means_no_typing(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    run = _Login()
+    ok, said = browser.autologin("https://staging.degreed.com", "stg", run)
+    assert not ok and "no " in said and not any(c[0] in ("fill", "press") for c in run.calls)
