@@ -150,7 +150,7 @@ def cred_host_ok(url: str) -> bool:
     return any(l in TEST_LABELS for l in host.split("."))
 
 
-def creds(url: str) -> tuple:
+def creds(url: str, as_host: str = "") -> tuple:
     """(user, password, why): the TEST user the person put in browser.env for this host. `why` says what is wrong when there is none. The file must be
     private to the user (no group or other access): a loose file is refused, not read. The values are returned to autologin only and never printed."""
     f = creds_path()
@@ -170,7 +170,7 @@ def creds(url: str) -> tuple:
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
             vals[k.strip().removeprefix("export ").strip()] = v.strip().strip("\"'")
-    key = _cred_key(url)
+    key = _cred_key(as_host or url)      # `as_host`: a front-end dev server on localhost that proxies to staging signs in as the staging TEST user
     user, pw_ = vals.get(key + "_USER", ""), vals.get(key + "_PASSWORD", "")
     if not (user and pw_):
         return "", "", "%s has no %s_USER and %s_PASSWORD" % (f, key, key)
@@ -195,28 +195,44 @@ def _snap(session: str, run) -> str:
     return (pw(session, ["snapshot"], run, timeout=60).stdout or "")
 
 
-def autologin(url: str, session: str, run=subprocess.run) -> tuple:
+def _wait_for(session: str, run, want, tries: int = 15) -> tuple:
+    """(snapshot, textboxes): poll the page every 3 s until `want(textboxes)` finds a field: a local stack renders its login page slowly the first time
+    (a fixed 5 s wait saw an empty page on 2026-12-02)."""
+    snap, boxes = "", []
+    for _ in range(tries):
+        _settle(session, run, 3)
+        snap = _snap(session, run)
+        boxes = _textboxes(snap)
+        if want(boxes):
+            break
+    return snap, boxes
+
+
+def autologin(url: str, session: str, run=subprocess.run, as_host: str = "") -> tuple:
     """(ok, text): sign in as the TEST user of browser.env on the host's own login page (user name, Continue, password, Enter), save the session and lock
     the profile. The password goes only into that form: it is not printed, not put in the text returned, not logged. Never production."""
-    user, password, why = creds(url)
+    user, password, why = creds(url, as_host)
     if not user:
         return False, why
-    _DEADLINE.append(time.time() + budget_s())
+    _DEADLINE.append(time.time() + 2 * budget_s())      # a slow first render, then two page steps: each playwright-cli call can take tens of seconds
     try:
         r = open_session(session, url + "/account/login", run)
         if _failed(r):
             return False, _failed(r)
-        _settle(session, run)
-        boxes = _textboxes(_snap(session, run))
-        field = next((ref for name, ref in boxes if re.search(r"email|user", name, re.I)), boxes[0][1] if boxes else "")
+        _, boxes = _wait_for(session, run, lambda b: any(re.search(r"email|user", n, re.I) for n, _r in b))
+        field = next((ref for name, ref in boxes if re.search(r"email|user", name, re.I)), "")
         if not field:
             return False, "the login page of %s shows no user name field: sign in by hand (`shipwright browser login --host %s`)" % (url, url)
         pw(session, ["fill", field, user], run, timeout=30)
-        snap = _snap(session, run)
-        nxt = _button(snap, "Continue") or _button(snap, "Next") or _button(snap, "Sign in")
+        nxt = ""
+        for _ in range(6):             # the button reads "Loading" (disabled) until the page's scripts are ready: click it only when it is enabled
+            snap = _snap(session, run)
+            nxt = _button(snap, "Continue") or _button(snap, "Next") or _button(snap, "Sign in")
+            if nxt:
+                break
+            _settle(session, run, 3)
         pw(session, ["click", nxt] if nxt else ["press", "Enter"], run, timeout=30)
-        _settle(session, run)
-        boxes = _textboxes(_snap(session, run))
+        _, boxes = _wait_for(session, run, lambda b: any(re.search(r"password", n, re.I) for n, _r in b), tries=8)
         pwd = next((ref for name, ref in boxes if re.search(r"password", name, re.I)), "")
         if not pwd:
             return False, "the sign-in of %s did not reach a password field (single sign-on or another step): sign in by hand (`shipwright browser login --host %s`)" % (url, url)
@@ -225,8 +241,10 @@ def autologin(url: str, session: str, run=subprocess.run) -> tuple:
         _settle(session, run, 6)
         landed = current_url(session, run)
         if not landed or "/account/login" in landed or landed.startswith(("chrome-error:", "about:")):
+            seen = " | ".join(l.strip(" -") for l in _snap(session, run).splitlines() if re.search(r"alert|error|incorrect|invalid|locked|expired", l, re.I))[:200]
             pw(session, ["close"], run, timeout=60)
-            return False, "the stored TEST user did not sign in on %s (landed on %s): check browser.env; nothing was changed" % (url, landed or "nothing")
+            return False, ("the stored TEST user did not sign in on %s (landed on %s%s): check browser.env; nothing was changed"
+                           % (url, landed or "nothing", "; the page says: " + seen.replace(password, "***").replace(user, "***") if seen else ""))
         pw(session, ["state-save", str(state_file(session))], run, timeout=30)
         pw(session, ["close"], run, timeout=60)
         lock(session)
