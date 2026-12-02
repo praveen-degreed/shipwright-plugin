@@ -30,7 +30,8 @@ SETUP = ("one-time sign-in by a person, as the staging TEST user (the password g
          "  shipwright browser login --done --host %(url)s\n"
          "after that every run uses the saved profile, until the site expires the session.\n"
          "or, so nobody is asked again: make %(file)s yourself (chmod 600) with a TEST user per host, and the plugin signs in by itself:\n"
-         "  STAGING_DEGREED_COM_USER=...   STAGING_DEGREED_COM_PASSWORD=...   (localhost, any port: LOCALHOST_USER / LOCALHOST_PASSWORD)")
+         "  STAGING_DEGREED_COM_USER=...   STAGING_DEGREED_COM_PASSWORD=...   (also used by a front-end dev server on localhost: it proxies to staging)\n"
+         "  LOCALSTACK_USER=...   LOCALSTACK_PASSWORD=...   (a full local stack on localhost)")
 
 
 def base_dir() -> Path:
@@ -163,12 +164,33 @@ def cred_host_ok(url: str) -> bool:
     return bool(host) and "production" not in o and any(host == h or host.endswith("." + h) for h in TEST_HOSTS)
 
 
+def _dev_server_up(url: str) -> bool:
+    """Is a front-end dev server (`shipwright serve up`, which proxies to the staging API and database) running on this origin? Its record lives in
+    $SHIPWRIGHT_HOME/serve/*.json with the process id; a record whose process is gone is old and does not count."""
+    o = origin(url)
+    d = home() / "serve"
+    try:
+        for f in d.glob("*.json"):
+            rec = json.loads(f.read_text())
+            if origin(str(rec.get("url") or "")) != o:
+                continue
+            try:
+                os.kill(int(rec.get("pid")), 0)
+                return True
+            except (OSError, TypeError, ValueError):
+                continue
+    except (OSError, ValueError):
+        pass
+    return False
+
+
 def _cred_key(url: str) -> str:
-    """STAGING_DEGREED_COM for https://staging.degreed.com; QA__DEGREED_DEV is NOT qa-degreed.dev (a dot is `_`, a hyphen `__`); LOCALHOST for localhost
-    on any port (cookies differ per port, the test user does not)."""
+    """The browser.env entry for a host: STAGING_DEGREED_COM for https://staging.degreed.com; a dot is `_` and a hyphen `__`, so qa.degreed.dev and
+    qa-degreed.dev never share. On localhost the entry depends on what is behind it: a front-end dev server proxies to the STAGING API and database, so it
+    signs in as the staging user; anything else on localhost is a full LOCAL STACK, with its own user (LOCALSTACK; LOCALHOST is read when LOCALSTACK is absent)."""
     host = (urlparse(origin(url)).hostname or "").lower()
     if host in ("localhost", "127.0.0.1", "::1"):
-        return "LOCALHOST"
+        return "STAGING_DEGREED_COM" if _dev_server_up(url) else "LOCALSTACK"
     return re.sub(r"[^A-Za-z0-9_]", "_", host.replace("-", "__").replace(".", "_")).upper()
 
 
@@ -203,6 +225,8 @@ def creds(url: str, as_host: str = "") -> tuple:
             vals[k.strip().removeprefix("export ").strip()] = _env_value(v)
     key = _cred_key(as_host or url)
     user, pw_ = vals.get(key + "_USER", ""), vals.get(key + "_PASSWORD", "")
+    if key == "LOCALSTACK" and not (user and pw_):             # the first name of this entry was LOCALHOST
+        user, pw_ = vals.get("LOCALHOST_USER", ""), vals.get("LOCALHOST_PASSWORD", "")
     if not (user and pw_):
         return "", "", "%s has no %s_USER and %s_PASSWORD" % (f, key, key)
     return user, pw_, ""
@@ -222,7 +246,7 @@ def _file_stamp() -> str:
 
 def refused_before(url: str, as_host: str = "") -> bool:
     """True when this credential entry was refused and browser.env has not changed since: the same password is not tried again (a lockout is worse than waiting).
-    The marker is per ENTRY (LOCALHOST covers every port), not per origin: a dev server on a new port must not retry a wrong password."""
+    The marker is per ENTRY (a local stack's entry covers every port), not per origin: a dev server on a new port must not retry a wrong password."""
     try:
         return json.loads(_refused_path().read_text()).get(_cred_key(as_host or url)) == _file_stamp()
     except (OSError, ValueError, AttributeError):

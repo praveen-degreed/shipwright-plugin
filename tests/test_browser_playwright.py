@@ -320,3 +320,23 @@ def test_check_one_signs_in_by_itself_only_when_an_entry_exists(tmp_path, monkey
     said.clear()
     ok, text = browser.check_one("https://staging.degreed.com", "stg", Fake(login_works=False))
     assert not ok and not said and "browser.env" in text
+
+
+def _serve_record(tmp_path, url, pid):
+    d = tmp_path / "serve"
+    d.mkdir(exist_ok=True)
+    (d / ("r%d.json" % abs(hash(url + str(pid))))).write_text('{"url": "%s", "port": 1, "pid": %d}' % (url, pid))
+
+
+def test_localhost_is_a_dev_server_on_staging_or_a_full_local_stack_and_each_has_its_own_entry(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch, text="STAGING_DEGREED_COM_USER=st\nSTAGING_DEGREED_COM_PASSWORD=sp\nLOCALSTACK_USER=ls\nLOCALSTACK_PASSWORD=lp\n")
+    _serve_record(tmp_path, "https://localhost:44330", os.getpid())              # a running front-end dev server: it proxies to the staging API and database
+    assert browser.creds("https://localhost:44330")[:2] == ("st", "sp")
+    assert browser.creds("https://localhost:44310")[:2] == ("ls", "lp")           # no dev server there: a full local stack
+    _serve_record(tmp_path, "https://localhost:44320", 999999)                    # a record whose process is gone is old
+    assert browser.creds("https://localhost:44320")[:2] == ("ls", "lp")
+
+
+def test_a_local_stack_falls_back_to_the_first_name_of_its_entry(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch, text="LOCALHOST_USER=old\nLOCALHOST_PASSWORD=pw\n")
+    assert browser.creds("https://localhost:44310")[:2] == ("old", "pw")
