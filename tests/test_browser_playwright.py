@@ -215,7 +215,7 @@ def test_the_password_is_not_typed_after_the_page_moved_to_another_origin(tmp_pa
 
 def test_a_refused_password_is_not_tried_again_until_the_file_changes(tmp_path, monkeypatch):
     _env(tmp_path, monkeypatch)
-    first = _Login(ok=False)
+    first = _Login(ok=False, alert="The username or password you entered is incorrect.")
     assert not browser.autologin("https://staging.degreed.com", "stg", first)[0]
     second = _Login(ok=False)
     ok, said = browser.autologin("https://staging.degreed.com", "stg", second)
@@ -225,6 +225,63 @@ def test_a_refused_password_is_not_tried_again_until_the_file_changes(tmp_path, 
     third = _Login(ok=False)
     browser.autologin("https://staging.degreed.com", "stg", third)
     assert _typed(third)
+
+
+def test_a_refused_localhost_password_is_not_retried_on_another_port(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    browser.autologin("https://localhost:44330", "loc", _Login(ok=False, alert="incorrect password", host="https://localhost:44330"))
+    other = _Login(ok=False, host="https://localhost:44331")
+    ok, said = browser.autologin("https://localhost:44331", "loc", other)
+    assert not ok and "not tried twice" in said and not _typed(other)
+
+
+def test_a_page_that_is_only_slow_is_not_recorded_as_a_refusal(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    browser.autologin("https://staging.degreed.com", "stg", _Login(ok=False))          # still on the login page, and the page says nothing
+    again = _Login(ok=False)
+    browser.autologin("https://staging.degreed.com", "stg", again)
+    assert _typed(again)
+
+
+def test_a_failed_fill_stops_before_anything_else_is_typed(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    class FailFill(_Login):
+        def __call__(self, cmd, **kw):
+            r = super().__call__(cmd, **kw)
+            if cmd[2] == "fill":
+                r.returncode, r.stderr = 1, "ref not found"
+            return r
+    run = FailFill()
+    ok, said = browser.autologin("https://staging.degreed.com", "stg", run)
+    assert not ok and "could not be filled" in said
+    assert [c[0] for c in run.calls if c[0] == "fill"] == ["fill"] and not any(c[0] == "press" for c in run.calls)
+    assert run.calls[-1][0] == "close"                                                  # no headless browser left holding the typed user name
+
+
+def test_an_early_refusal_closes_the_browser_and_the_work_folder_is_private(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    run = _Login(steps=False)
+    browser.autologin("https://staging.degreed.com", "stg", run)
+    assert run.calls[-1][0] == "close"
+    assert stat.S_IMODE(os.stat(browser.work_dir()).st_mode) == 0o700
+
+
+def test_a_quoted_password_with_a_hash_and_a_trailing_comment_is_taken_whole(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch, text='LOCALHOST_USER=u\nLOCALHOST_PASSWORD="p#ss" # test user\n')
+    assert browser.creds("https://localhost:1")[1] == "p#ss"
+
+
+def test_each_safety_rule_has_a_test_that_fails_without_it(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    assert not browser.cred_host_ok("https://evil.com\\.staging.degreed.com")            # the backslash guard itself, not the user-info check
+    assert not browser.cred_host_ok("https://production.degreed.dev")                   # a production label is never a test host
+    seen = _Login(redirect="https://sso.example.com")                                    # the page leaves the origin right after the user name
+    browser.autologin("https://staging.degreed.com", "stg", seen)
+    assert [c[2] for c in seen.calls if c[0] == "fill"] == ["testUser"]
+    browser.check_one("https://staging.degreed.com", "stg", Fake(login_works=False), live=True)   # `login --done` must not sign in by itself
+    live = Fake(login_works=False)
+    ok, text = browser.check_one("https://staging.degreed.com", "stg", live, live=True)
+    assert not ok and not any(c[0] == "fill" for c in live.calls)
 
 
 def test_the_user_name_and_password_are_masked_in_the_failure_text_whatever_their_case(tmp_path, monkeypatch):

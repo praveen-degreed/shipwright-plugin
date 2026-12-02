@@ -44,6 +44,10 @@ def profile_dir(session: str) -> Path:
 def work_dir() -> Path:
     d = base_dir() / "work"
     d.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(d, 0o700)             # snapshots and console logs written here can hold the user name of a sign-in
+    except OSError:
+        pass
     return d
 
 
@@ -170,8 +174,9 @@ def _cred_key(url: str) -> str:
 
 def _env_value(raw: str) -> str:
     v = raw.strip()
-    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
-        return v[1:-1]                                  # a quoted value is taken whole, a # inside it is part of it
+    m = re.match(r"""^(["'])(.*?)\1(?:\s+#.*)?$""", v)
+    if m:
+        return m.group(2)                               # a quoted value is taken whole, a # inside it is part of it; a comment may follow it
     return re.split(r"\s+#", v, 1)[0].strip()          # an unquoted value ends at ` #` (dotenv and shell do the same)
 
 
@@ -207,27 +212,29 @@ def _refused_path() -> Path:
     return base_dir() / "autologin-refused.json"
 
 
-def _file_stamp() -> int:
+def _file_stamp() -> str:
     try:
-        return creds_path().stat().st_mtime_ns
+        st = creds_path().stat()
+        return "%d:%d" % (st.st_mtime_ns, st.st_size)
     except OSError:
-        return 0
+        return ""
 
 
-def refused_before(url: str) -> bool:
-    """True when a sign-in on this origin was refused and browser.env has not changed since: the same password is not tried again (a lockout is worse than waiting)."""
+def refused_before(url: str, as_host: str = "") -> bool:
+    """True when this credential entry was refused and browser.env has not changed since: the same password is not tried again (a lockout is worse than waiting).
+    The marker is per ENTRY (LOCALHOST covers every port), not per origin: a dev server on a new port must not retry a wrong password."""
     try:
-        return json.loads(_refused_path().read_text()).get(origin(url)) == _file_stamp()
+        return json.loads(_refused_path().read_text()).get(_cred_key(as_host or url)) == _file_stamp()
     except (OSError, ValueError, AttributeError):
         return False
 
 
-def _note_refused(url: str):
+def _note_refused(url: str, as_host: str = ""):
     try:
         d = json.loads(_refused_path().read_text())
     except (OSError, ValueError):
         d = {}
-    d[origin(url)] = _file_stamp()
+    d[_cred_key(as_host or url)] = _file_stamp()
     try:
         _refused_path().parent.mkdir(parents=True, exist_ok=True)
         _refused_path().write_text(json.dumps(d))
@@ -295,9 +302,10 @@ def autologin(url: str, session: str, run=subprocess.run, as_host: str = "") -> 
     user, password, why = creds(o, as_host)
     if not user:
         return False, why
-    if refused_before(o):
+    if refused_before(o, as_host):
         return False, "a sign-in on %s was refused with this browser.env: change the file, then check again (the same password is not tried twice)" % o
     _DEADLINE.append(time.time() + 2 * budget_s())      # a slow first render, then two page steps: each playwright-cli call can take tens of seconds
+    saved = False
     try:
         r = open_session(session, o + "/account/login", run)
         if _failed(r):
@@ -310,7 +318,8 @@ def autologin(url: str, session: str, run=subprocess.run, as_host: str = "") -> 
             pw(session, ["close"], run, timeout=60)
             return False, "the login page of %s moved to another origin (%s): nothing was typed" % (o, _origin_of(current_url(session, run)) or "unknown")
         one_page = next((ref for name, ref in boxes if re.search(r"password", name, re.I)), "")     # user name and password on one form
-        pw(session, ["fill", field, user], run, timeout=30)
+        if _failed(pw(session, ["fill", field, user], run, timeout=30)):
+            return False, "the user name could not be filled on %s: sign in by hand (`shipwright browser login --host %s`)" % (o, o)
         if one_page:
             pwd = one_page
         else:
@@ -329,15 +338,19 @@ def autologin(url: str, session: str, run=subprocess.run, as_host: str = "") -> 
             if not _on_origin(session, run, o):
                 pw(session, ["close"], run, timeout=60)
                 return False, "the sign-in of %s moved to another origin (%s): the password was not typed" % (o, _origin_of(current_url(session, run)) or "unknown")
-        pw(session, ["fill", pwd, password], run, timeout=30)
+        if _failed(pw(session, ["fill", pwd, password], run, timeout=30)):
+            return False, "the password could not be filled on %s: sign in by hand (`shipwright browser login --host %s`)" % (o, o)
         pw(session, ["press", "Enter"], run, timeout=30)
         _settle(session, run, 6)
         landed = current_url(session, run)
+        if "/account/login" in landed:                 # a slow page: look again before calling it a refusal
+            _settle(session, run, 8)
+            landed = current_url(session, run)
         if not landed or "/account/login" in landed or landed.startswith(("chrome-error:", "about:")):
             seen = " | ".join(l.strip(" -") for l in _snap(session, run).splitlines() if re.search(r"alert|error|incorrect|invalid|locked|expired", l, re.I))
             pw(session, ["close"], run, timeout=60)
-            if landed and "/account/login" in landed:
-                _note_refused(o)
+            if landed and "/account/login" in landed and seen:       # refused only when the page says so: a page that is still loading is not a refusal
+                _note_refused(o, as_host)
             shown = _mask(urlparse(landed).geturl().split("?")[0].split("#")[0] if landed else "nothing", password, user)
             says = _mask(seen, password, user)[:200]
             return False, ("the stored TEST user did not sign in on %s (landed on %s%s): check browser.env; nothing was changed"
@@ -345,12 +358,18 @@ def autologin(url: str, session: str, run=subprocess.run, as_host: str = "") -> 
         pw(session, ["state-save", str(state_file(session))], run, timeout=30)
         pw(session, ["close"], run, timeout=60)
         lock(session)
+        saved = True
         return True, "signed in on %s as the TEST user of browser.env (session %s)" % (o, session)
     except subprocess.TimeoutExpired:
         return False, "ENV: the automatic sign-in on %s did not finish in time" % o
     except (OSError, subprocess.SubprocessError) as e:
         return False, "ENV: could not run %s (%s)" % (CLI, type(e).__name__)
     finally:
+        if not saved:                                   # an early return must not leave a headless browser with the user name typed in it
+            try:
+                pw(session, ["close"], run, timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                pass
         _DEADLINE.pop()
 
 
