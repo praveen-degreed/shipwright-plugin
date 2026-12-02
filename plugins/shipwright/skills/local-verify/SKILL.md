@@ -21,7 +21,7 @@ Applies when `shipwright playbook show` has a `local_env` entry. The stack tool 
 |---|---|---|
 | Degreed (.NET) | `dotnet --list-sdks` has the version in `global.json` (`~/.dotnet/dotnet` if not on PATH); `NODE_AUTH_TOKEN` is set (GitHub Packages for the NuGet restore) | run through a shell that has sourced `~/.zshrc`; put `~/.dotnet` on PATH and set `DOTNET_ROOT`; the person refreshes the token (read:packages, SSO-authorized) |
 | Python repos | `uv --version`; `python3 --version` (3.12 for coach-builder); one test file of the area runs | `brew install uv` |
-| fe-workspace and any UI check | `node --version`; the package manager the repo's CLAUDE.md names; a signed-in browser session (never sign in for them) | install node; the person signs in |
+| fe-workspace and any UI check | `node --version`; the package manager the repo's CLAUDE.md names; an entry in `~/.shipwright/browser.env` for the origin (the plugin signs in by itself; never ask the person to sign in) | install node; the person makes `browser.env` |
 | The local stack | `docker info` or `colima status`; `pwsh --version` | start colima; `brew install powershell`; see `docs/local-stack-setup.md` |
 | Always | `jira version` and `JIRA_API_TOKEN` set; `gh auth status`; a git identity | the person logs in |
 

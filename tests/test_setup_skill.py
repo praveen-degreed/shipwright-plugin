@@ -11,7 +11,7 @@ def text():
 
 def test_setup_names_the_real_commands():
     t = text()
-    for need in ("shipwright doctor", "shipwright profile add", "shipwright browser check", "shipwright browser login --host", "--done", "playwright-cli", "claude plugin update shipwright@degreed-harness"):
+    for need in ("shipwright doctor", "shipwright profile add", "shipwright browser check", "browser.env", "STAGING_DEGREED_COM_USER", "LOCALSTACK_USER", "playwright-cli", "claude plugin update shipwright@degreed-harness"):
         assert need in t, need
 
 

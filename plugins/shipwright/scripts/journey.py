@@ -211,15 +211,9 @@ def readiness(key: str, run=None, probe=None, stacks=None, check=None, connect=N
                                     "every signed-in page hangs on them. Connect to the VPN, then answer \"done\"." % (rows[0].get("name", ""), ", ".join(bad)),
                         "default": "not connected: pages on the stack hang after sign-in, so criteria stay unverified",
                         "evidence": "no TCP connection to %s (from %s)" % (", ".join(bad), log), "changes_fix": False})
-        res = (check or (lambda u: sw.browser_check(host=u)))(url)
-        if not res.get("signed_in"):
-            out.append({"source": "ready", "ref": "sign-in:%s" % url, "class": "person-step",
-                        "question": "The local stack %s (%s) is running but nobody is signed in there, so no criterion can be checked on it. Sign in "
-                                    "once as the stack's test user, in your own terminal (the password goes into the browser window, never to the "
-                                    "plugin): `shipwright browser login --host %s`, then `shipwright browser login --done --host %s`; answer \"done\"."
-                                    % (rows[0].get("name", ""), url, url, url),
-                        "default": "not signed in: every criterion stays unverified (needs-person-sign-in) and each item ends built, not verified",
-                        "evidence": "browser check: signed out on %s" % url, "changes_fix": False})
+        # a signed-out stack is not a question: browser verification is env based. The check signs in by itself from the person's browser.env
+        # (browser.autologin); with no entry the criteria that need the browser are recorded `unverified` (needs-person-sign-in) and the PR says
+        # to make that file. Nobody is asked to sign in.
     return out
 
 
