@@ -25,13 +25,10 @@ from urllib.parse import urlparse
 from common import home
 
 CLI = "playwright-cli"
-SETUP = ("one-time sign-in by a person, as the staging TEST user (the password goes into the browser window, never to the plugin):\n"
-         "  shipwright browser login --host %(url)s     (a visible window opens; sign in there)\n"
-         "  shipwright browser login --done --host %(url)s\n"
-         "after that every run uses the saved profile, until the site expires the session.\n"
-         "or, so nobody is asked again: make %(file)s yourself (chmod 600) with a TEST user per host, and the plugin signs in by itself:\n"
+SETUP = ("browser verification is env based: make %(file)s yourself, in your own terminal (chmod 600), with a TEST user, and the plugin signs in by itself on every run:\n"
          "  STAGING_DEGREED_COM_USER=...   STAGING_DEGREED_COM_PASSWORD=...   (also used by a front-end dev server on localhost: it proxies to staging)\n"
-         "  LOCALSTACK_USER=...   LOCALSTACK_PASSWORD=...   (a full local stack on localhost)")
+         "  LOCALSTACK_USER=...   LOCALSTACK_PASSWORD=...   (a full local stack on localhost)\n"
+         "(`shipwright browser login --host %(url)s` is a manual fallback for a login the plugin cannot drive, such as single sign-on)")
 
 
 def base_dir() -> Path:

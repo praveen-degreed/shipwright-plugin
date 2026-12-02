@@ -340,3 +340,16 @@ def test_localhost_is_a_dev_server_on_staging_or_a_full_local_stack_and_each_has
 def test_a_local_stack_falls_back_to_the_first_name_of_its_entry(tmp_path, monkeypatch):
     _env(tmp_path, monkeypatch, text="LOCALHOST_USER=old\nLOCALHOST_PASSWORD=pw\n")
     assert browser.creds("https://localhost:44310")[:2] == ("old", "pw")
+
+
+def test_no_skill_or_question_sends_the_person_to_sign_in_by_hand_first():
+    """Browser verification is env based: browser.env is the one instruction; `browser login` appears only as a labelled manual fallback."""
+    plugin = ROOT / "plugins" / "shipwright"
+    for rel in ("skills/browser-verify/SKILL.md", "skills/local-verify/SKILL.md", "skills/setup/SKILL.md", "skills/triage/SKILL.md", "skills/ship/SKILL.md"):
+        text = (plugin / rel).read_text()
+        assert "shipwright browser login" not in text or "fallback" in text, rel
+    for rel in ("skills/browser-verify/SKILL.md", "skills/setup/SKILL.md", "skills/triage/SKILL.md"):
+        assert "browser.env" in (plugin / rel).read_text(), rel
+    assert "env based" in browser.SETUP and "fallback" in browser.SETUP and browser.creds_path().name == "browser.env"
+    import journey
+    assert "sign-in:" not in Path(journey.__file__).read_text()

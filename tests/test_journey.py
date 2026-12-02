@@ -260,8 +260,8 @@ def test_the_question_round_asks_for_what_only_the_person_can_do(tmp_path, monke
     steps = journey.readiness("PD-77", probe=lambda c, r: [("unit-tests", "unrecognized arguments: --timeout=60")],
                               stacks=lambda k: [{"name": "pd-1", "url": "https://localhost:1"}, {"name": "sw-a", "url": "https://localhost:44340"}],
                               check=lambda u: {"signed_in": False})
-    assert [s["class"] for s in steps] == ["person-step", "person-step"]
-    assert "--timeout=60" in steps[0]["question"] and "browser login --host https://localhost:44340" in steps[1]["question"]
+    assert [s["class"] for s in steps] == ["person-step"]                       # a signed-out stack is never a question: sign-in is env based
+    assert "--timeout=60" in steps[0]["question"] and not any("browser login" in s["question"] for s in steps)
     assert journey.readiness("PD-77", probe=lambda c, r: [], stacks=lambda k: [{"name": "sw-a", "url": "https://x"}],
                              check=lambda u: {"signed_in": True}) == []
 

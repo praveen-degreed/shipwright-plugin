@@ -20,7 +20,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright design-compare --expected F --actual B   Figma values against browser-computed values within a stated tolerance
     shipwright serve up|status|stop   serve this worktree's branch with the repo's dev server (playbook `dev_server`) on a free port; a UI fix is checked on the branch, not on staging
     shipwright browser ready [--no-serve] [--json]   one call: serve the branch and sign in every origin by itself; a blocked origin is reported as ENV, never a stop
-    shipwright browser plan|check|login [--done]          sign-in preflight (Playwright); `login` opens a visible window where a person signs in once, `--done` saves it
+    shipwright browser plan|check|login [--done]          sign-in preflight (Playwright): signs in by itself from ~/.shipwright/browser.env; `login` is the manual fallback (a visible window), `--done` saves it
     shipwright playbook check|show                the repo's gates, experts and rules, each cited to a file and line
     shipwright lesson add|list                    short lessons from failures and corrections, read at session start
     shipwright route --kind K --text TICKET.md    the decision layer: which steps this ticket needs (also: task init --route FILE, task route --escalate CLASS --reason T)
