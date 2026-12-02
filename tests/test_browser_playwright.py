@@ -103,8 +103,8 @@ def test_a_fresh_check_loads_the_saved_sign_in(monkeypatch):
 
 class _Login:
     """A scripted playwright-cli: a two-step login page (user name, Continue, password). Records the calls; `ok` says whether the password is accepted."""
-    def __init__(self, ok=True, steps=True):
-        self.calls, self.step, self.ok, self.steps = [], 0, ok, steps
+    def __init__(self, ok=True, steps=True, alert="", host="https://staging.degreed.com", onepage=False, redirect=""):
+        self.calls, self.step, self.ok, self.steps, self.alert, self.host, self.onepage, self.redirect = [], 0, ok, steps, alert, host, onepage, redirect
 
     def __call__(self, cmd, **kw):
         import types
@@ -114,12 +114,17 @@ class _Login:
         if args[0] == "snapshot":
             out = ('- textbox "What is your email or username?" [active] [ref=e34]\n- button "Continue" [ref=e42]' if self.step == 0
                    else '- textbox "Password" [ref=e50]') if self.steps else '- heading "Single sign-on"'
+            if self.onepage:
+                out = '- textbox "Email or username" [ref=e34]\n- textbox "Password" [ref=e50]'
+            if self.step == 2 and self.alert:
+                out += "\n- generic: " + self.alert
         elif args[0] == "click":
             self.step = 1
         elif args[0] == "press":
             self.step = 2
         elif args[:2] == ["--raw", "eval"] or (args[0] == "eval" and "location.href" in args[1]):
-            out = '"https://staging.degreed.com/me"' if self.step == 2 and self.ok else '"https://staging.degreed.com/account/login"'
+            h = self.redirect if self.redirect and self.step >= 1 else self.host
+            out = '"%s/me"' % h if self.step == 2 and self.ok else '"%s/account/login?username=testUser"' % h
         return type("R", (), {"returncode": 0, "stdout": out, "stderr": ""})()
 
 
@@ -171,3 +176,90 @@ def test_no_stored_user_means_no_typing(tmp_path, monkeypatch):
     run = _Login()
     ok, said = browser.autologin("https://staging.degreed.com", "stg", run)
     assert not ok and "no " in said and not any(c[0] in ("fill", "press") for c in run.calls)
+
+
+AT = chr(64)        # built, not written: the repo-hygiene test rejects an address-shaped string
+
+
+def _typed(run):
+    return [c for c in run.calls if c[0] == "fill" or (c[0] == "press" and c[1] == "Enter")]
+
+
+def test_a_url_the_browser_reads_differently_from_python_gets_no_password(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    for bad in ("https://evil.com\\@staging.degreed.com", "https://staging.degreed.com" + AT + "evil.com", "https://staging.degreed.com.evil.com",
+                "https://user:pw" + AT + "staging.degreed.com", "https://staging.degreed.com/x?y=1", "https://staging.degreed.com /", "javascript:alert(1)"):
+        assert not browser.cred_host_ok(bad), bad                     # an odd string, or a real origin that is not a test host
+        run = _Login()
+        ok, said = browser.autologin(bad, "stg", run)
+        assert not ok and not _typed(run), bad
+    assert browser.origin("https://localhost:44310/") == "https://localhost:44310"
+
+
+def test_only_staging_degreed_dev_and_localhost_are_test_hosts_and_each_host_has_its_own_key(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch, text="QA__DEGREED_DEV_USER=a\nQA__DEGREED_DEV_PASSWORD=b\nQA_DEGREED_DEV_USER=c\nQA_DEGREED_DEV_PASSWORD=d\n")
+    for no in ("https://anything.dev", "https://dev.attacker.com", "https://test.attacker.com", "https://qa-degreed.dev", "https://www.degreed.com", "https://degreed.com"):
+        assert not browser.cred_host_ok(no), no
+    assert browser.creds("https://qa.degreed.dev")[:2] == ("c", "d")
+    assert browser._cred_key("https://qa.degreed.dev") != browser._cred_key("https://qa-degreed.dev")
+    assert browser.creds("https://staging.degreed.com", as_host="https://anything.dev")[0] == ""      # the entry named must be a test host too
+
+
+def test_the_password_is_not_typed_after_the_page_moved_to_another_origin(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    run = _Login(redirect="https://sso.example.com")
+    ok, said = browser.autologin("https://staging.degreed.com", "stg", run)
+    assert not ok and "another origin" in said
+    assert "s3cret-value" not in [c[2] for c in run.calls if c[0] == "fill"]
+
+
+def test_a_refused_password_is_not_tried_again_until_the_file_changes(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    first = _Login(ok=False)
+    assert not browser.autologin("https://staging.degreed.com", "stg", first)[0]
+    second = _Login(ok=False)
+    ok, said = browser.autologin("https://staging.degreed.com", "stg", second)
+    assert not ok and "not tried twice" in said and not _typed(second)
+    f = _env(tmp_path, monkeypatch, text="STAGING_DEGREED_COM_USER=testUser\nSTAGING_DEGREED_COM_PASSWORD=other\n")
+    os.utime(f, ns=(1, 1))
+    third = _Login(ok=False)
+    browser.autologin("https://staging.degreed.com", "stg", third)
+    assert _typed(third)
+
+
+def test_the_user_name_and_password_are_masked_in_the_failure_text_whatever_their_case(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    run = _Login(ok=False, alert="Invalid login for TESTUSER with S3CRET-VALUE")
+    ok, said = browser.autologin("https://staging.degreed.com", "stg", run)
+    assert not ok and "testuser" not in said.lower() and "s3cret-value" not in said.lower() and "?username" not in said and "***" in said
+
+
+def test_a_one_page_login_form_is_filled_before_it_is_submitted(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    run = _Login(onepage=True)
+    ok, _ = browser.autologin("https://staging.degreed.com", "stg", run)
+    order = [c[0] for c in run.calls if c[0] in ("fill", "click", "press")]
+    assert ok and order == ["fill", "fill", "press"]
+
+
+def test_the_env_reader_handles_comments_quotes_and_a_file_that_is_not_text(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch, text="# a comment\nexport LOCALHOST_USER = 'me'\nLOCALHOST_PASSWORD=pa ss # my pw\n")
+    assert browser.creds("https://localhost:1")[:2] == ("me", "pa ss")
+    _env(tmp_path, monkeypatch, text='LOCALHOST_USER=u\nLOCALHOST_PASSWORD="ab\'"\n')
+    assert browser.creds("https://localhost:1")[1] == "ab'"
+    f = tmp_path / "browser.env"
+    f.write_bytes(b"LOCALHOST_USER=\xe9\xff\n")
+    os.chmod(f, 0o600)
+    assert browser.creds("https://localhost:1")[0] == "" and "could not read" in browser.creds("https://localhost:1")[2]
+
+
+def test_check_one_signs_in_by_itself_only_when_an_entry_exists(tmp_path, monkeypatch):
+    _env(tmp_path, monkeypatch)
+    said = []
+    monkeypatch.setattr(browser, "autologin", lambda u, s, r=None, as_host="": said.append(u) or (False, "x"))
+    ok, text = browser.check_one("https://staging.degreed.com", "stg", Fake(login_works=False))
+    assert not ok and said == ["https://staging.degreed.com"] and "automatic sign-in failed" in text
+    (tmp_path / "browser.env").unlink()
+    said.clear()
+    ok, text = browser.check_one("https://staging.degreed.com", "stg", Fake(login_works=False))
+    assert not ok and not said and "browser.env" in text

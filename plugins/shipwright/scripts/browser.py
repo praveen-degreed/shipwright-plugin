@@ -131,50 +131,114 @@ def creds_path() -> Path:
     return home() / "browser.env"
 
 
-def _cred_key(url: str) -> str:
-    """STAGING_DEGREED_COM for https://staging.degreed.com; LOCALHOST for localhost on any port (cookies differ per port, the test user does not)."""
-    host = (urlparse(url).hostname or "").lower()
-    return "LOCALHOST" if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost") else re.sub(r"[^A-Za-z0-9]+", "_", host).strip("_").upper()
+TEST_HOSTS = ("staging.degreed.com", "degreed.dev", "localhost", "127.0.0.1", "::1")      # the same list as sw.ALLOWED_BROWSER_HOSTS: a host or a parent domain
 
 
-TEST_LABELS = ("staging", "dev", "test", "qa", "sandbox", "preview")
+def origin(url: str) -> str:
+    """scheme://host[:port] of a plain origin, or "" for anything else. Python's urlparse and the browser read some strings differently
+    (`https://evil.com\\@staging.degreed.com` is host evil.com in a browser and staging.degreed.com in urlparse), so an input with a backslash, user
+    info, a space or a control character is refused, and the origin the plugin checks is the one it rebuilds and then opens."""
+    u = (url or "").strip()
+    if not u or re.search(r"[\\@\s\x00-\x1f]", u):
+        return ""
+    try:
+        p = urlparse(u)
+        port = p.port
+    except ValueError:
+        return ""
+    host = (p.hostname or "").lower()
+    if p.scheme not in ("http", "https") or not host or p.username or p.password or (p.path not in ("", "/")) or p.query or p.fragment:
+        return ""
+    return "%s://%s%s" % (p.scheme, "[%s]" % host if ":" in host else host, ":%d" % port if port else "")
 
 
 def cred_host_ok(url: str) -> bool:
-    """The only hosts the plugin ever types a password on: localhost and a named test host (never production)."""
-    host = (urlparse(url).hostname or "").lower()
-    if not host or "production" in url.lower():
-        return False
-    if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost"):
-        return True
-    return any(l in TEST_LABELS for l in host.split("."))
+    """The only hosts the plugin ever types a password on: localhost, staging and *.degreed.dev (never production). Judged on the rebuilt origin."""
+    o = origin(url)
+    host = (urlparse(o).hostname or "").lower() if o else ""
+    return bool(host) and "production" not in o and any(host == h or host.endswith("." + h) for h in TEST_HOSTS)
+
+
+def _cred_key(url: str) -> str:
+    """STAGING_DEGREED_COM for https://staging.degreed.com; QA__DEGREED_DEV is NOT qa-degreed.dev (a dot is `_`, a hyphen `__`); LOCALHOST for localhost
+    on any port (cookies differ per port, the test user does not)."""
+    host = (urlparse(origin(url)).hostname or "").lower()
+    if host in ("localhost", "127.0.0.1", "::1"):
+        return "LOCALHOST"
+    return re.sub(r"[^A-Za-z0-9_]", "_", host.replace("-", "__").replace(".", "_")).upper()
+
+
+def _env_value(raw: str) -> str:
+    v = raw.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        return v[1:-1]                                  # a quoted value is taken whole, a # inside it is part of it
+    return re.split(r"\s+#", v, 1)[0].strip()          # an unquoted value ends at ` #` (dotenv and shell do the same)
 
 
 def creds(url: str, as_host: str = "") -> tuple:
     """(user, password, why): the TEST user the person put in browser.env for this host. `why` says what is wrong when there is none. The file must be
-    private to the user (no group or other access): a loose file is refused, not read. The values are returned to autologin only and never printed."""
+    private to the user (no group or other access): a loose file is refused, not read. The values are returned to autologin only and never printed.
+    `as_host` names the entry to use (a dev server on localhost that proxies to staging signs in as the staging user); it must be a test host too."""
     f = creds_path()
-    if not cred_host_ok(url):
-        return "", "", "no stored sign-in for %s: the plugin signs in by itself only on localhost and a named test host (staging, dev, test, qa, sandbox, preview)" % url
+    if not cred_host_ok(url) or (as_host and not cred_host_ok(as_host)):
+        return "", "", "no stored sign-in for %s: the plugin signs in by itself only on localhost, staging and *.degreed.dev" % (url or "that host")
     if not f.is_file():
         return "", "", "no %s" % f
     try:
         if f.stat().st_mode & 0o077:
             return "", "", "%s is readable by others: run `chmod 600 %s`; it was not read" % (f, f)
         text = f.read_text()
-    except OSError as e:
+    except (OSError, ValueError) as e:                  # ValueError: a file that is not UTF-8
         return "", "", "could not read %s (%s)" % (f, type(e).__name__)
     vals = {}
     for line in text.splitlines():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
-            vals[k.strip().removeprefix("export ").strip()] = v.strip().strip("\"'")
-    key = _cred_key(as_host or url)      # `as_host`: a front-end dev server on localhost that proxies to staging signs in as the staging TEST user
+            vals[k.strip().removeprefix("export ").strip()] = _env_value(v)
+    key = _cred_key(as_host or url)
     user, pw_ = vals.get(key + "_USER", ""), vals.get(key + "_PASSWORD", "")
     if not (user and pw_):
         return "", "", "%s has no %s_USER and %s_PASSWORD" % (f, key, key)
     return user, pw_, ""
+
+
+def _refused_path() -> Path:
+    return base_dir() / "autologin-refused.json"
+
+
+def _file_stamp() -> int:
+    try:
+        return creds_path().stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+def refused_before(url: str) -> bool:
+    """True when a sign-in on this origin was refused and browser.env has not changed since: the same password is not tried again (a lockout is worse than waiting)."""
+    try:
+        return json.loads(_refused_path().read_text()).get(origin(url)) == _file_stamp()
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _note_refused(url: str):
+    try:
+        d = json.loads(_refused_path().read_text())
+    except (OSError, ValueError):
+        d = {}
+    d[origin(url)] = _file_stamp()
+    try:
+        _refused_path().parent.mkdir(parents=True, exist_ok=True)
+        _refused_path().write_text(json.dumps(d))
+    except OSError:
+        pass
+
+
+def _mask(text: str, *secrets) -> str:
+    for x in sorted((x for x in secrets if x), key=len, reverse=True):
+        text = re.sub(re.escape(x), "***", text, flags=re.I)
+    return text
 
 
 def _textboxes(snapshot: str) -> list:
@@ -208,49 +272,82 @@ def _wait_for(session: str, run, want, tries: int = 15) -> tuple:
     return snap, boxes
 
 
+def _origin_of(landed: str) -> str:
+    try:
+        p = urlparse(landed)
+        return "%s://%s" % (p.scheme, p.netloc.lower()) if p.scheme and p.netloc else ""
+    except ValueError:
+        return ""
+
+
+def _on_origin(session: str, run, o: str) -> bool:
+    """Is the page still on the origin that was checked? The password is typed only if it is: a redirect to another origin (single sign-on, a proxy) gets nothing."""
+    return _origin_of(current_url(session, run)) == o.lower()
+
+
 def autologin(url: str, session: str, run=subprocess.run, as_host: str = "") -> tuple:
     """(ok, text): sign in as the TEST user of browser.env on the host's own login page (user name, Continue, password, Enter), save the session and lock
-    the profile. The password goes only into that form: it is not printed, not put in the text returned, not logged. Never production."""
-    user, password, why = creds(url, as_host)
+    the profile. The password goes only into that form, and only while the page is on the origin that was checked: it is not printed, not put in the text
+    returned, not logged. Never production. A refused password is not tried again until browser.env changes."""
+    o = origin(url)
+    if not o:
+        return False, "%r is not a plain origin (scheme://host[:port]): the plugin signs in only on one" % url[:80]
+    user, password, why = creds(o, as_host)
     if not user:
         return False, why
+    if refused_before(o):
+        return False, "a sign-in on %s was refused with this browser.env: change the file, then check again (the same password is not tried twice)" % o
     _DEADLINE.append(time.time() + 2 * budget_s())      # a slow first render, then two page steps: each playwright-cli call can take tens of seconds
     try:
-        r = open_session(session, url + "/account/login", run)
+        r = open_session(session, o + "/account/login", run)
         if _failed(r):
             return False, _failed(r)
         _, boxes = _wait_for(session, run, lambda b: any(re.search(r"email|user", n, re.I) for n, _r in b))
         field = next((ref for name, ref in boxes if re.search(r"email|user", name, re.I)), "")
         if not field:
-            return False, "the login page of %s shows no user name field: sign in by hand (`shipwright browser login --host %s`)" % (url, url)
+            return False, "the login page of %s shows no user name field: sign in by hand (`shipwright browser login --host %s`)" % (o, o)
+        if not _on_origin(session, run, o):
+            pw(session, ["close"], run, timeout=60)
+            return False, "the login page of %s moved to another origin (%s): nothing was typed" % (o, _origin_of(current_url(session, run)) or "unknown")
+        one_page = next((ref for name, ref in boxes if re.search(r"password", name, re.I)), "")     # user name and password on one form
         pw(session, ["fill", field, user], run, timeout=30)
-        nxt = ""
-        for _ in range(6):             # the button reads "Loading" (disabled) until the page's scripts are ready: click it only when it is enabled
-            snap = _snap(session, run)
-            nxt = _button(snap, "Continue") or _button(snap, "Next") or _button(snap, "Sign in")
-            if nxt:
-                break
-            _settle(session, run, 3)
-        pw(session, ["click", nxt] if nxt else ["press", "Enter"], run, timeout=30)
-        _, boxes = _wait_for(session, run, lambda b: any(re.search(r"password", n, re.I) for n, _r in b), tries=8)
-        pwd = next((ref for name, ref in boxes if re.search(r"password", name, re.I)), "")
-        if not pwd:
-            return False, "the sign-in of %s did not reach a password field (single sign-on or another step): sign in by hand (`shipwright browser login --host %s`)" % (url, url)
+        if one_page:
+            pwd = one_page
+        else:
+            nxt = ""
+            for _ in range(6):         # the button reads "Loading" (disabled) until the page's scripts are ready: click it only when it is enabled
+                snap = _snap(session, run)
+                nxt = _button(snap, "Continue") or _button(snap, "Next")
+                if nxt:
+                    break
+                _settle(session, run, 3)
+            pw(session, ["click", nxt] if nxt else ["press", "Enter"], run, timeout=30)
+            _, boxes = _wait_for(session, run, lambda b: any(re.search(r"password", n, re.I) for n, _r in b), tries=8)
+            pwd = next((ref for name, ref in boxes if re.search(r"password", name, re.I)), "")
+            if not pwd:
+                return False, "the sign-in of %s did not reach a password field (single sign-on or another step): sign in by hand (`shipwright browser login --host %s`)" % (o, o)
+            if not _on_origin(session, run, o):
+                pw(session, ["close"], run, timeout=60)
+                return False, "the sign-in of %s moved to another origin (%s): the password was not typed" % (o, _origin_of(current_url(session, run)) or "unknown")
         pw(session, ["fill", pwd, password], run, timeout=30)
         pw(session, ["press", "Enter"], run, timeout=30)
         _settle(session, run, 6)
         landed = current_url(session, run)
         if not landed or "/account/login" in landed or landed.startswith(("chrome-error:", "about:")):
-            seen = " | ".join(l.strip(" -") for l in _snap(session, run).splitlines() if re.search(r"alert|error|incorrect|invalid|locked|expired", l, re.I))[:200]
+            seen = " | ".join(l.strip(" -") for l in _snap(session, run).splitlines() if re.search(r"alert|error|incorrect|invalid|locked|expired", l, re.I))
             pw(session, ["close"], run, timeout=60)
+            if landed and "/account/login" in landed:
+                _note_refused(o)
+            shown = _mask(urlparse(landed).geturl().split("?")[0].split("#")[0] if landed else "nothing", password, user)
+            says = _mask(seen, password, user)[:200]
             return False, ("the stored TEST user did not sign in on %s (landed on %s%s): check browser.env; nothing was changed"
-                           % (url, landed or "nothing", "; the page says: " + seen.replace(password, "***").replace(user, "***") if seen else ""))
+                           % (o, shown, "; the page says: " + says if says else ""))
         pw(session, ["state-save", str(state_file(session))], run, timeout=30)
         pw(session, ["close"], run, timeout=60)
         lock(session)
-        return True, "signed in on %s as the TEST user of browser.env (session %s)" % (url, session)
+        return True, "signed in on %s as the TEST user of browser.env (session %s)" % (o, session)
     except subprocess.TimeoutExpired:
-        return False, "ENV: the automatic sign-in on %s did not finish in time" % url
+        return False, "ENV: the automatic sign-in on %s did not finish in time" % o
     except (OSError, subprocess.SubprocessError) as e:
         return False, "ENV: could not run %s (%s)" % (CLI, type(e).__name__)
     finally:
@@ -258,7 +355,7 @@ def autologin(url: str, session: str, run=subprocess.run, as_host: str = "") -> 
 
 
 def check_one(url: str, session: str, run=subprocess.run, live: bool = False, auto: bool = True) -> tuple:
-    """(signed_in, text) for one origin: open /me and see where it lands; only a /account/login URL means signed out. Never signs in, never types.
+    """(signed_in, text) for one origin: open /me and see where it lands; only a /account/login URL means signed out. Signs in by itself only from a person's browser.env (see `autologin`).
     `live`: look in the browser that is already open (the window the person signed in to) instead of opening a fresh one."""
     _DEADLINE.append(time.time() + budget_s())
     try:
@@ -301,7 +398,7 @@ def login(url: str, session: str, done: bool = False, run=subprocess.run) -> dic
         if not done:
             open_session(session, url + "/account/login", run, headed=True)
             return {"ok": True, "text": ("opened %s/account/login in a visible window (session %s).\nSign in there as the staging TEST user, never a real person's account. "
-                                         "The plugin types nothing and stores no password.\nWhen the page shows you signed in, run: shipwright browser login --done --host %s"
+                                         "The plugin types nothing in this window and stores no password.\nWhen the page shows you signed in, run: shipwright browser login --done --host %s"
                                          % (url, session, url))}
         ok, text = check_one(url, session, run, live=True)      # the window the person signed in to: closing it first would drop session cookies
         if not ok:

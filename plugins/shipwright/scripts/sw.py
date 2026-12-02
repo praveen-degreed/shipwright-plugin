@@ -241,8 +241,8 @@ SHIPWRIGHT_EXPERTS = ("angular-nx-expert", "dotnet-expert", "fastapi-expert")
 
 
 def _check_one(url: str, session: str, run, auto: bool = True) -> tuple:
-    """(signed_in, text) for one origin, through Playwright (browser.py). `auto` is kept for callers; nothing signs in by itself any more: a person signs
-    in once (`shipwright browser login`) and the profile keeps the session."""
+    """(signed_in, text) for one origin, through Playwright (browser.py). `auto`: a signed-out host with an entry in the person's browser.env is signed in by itself (browser.autologin);
+    without one a person signs in once (`shipwright browser login`) and the profile keeps the session."""
     import browser
     return browser.check_one(url, session, run)
 
@@ -255,7 +255,7 @@ def _profile_row(profile: str):
 def browser_check(profile: str = "", host: str = "", run=subprocess.run, hosts=None) -> dict:
     """Is the browser session signed in? Opens the saved profile's URL (or --host) with Playwright and looks at where it lands. With `hosts` (a list) every origin is checked in the same session
     and the result has `results` per host: cookies are per host, so staging signed in says nothing about localhost.
-    Never signs in and never reads a credential; says what the person must do."""
+    Signs in by itself only from the person's own browser.env (browser.autologin) and never reads any other credential; says what the person must do."""
     p = _profile_row(profile)
     session = (p or {}).get("session") or "shipwright"
     if hosts:
@@ -278,7 +278,7 @@ def _production_host(url: str) -> bool:
 
 def browser_login(profile: str = "", host: str = "", done: bool = False, run=subprocess.run, home=None, manual: bool = False) -> dict:
     """Sign in once, keep the session. The person signs in themselves in a visible window as the staging TEST user (Playwright, a persistent profile);
-    the plugin types nothing and stores no password. Without `done` (and without --manual) it only checks; `--manual` opens the window. Never production."""
+    the plugin types a password only from the person's own browser.env and stores none. Without `done` (and without --manual) it only checks; `--manual` opens the window. Never production."""
     import browser
     p = _profile_row(profile)
     session = (p or {}).get("session") or "shipwright"
