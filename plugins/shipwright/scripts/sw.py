@@ -12,7 +12,7 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright profile add|list|use|remove ...    remember which test user/environment to use (never a secret)
     shipwright worktree new KEY --repo NAME | list | clean [--yes]   a worktree from the latest main for the work, and removing the finished ones (merged PR, no changes)
     shipwright stack where|ls|status|up|down|rm       a full local environment through the team's local-stack tool (SHIPWRIGHT_LOCAL_STACK) (needs a named human; shared remote database)
-    shipwright task init [--ui]|triage|approve|repro-test|gates|integrity|review|title-check|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|default|need-human|handoff|rebase|done|pr|show   per-worktree task state the hooks enforce
+    shipwright task init [--ui]|triage|approve|repro-test|gates|integrity|fix-shape|review|title-check|pr-update|figma|design-check|plan-review|surfaces|blast-radius|mark-ui|access|skip-verify|criteria-check|ux-review|fix-round|default|need-human|handoff|rebase|done|pr|show   per-worktree task state the hooks enforce
     shipwright task rebase --base REF             move the task onto a new base (a stacked item whose base moved, or main): merges REF, records it
     shipwright pack check|status PACK.json         a cited repo knowledge pack (symbols verified near the cited line); status shows staleness
     shipwright surface check FILE.json            a ticket's surfaces, work items and open questions, citations verified
@@ -54,6 +54,7 @@ from ticket import (MAX_COMMENTS, USEFUL_FIELD, SECTION_HEADS, MAX_FIELD_CHARS, 
 from checks import (_safe_rel, _check_ref, lint_report, KINDS, PLAYBOOK_LISTS, lint_playbook, playbook_warnings, _symbol_near, lint_pack, pack_status, SURFACE_LAYERS, lint_surfaces)  # noqa: E402,F401
 import capabilities  # noqa: E402
 import integrity  # noqa: E402
+import fixshape  # noqa: E402
 import redact  # noqa: E402
 import telemetry  # noqa: E402
 from capabilities import repo_review_skills, review_skills_config, review_skills_set  # noqa: E402,F401
@@ -519,6 +520,26 @@ def _integrity_gate(root, t: dict, base: str, save: bool = True) -> str:
     lines += ["  - " + f for f in findings]
     if findings and not ov:
         lines.append("  fix the tests, or if they must get weaker: shipwright task integrity --allow-weaker-tests --reason TEXT")
+    return "\n".join(lines)
+
+
+def _fixshape_gate(root, t: dict, base: str, save: bool = True) -> str:
+    """The built-in `fix-shape` gate: fails when the change adds a second entry point (a near-identical method, a wrapper that picks the argument)
+    or a caller-chosen boolean mode, unless an override with a reason is recorded (agents/angular-nx-expert.md "Fix shape")."""
+    if not integrity.is_repo(root):
+        if save:
+            t["gates"]["fix-shape"] = {"cmd": "shipwright task fix-shape", "exit": 0, "at": int(time.time()), "tail": "skipped: not a git checkout with commits", "skipped": True}
+        return "fix-shape: pass (skipped: not a git checkout with commits)"
+    findings = fixshape.check(root, base)
+    ov = t.get("fixshape_override")
+    ok = not findings or bool(ov)
+    tail = "clean" if not findings else ("; ".join(findings) + ("  [overridden: %s]" % ov["reason"] if ov else ""))
+    if save:
+        t["gates"]["fix-shape"] = {"cmd": "shipwright task fix-shape", "exit": 0 if ok else 1, "at": int(time.time()), "tail": tail[-400:]}
+    lines = ["fix-shape: " + ("pass" if ok else "FAIL") + (" (overridden)" if findings and ov else "")]
+    lines += ["  - " + f for f in findings]
+    if findings and not ov:
+        lines.append("  make one method decide and delete the other, or if a flag only the caller can know is right: shipwright task fix-shape --allow --reason TEXT")
     return "\n".join(lines)
 
 
@@ -1647,8 +1668,8 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
         for line in run_llm_evals(root, t, pb, files or all_files):
             print(line)
         print(_integrity_gate(root, t, base))
-        if "integrity" not in t.get("required_gates", []):
-            t["required_gates"] = sorted(set(t.get("required_gates", [])) | {"integrity"})
+        print(_fixshape_gate(root, t, base))
+        t["required_gates"] = sorted(set(t.get("required_gates", [])) | {"integrity", "fix-shape"})
         # the exit code is the verdict: a step that closes on `--run "shipwright task gates" --expect pass` must not close on a red gate (audit 2026-11-18, defect 1)
         gates_failed = [g for g in t.get("required_gates", []) if not ts.gate_ok((t.get("gates") or {}).get(g))]
         try:
@@ -1668,6 +1689,16 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             print("recorded: weaker tests allowed (%s); %d finding(s) listed in the PR body" % (why, len(findings)))
         else:
             print(_integrity_gate(root, t, diff_base(root), save=False))
+    elif sub == "fix-shape":
+        findings = fixshape.check(root, diff_base(root))
+        if "--allow" in a:
+            why = (_arg(a, "--reason", "") or "").strip()
+            if not why:
+                raise ValueError("--allow needs --reason TEXT (why a second method or a caller-chosen flag is right here); it is recorded and listed in the PR body")
+            t["fixshape_override"] = {"reason": why, "findings": findings, "at": int(time.time())}
+            print("recorded: fix-shape findings allowed (%s); %d finding(s) listed in the PR body" % (why, len(findings)))
+        else:
+            print(_fixshape_gate(root, t, diff_base(root), save=False))
     elif sub == "review":
         v = _arg(a, "--verdict")
         if v not in ("pass", "findings_addressed"):
@@ -1873,6 +1904,9 @@ def pr_body(t: dict) -> str:
     if t.get("integrity_override"):
         ov = t["integrity_override"]
         lines += ["", "## Tests made weaker on purpose", "- reason: %s" % ov["reason"]] + ["- %s" % f for f in ov.get("findings", [])]
+    if t.get("fixshape_override"):
+        ov = t["fixshape_override"]
+        lines += ["", "## Second entry point or caller flag kept on purpose", "- reason: %s" % ov["reason"]] + ["- %s" % f for f in ov.get("findings", [])]
     asks = [n for n in (t.get("need_human") or []) if n.get("status") == "open"]
     if asks:
         lines += ["", "## Open questions for you (the work went on with the default shown)"] + ["- [%s] %s (meanwhile: %s)" % (n["class"], n["question"], n["default"]) for n in asks]

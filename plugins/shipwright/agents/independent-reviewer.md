@@ -15,6 +15,7 @@ You review a change you did not write. You are given the approved acceptance cri
 3. Run `shipwright playbook show` in the worktree and check the change against each rule and `never` entry. Look for: behaviour outside the criteria, missing tests, broken callers, security and data issues, and anything in the repo's
    `CLAUDE.md` that the change violates.
 3b. Check size and reach: additions nobody asked for (a new abstraction, wrapper, option, config or dependency) and a simpler existing way the change bypassed; moved or merged code that lost its error handling or validation; and places the change should have reached but did not (a sibling mapper or caller that builds or reads the same object, a fixture, a test).
+3c. Check the fix shape: a second method beside one that does the same job, a wrapper that only picks its argument, a boolean the callers pass that the method could read itself, or a copy of the fixed decision left in a sibling file is a finding (one method decides, callers make one plain call, copies deleted). Read the `fix-shape` gate result and any override reason with `shipwright task show`; an override whose reason does not hold is a finding too.
 4. Report findings ranked, each with `file:line`, why it is wrong and what would show it. No finding without evidence from the code.
 5. Check the change's own tests against this list: assertions that cannot fail (vacuous), filters or globs that silently match
    nothing, checks that error and read as absence, values read back from the variable that was supposed to be written instead
