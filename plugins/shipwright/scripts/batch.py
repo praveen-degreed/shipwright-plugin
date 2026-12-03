@@ -97,6 +97,41 @@ def batch_of(key: str) -> dict:
     return best
 
 
+def mine_batch(key: str) -> dict:
+    """The newest batch that names KEY and was planned in THIS session (a batch another terminal planned is that terminal's, never a gate here), or {}.
+    A batch with no recorded session (an old one) still counts."""
+    b = batch_of(key)
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if b and b.get("session") and sid and b["session"] != sid:
+        return {}
+    return b
+
+
+def drop(key: str, reason: str) -> str:
+    """The exit from a batch gate: KEY leaves every batch that names it, with the reason on record (`shipwright batch drop KEY --reason TEXT`). A batch left
+    with one ticket stops gating it. Only a person's reason: it says why this ticket is not part of that design."""
+    if len((reason or "").strip()) < 15:
+        raise BatchError("--reason TEXT (at least a sentence): why %s is not part of that batch's design" % key)
+    n = 0
+    for f in sorted(_dir().glob("*.json")) if _dir().is_dir() else []:
+        try:
+            b = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if key not in (b.get("keys") or []):
+            continue
+        b["keys"] = [k for k in b["keys"] if k != key]
+        for g in b.get("groups") or []:
+            g["keys"] = [k for k in g.get("keys") or [] if k != key]
+            g["overlap"] = bool(g.get("overlap")) and len(g["keys"]) > 1
+        b.setdefault("dropped_tickets", []).append({"ticket": key, "reason": reason.strip(), "at": time.time(), "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")})
+        _write(f, b)
+        n += 1
+    if not n:
+        return "%s is in no batch: nothing to drop" % key
+    return "%s left %d batch(es): %s. It is no longer held by them; the reason is on the batch record." % (key, n, reason.strip())
+
+
 def _checklist():
     import checklist
     return checklist
@@ -118,18 +153,21 @@ def _all_checklists() -> dict:
     return out
 
 
+def same_session(a: dict, b: dict) -> bool:
+    """Did one terminal (one Claude Code session) work both checklists? Work is per session: a ticket another terminal worked is that terminal's, never this one's."""
+    return bool(set(a.get("sessions") or []) & set(b.get("sessions") or []))
+
+
 def peers(key: str, s: dict) -> list:
-    """The other bug tickets in flight with KEY: open bug checklists worked in one of the same sessions, and open tickets a source recheck of
-    KEY found sharing a place with it. A batch names its keys itself; these are the ones the CLI finds without being told."""
+    """The other bug tickets in flight with KEY: open bug checklists worked in one of the SAME sessions. A ticket another terminal works, or one a
+    source recheck found elsewhere, is not a peer: it never gates this session (name it in `shipwright batch plan` to design them together on purpose)."""
     if not _open_bug(s):
         return []
-    mine = set(s.get("sessions") or [])
-    shared = {x.get("key") for c in s.get("source_checks") or [] for x in c.get("shared") or []}
     out = []
     for k, o in _all_checklists().items():
         if k == key or not _open_bug(o):
             continue
-        if (mine & set(o.get("sessions") or [])) or k in shared:
+        if same_session(s, o):
             out.append(k)
     return sorted(out)
 
@@ -302,7 +340,7 @@ def plan(keys: list, touch: dict = None, run=subprocess.run, prs=None) -> dict:
     for k in keys:
         left = [p for p in peers(k, tickets[k]["state"]) if p not in keys]
         if left:
-            raise BatchError("%s is in flight with %s (the same session, or a shared source): name every ticket in flight, `shipwright batch plan %s`"
+            raise BatchError("%s is in flight with %s (worked in this session): name every ticket in flight, `shipwright batch plan %s`"
                              % (k, ", ".join(left), " ".join(sorted(set(keys) | set(left)))))
     for k in keys:
         tickets[k]["places"] = places(k, tickets[k]["state"], (touch or {}).get(k, ()), run)
@@ -706,7 +744,7 @@ def ask_show(bid: str) -> str:
 
 def round_refusal(key: str) -> str:
     """Why `shipwright ask open KEY` is the wrong round: KEY is one of several bug tickets in flight, whose questions are asked once together."""
-    b = batch_of(key)
+    b = mine_batch(key)
     if b and len(b.get("keys") or []) > 1:
         return ("%s is in batch %s (%s): its questions are asked in the batch's one round, `shipwright batch ask open %s`"
                 % (key, b["id"], ", ".join(b["keys"]), b["id"]))
@@ -735,7 +773,7 @@ def gate(key: str, s: dict, worktree: bool = False, base_ref: str = "", repo: st
         return ""
     what = "`shipwright worktree new`" if worktree else "item 9"
     p = peers(key, s)
-    b = batch_of(key)
+    b = mine_batch(key)
     if not b:
         if not p:
             return ""
@@ -793,15 +831,16 @@ def gate(key: str, s: dict, worktree: bool = False, base_ref: str = "", repo: st
 # ---------------------------------------------------------------- source recheck escalation
 
 def shared_places(key: str, rec: dict) -> list:
-    """Places a source recheck of KEY found that are another open bug ticket's source, fix place or uncovered place: one design across the
-    tickets, not a line in the PR. [{key, repo, path}]."""
+    """Places a source recheck of KEY found that are another open bug ticket's source, fix place or uncovered place, among the tickets THIS session
+    works: one design across the tickets, not a line in the PR. [{key, repo, path}]."""
     out = []
     mine = {(p.get("repo") or "", _norm(p.get("path"))) for p in rec.get("producers") or []}
     if not mine:
         return out
+    me = _checklist().load(key) or {}
     for k, o in _all_checklists().items():
-        if k == key or not _open_bug(o) or not ((o.get("phase1") or {}).get("answers")):
-            continue
+        if k == key or not _open_bug(o) or not ((o.get("phase1") or {}).get("answers")) or not same_session(me, o):
+            continue                                  # only tickets this session works: another terminal's tickets are theirs
         theirs = files_of(places(k, o))
         for f in sorted(mine):
             if f in theirs or (not f[0] and any(t[1] == f[1] for t in theirs)) or any(not t[0] and t[1] == f[1] for t in theirs):
@@ -842,6 +881,9 @@ def main(a: list) -> int:
                 touch.setdefault(k, []).append(rest)
             b = plan(keys, touch)
             print(render(b) + "\n\n" + next_step(b))
+            return 0
+        if sub == "drop":
+            print(drop(a[1] if len(a) > 1 else "", _arg(a, "--reason")))
             return 0
         if sub == "show":
             ref = a[1] if len(a) > 1 else ""
