@@ -472,6 +472,26 @@ def test_the_prompt_hint_says_finished_instead_of_resume(repo, tmp_path, capsys,
     assert "already finished PD-1" in out and "pull/4649" in out and "Resume it now" not in out
 
 
+def test_a_ticket_handed_to_a_new_session_moves_to_it_and_leaves_the_old_sessions_batch(repo, tmp_path, monkeypatch):
+    """PD-139786: restarted in the old terminal, then handed to a new one. It kept the old session id, so it still counted as a peer of that
+    session's other tickets and the batch gate stopped item 9 in the new terminal too."""
+    import batch
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-OLD")
+    close = close_until(3, repo, tmp_path)
+    s = state()
+    assert s["sessions"] == ["sess-OLD"]
+    other = {**s, "ticket": "PD-2", "sessions": ["sess-OLD"]}
+    assert batch.same_session(s, other)                       # in the old terminal the two tickets are one batch
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-NEW")
+    step("done", "3", "PD-1", "--run", close, "--expect", "fail", "--symptom", "KeyError", "--cwd", str(repo))
+    s2 = state()
+    assert s2["sessions"] == ["sess-NEW"]                     # taken over: it left the old session
+    assert not batch.same_session(s2, other)                  # so the old session's other ticket is no peer in the new terminal
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-NEW")
+    step("list", "PD-1")
+    assert state()["sessions"] == ["sess-NEW"]                # looking changes nothing
+
+
 def test_the_stop_hook_holds_this_sessions_open_checklist_before_any_task(repo, tmp_path, monkeypatch):
     """AIDATASCI-5116: the run ended at item 3 asking for staging write approval; no task existed yet, so nothing held it."""
     import finish_gate

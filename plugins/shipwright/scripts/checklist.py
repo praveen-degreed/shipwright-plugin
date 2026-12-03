@@ -118,7 +118,10 @@ def load(key: str) -> dict:
 def save(key: str, s: dict) -> None:
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if sid and sid not in s.setdefault("sessions", []):
-        s["sessions"] = (s["sessions"] + [sid])[-10:]   # the sessions that worked this checklist: the Stop hook holds only those, never an unrelated one
+        # Work is per terminal session: a session that changes a ticket's checklist takes the ticket over, so the ticket leaves the session that held it
+        # and no longer counts as that session's work (PD-139786 handed to a new terminal still gated it as a peer of the old batch's tickets).
+        # The Stop hook holds only the session that works it, never an unrelated one. A resumed session keeps its id; subagents share their parent's.
+        s["sessions"] = [sid]
     f = state_path(key)
     f.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(f.parent), prefix=".checklist.")
