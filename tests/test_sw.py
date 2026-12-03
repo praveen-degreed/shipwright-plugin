@@ -2253,7 +2253,7 @@ def test_fe_workspace_auto_gates_are_the_repo_approved_targeted_ones():
     gates = {g["name"]: g for g in pb["gates"]}
     auto = {n for n, g in gates.items() if g.get("auto", "<" not in g["cmd"] and not g.get("affected_only"))}
     assert auto == {"jest-related-lxp", "lint-affected", "build-affected"}
-    assert "--findRelatedTests {changed:apps/lxp/src/**/*.ts}" in gates["jest-related-lxp"]["cmd"] and "--base=origin/main" in gates["lint-affected"]["cmd"]
+    assert "{changed:apps/lxp/src/**/*.spec.ts}" in gates["jest-related-lxp"]["cmd"] and "--findRelatedTests" not in gates["jest-related-lxp"]["cmd"] and "--base=origin/main" in gates["lint-affected"]["cmd"]
     # PD-135675 (2026-11-27): 13 Jest workers on 1174 suites filled 13 GB of swap; the workers are capped and recycled
     assert "--maxWorkers=4 --workerIdleMemoryLimit=1GB" in gates["jest-related-lxp"]["cmd"]
     for heavy in ("build-lxp", "test-lxp-ci"):

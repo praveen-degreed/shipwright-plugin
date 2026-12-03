@@ -6,9 +6,9 @@
  "gates": [
   {
    "name": "jest-related-lxp",
-   "cmd": "npx jest --config apps/lxp/jest.config.dev.mts --no-coverage --forceExit --maxWorkers=4 --workerIdleMemoryLimit=1GB --findRelatedTests {changed:apps/lxp/src/**/*.ts}",
+   "cmd": "npx jest --config apps/lxp/jest.config.dev.mts --no-coverage --forceExit --maxWorkers=4 --workerIdleMemoryLimit=1GB {changed:apps/lxp/src/**/*.spec.ts}",
    "cwd": ".",
-   "what": "Targeted Jest on the changed apps/lxp files and the specs that import them (the dependents), with the apps/lxp config. Changes under libs/ are not covered here: run that lib's own jest.config.mts by hand (a wrong config silently reports 'No tests found')",
+   "what": "Jest on only the apps/lxp spec files the change touches, with the apps/lxp config. It does not run the specs that import a changed file: a changed shared file can reach 100+ specs through routing, which is the heavy run the repo forbids locally (CI runs them). A change with no changed spec file skips this gate. Changes under libs/ are not covered here: run that lib's own jest.config.mts by hand (a wrong config silently reports 'No tests found')",
    "affected_only": false,
    "source": {
     "path": "kb/repo-instructions/lifecycle.md",
