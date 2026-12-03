@@ -155,7 +155,11 @@ def _all_checklists() -> dict:
 
 def same_session(a: dict, b: dict) -> bool:
     """Did one terminal (one Claude Code session) work both checklists? Work is per session: a ticket another terminal worked is that terminal's, never this one's."""
-    return bool(set(a.get("sessions") or []) & set(b.get("sessions") or []))
+    mine = set(a.get("sessions") or [])
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if sid and mine and sid not in mine:
+        mine = {sid}      # the ticket asked about, a session did not work yet, is taken over by the session asking (`checklist.save`): the gate sees that owner now, before its first change
+    return bool(mine & set(b.get("sessions") or []))
 
 
 def peers(key: str, s: dict) -> list:

@@ -487,6 +487,17 @@ def test_looking_at_another_terminals_ticket_does_not_make_this_session_own_it(m
     assert cl.load("PD-2")["sessions"] == ["sess-2"]
 
 
+def test_a_ticket_handed_to_a_new_terminal_is_gated_by_that_terminals_work_before_its_first_change(monkeypatch):
+    """PD-139786: the takeover only happened at the first save, but the batch gate runs before it, so the new terminal was still gated by the old one's tickets."""
+    ticket("PD-5", CATALOG, monkeypatch=monkeypatch, session="sess-OLD")
+    ticket("PD-6", CATALOG, monkeypatch=monkeypatch, session="sess-OLD")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-OLD")
+    assert batch.peers("PD-6", cl.load("PD-6")) == ["PD-5"]                 # in the old terminal they are one batch
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-NEW")
+    assert batch.peers("PD-6", cl.load("PD-6")) == []                       # handed to the new terminal: it is not gated by the old terminal's other ticket
+    assert cl.load("PD-6")["sessions"] == ["sess-OLD"]                      # nothing was written by asking
+
+
 def test_a_batch_another_terminal_planned_never_gates_this_one_and_batch_drop_is_the_exit(monkeypatch, tmp_path, quiet):
     _planned(monkeypatch, tmp_path)                                         # a batch planned in sess-1 names PD-3 and others
     b = batch.batch_of("PD-3")
