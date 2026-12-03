@@ -131,6 +131,23 @@ def describe(key: str, now: float = None) -> dict:
     }
 
 
+def sessions_of(ticket: str) -> set:
+    """The sessions (terminals) that worked this ticket: the ones recorded on its checklist and on its task."""
+    d = home() / "tasks" / ticket
+    out = set()
+    for name in ("checklist", "state"):
+        try:
+            out |= set(json.loads((d / (name + ".json")).read_text()).get("sessions") or [])
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+    return out
+
+
+def mine(rows: list, session_id: str) -> list:
+    """The rows (unfinished() or interrupted()) of tickets THIS session worked. Work is per terminal session: with no session id, nothing is anyone's."""
+    return [r for r in rows if session_id and session_id in sessions_of(r["ticket"])]
+
+
 def unfinished(max_age_days: int = 14, now: float = None) -> list:
     now = now or time.time()
     root = home() / "tasks"

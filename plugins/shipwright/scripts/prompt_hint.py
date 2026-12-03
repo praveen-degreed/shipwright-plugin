@@ -69,7 +69,8 @@ def decide(event: dict):
                    "given, treat the request as a new feature with a working name and ask for the Jira key in the question round only if one exists." % what)
     try:
         import resume
-        cut = [r["ticket"] for r in resume.interrupted(3)]
+        sid = str(event.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")
+        cut = [r["ticket"] for r in resume.mine(resume.interrupted(3), sid)]     # only work THIS session did: a new terminal never continues another one's
     except Exception:  # noqa: BLE001
         cut = []
     if cut and not keys and re.match(r"\s*(continue|resume|go on|carry on|keep going|proceed|retry|try again)\b", prompt, re.I):

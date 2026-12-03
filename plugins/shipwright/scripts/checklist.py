@@ -2604,8 +2604,8 @@ def main(a: list, run=subprocess.run) -> int:
             if planned:
                 print("not needed for this ticket: item(s) %s (`shipwright step list` says why; `shipwright step need N --reason TEXT` adds one back)"
                       % ", ".join(map(str, planned)), file=sys.stderr)
-        if sub in ("show", "list") and current(s) is not None and os.environ.get("CLAUDE_CODE_SESSION_ID", "") not in s.get("sessions", [""]):
-            save(key, s)        # a session that looked at an open checklist owns it: the Stop hook holds it until the checklist is closed
+        if sub in ("show", "list") and current(s) is not None and not s.get("sessions"):
+            save(key, s)        # a session that looks at an open checklist NO terminal has worked owns it (the Stop hook holds it until it is closed); one another terminal works stays theirs
         if sub == "show":
             print(show(key, s))
         elif sub == "list":

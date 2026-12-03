@@ -29,20 +29,32 @@ def needs_setup() -> bool:
     return not os.path.exists(os.path.join(home, ".setup-done"))
 
 
-def unfinished_hint() -> str:
-    """Other sessions' unfinished work, mentioned and never started. Work is per terminal (per Claude Code session): a new terminal does not resume, continue or
-    act on what another one left, whether it was cut off or is still running there. `claude --resume` continues the same session; `shipwright resume KEY` is the
-    person's explicit choice."""
+def unfinished_hint(session_id: str = "") -> str:
+    """Unfinished work, split by whose it is. Work is per terminal session. THIS session's own cut-off work (`claude --resume` keeps the session id) is resumed
+    automatically; other sessions' unfinished tickets are only named, never started: a new terminal does not resume, continue or act on them."""
     try:
         import resume
-        rows = [r for r in resume.unfinished(7) if r["age_s"] is not None][:3]
+        rows = [r for r in resume.unfinished(7) if r["age_s"] is not None][:6]
+        own = resume.mine(rows, session_id)
+        cut = [r for r in resume.mine(resume.interrupted(3), session_id) if r["ticket"] in {x["ticket"] for x in rows}]
     except Exception:  # noqa: BLE001  a hint must never break a session
         return ""
-    if not rows:
-        return ""
-    lines = ["%s (%s, %s)" % (r["ticket"], r["phase"], r["status"]) for r in rows]
-    return ("Other Shipwright sessions on this machine left work unfinished: " + "; ".join(lines) + ". It is NOT this session's work: do not resume, continue, "
-            "start or mention it unless the person asks for it by name (`shipwright resume KEY` shows where it stood). Work is per terminal session.")
+    others = [r for r in rows if r not in own][:3]
+    parts = []
+    if cut:
+        k = cut[0]
+        parts.append("This session was cut off while working on %s (%s). RESUME IT AUTOMATICALLY: when the person sends their first message, say in one line that you are "
+                     "resuming %s, run `shipwright resume %s`, read the files it lists, and carry on from the recorded next step with the shipwright:ship skill, without asking and "
+                     "without starting over (never run `shipwright task init` again if a task exists). Only if their message is clearly about something else, answer that first "
+                     "and mention the unfinished work in one line." % (k["ticket"], k["phase"], k["ticket"], k["ticket"]))
+    elif own:
+        parts.append("This session's own unfinished work: " + "; ".join("%s (%s, %s)" % (r["ticket"], r["phase"], r["status"]) for r in own)
+                     + ". Offer to continue it (`shipwright resume KEY`); do not start it unasked.")
+    if others:
+        parts.append("Other Shipwright sessions on this machine left work unfinished: " + "; ".join("%s (%s, %s)" % (r["ticket"], r["phase"], r["status"]) for r in others)
+                     + ". It is NOT this session's work: do not resume, continue, start or act on it unless the person asks for it by name (`shipwright resume KEY` shows where it "
+                     "stood). Work is per terminal session.")
+    return "\n".join(parts)
 
 
 def decide(event: dict):
@@ -53,7 +65,7 @@ def decide(event: dict):
     except taskstate.TaskStateError as e:
         return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": taskstate.state_warning(e)}}
     if not t or t.get("status") != "active":
-        parts = [x for x in (SETUP_HINT if needs_setup() else "", unfinished_hint()) if x]
+        parts = [x for x in (SETUP_HINT if needs_setup() else "", unfinished_hint(str(event.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or ""))) if x]
         if parts:
             return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(parts)}}
         return None

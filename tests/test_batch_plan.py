@@ -307,7 +307,7 @@ def test_another_terminals_ticket_never_gates_this_one_even_on_the_same_source(m
     rec = {"producers": [{"repo": "degreed-coach-builder", "path": CATALOG, "line": 3, "covered": False}]}
     assert batch.shared_places("PD-1", rec) == []
     assert batch.peers("PD-1", cl.load("PD-1")) == []
-    assert batch.build_refusal("PD-1", cl.load("PD-1")) == "" if hasattr(batch, "build_refusal") else True
+    assert batch.gate("PD-1", cl.load("PD-1")) == ""                          # nothing holds item 9 of this session
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-1")
     o = cl.load("PD-2")
     o["sessions"] = ["sess-1", "sess-2"]                                    # a terminal that works both is a batch again
@@ -467,3 +467,35 @@ def test_the_batch_round_reaches_tickets_whose_own_round_closed_before_the_batch
     assert sorted(a[0] for a in pack["applies"]) == ["PD-1", "PD-2", "PD-3"]          # not dropped for the closed tickets
     old = next(q for q in rnd if q["question"].startswith("One PR per ticket"))
     assert old["status"] == "open" and old["default"] == "earlier answer: One PR per ticket, stacked"   # confirmed again, not inherited
+
+
+def test_a_ticket_another_terminal_works_is_not_a_peer_even_when_a_recheck_listed_it(monkeypatch):
+    """The old rule counted `shared` (a source recheck's finding, any session). Record it: it must still not make PD-2 a peer of PD-1."""
+    ticket("PD-2", CATALOG, monkeypatch=monkeypatch, session="sess-2")
+    ticket("PD-1", CATALOG, monkeypatch=monkeypatch, session="sess-1")
+    s = cl.load("PD-1")
+    s["source_checks"][-1]["shared"] = [{"key": "PD-2", "repo": "degreed-coach-builder", "path": CATALOG}]
+    cl.save("PD-1", s)
+    assert batch.peers("PD-1", cl.load("PD-1")) == []
+    assert batch.gate("PD-1", cl.load("PD-1")) == ""
+
+
+def test_looking_at_another_terminals_ticket_does_not_make_this_session_own_it(monkeypatch, capsys):
+    ticket("PD-2", CATALOG, monkeypatch=monkeypatch, session="sess-2")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-1")
+    cl.main(["show", "PD-2"])
+    assert cl.load("PD-2")["sessions"] == ["sess-2"]
+
+
+def test_a_batch_another_terminal_planned_never_gates_this_one_and_batch_drop_is_the_exit(monkeypatch, tmp_path, quiet):
+    _planned(monkeypatch, tmp_path)                                         # a batch planned in sess-1 names PD-3 and others
+    b = batch.batch_of("PD-3")
+    assert b and batch.mine_batch("PD-3") == b                               # the planner's own session: it applies
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-9")
+    assert batch.mine_batch("PD-3") == {}                                    # another terminal: never a gate
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-1")
+    with pytest.raises(batch.BatchError):
+        batch.drop("PD-3", "no")                                             # a reason of at least a sentence
+    out = batch.drop("PD-3", "PD-3 is a different bug from the others; the person said so")
+    assert "left" in out and "PD-3" not in batch.batch_of("PD-3").get("keys", [])
+    assert batch.drop("PD-3", "PD-3 is a different bug from the others; the person said so").endswith("nothing to drop")

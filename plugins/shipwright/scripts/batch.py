@@ -97,6 +97,41 @@ def batch_of(key: str) -> dict:
     return best
 
 
+def mine_batch(key: str) -> dict:
+    """The newest batch that names KEY and was planned in THIS session (a batch another terminal planned is that terminal's, never a gate here), or {}.
+    A batch with no recorded session (an old one) still counts."""
+    b = batch_of(key)
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if b and b.get("session") and sid and b["session"] != sid:
+        return {}
+    return b
+
+
+def drop(key: str, reason: str) -> str:
+    """The exit from a batch gate: KEY leaves every batch that names it, with the reason on record (`shipwright batch drop KEY --reason TEXT`). A batch left
+    with one ticket stops gating it. Only a person's reason: it says why this ticket is not part of that design."""
+    if len((reason or "").strip()) < 15:
+        raise BatchError("--reason TEXT (at least a sentence): why %s is not part of that batch's design" % key)
+    n = 0
+    for f in sorted(_dir().glob("*.json")) if _dir().is_dir() else []:
+        try:
+            b = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if key not in (b.get("keys") or []):
+            continue
+        b["keys"] = [k for k in b["keys"] if k != key]
+        for g in b.get("groups") or []:
+            g["keys"] = [k for k in g.get("keys") or [] if k != key]
+            g["overlap"] = bool(g.get("overlap")) and len(g["keys"]) > 1
+        b.setdefault("dropped_tickets", []).append({"ticket": key, "reason": reason.strip(), "at": time.time(), "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")})
+        _write(f, b)
+        n += 1
+    if not n:
+        return "%s is in no batch: nothing to drop" % key
+    return "%s left %d batch(es): %s. It is no longer held by them; the reason is on the batch record." % (key, n, reason.strip())
+
+
 def _checklist():
     import checklist
     return checklist
@@ -305,7 +340,7 @@ def plan(keys: list, touch: dict = None, run=subprocess.run, prs=None) -> dict:
     for k in keys:
         left = [p for p in peers(k, tickets[k]["state"]) if p not in keys]
         if left:
-            raise BatchError("%s is in flight with %s (the same session, or a shared source): name every ticket in flight, `shipwright batch plan %s`"
+            raise BatchError("%s is in flight with %s (worked in this session): name every ticket in flight, `shipwright batch plan %s`"
                              % (k, ", ".join(left), " ".join(sorted(set(keys) | set(left)))))
     for k in keys:
         tickets[k]["places"] = places(k, tickets[k]["state"], (touch or {}).get(k, ()), run)
@@ -709,7 +744,7 @@ def ask_show(bid: str) -> str:
 
 def round_refusal(key: str) -> str:
     """Why `shipwright ask open KEY` is the wrong round: KEY is one of several bug tickets in flight, whose questions are asked once together."""
-    b = batch_of(key)
+    b = mine_batch(key)
     if b and len(b.get("keys") or []) > 1:
         return ("%s is in batch %s (%s): its questions are asked in the batch's one round, `shipwright batch ask open %s`"
                 % (key, b["id"], ", ".join(b["keys"]), b["id"]))
@@ -738,7 +773,7 @@ def gate(key: str, s: dict, worktree: bool = False, base_ref: str = "", repo: st
         return ""
     what = "`shipwright worktree new`" if worktree else "item 9"
     p = peers(key, s)
-    b = batch_of(key)
+    b = mine_batch(key)
     if not b:
         if not p:
             return ""
@@ -846,6 +881,9 @@ def main(a: list) -> int:
                 touch.setdefault(k, []).append(rest)
             b = plan(keys, touch)
             print(render(b) + "\n\n" + next_step(b))
+            return 0
+        if sub == "drop":
+            print(drop(a[1] if len(a) > 1 else "", _arg(a, "--reason")))
             return 0
         if sub == "show":
             ref = a[1] if len(a) > 1 else ""
