@@ -524,8 +524,8 @@ def _integrity_gate(root, t: dict, base: str, save: bool = True) -> str:
 
 
 def _fixshape_gate(root, t: dict, base: str, save: bool = True) -> str:
-    """The built-in `fix-shape` gate: fails when the change adds a second entry point (a near-identical method, a wrapper that picks the argument)
-    or a caller-chosen boolean mode, unless an override with a reason is recorded (agents/angular-nx-expert.md "Fix shape")."""
+    """The built-in `fix-shape` gate: fails when the change leaves one decision in more than one place (a condition written twice, callers choosing
+    a mode, a twin or wrapper of a reachable method), unless an override with a reason is recorded (agents/angular-nx-expert.md "Fix shape")."""
     if not integrity.is_repo(root):
         if save:
             t["gates"]["fix-shape"] = {"cmd": "shipwright task fix-shape", "exit": 0, "at": int(time.time()), "tail": "skipped: not a git checkout with commits", "skipped": True}
@@ -539,7 +539,7 @@ def _fixshape_gate(root, t: dict, base: str, save: bool = True) -> str:
     lines = ["fix-shape: " + ("pass" if ok else "FAIL") + (" (overridden)" if findings and ov else "")]
     lines += ["  - " + f for f in findings]
     if findings and not ov:
-        lines.append("  make one method decide and delete the other, or if a flag only the caller can know is right: shipwright task fix-shape --allow --reason TEXT")
+        lines.append("  decide it once in one method that every caller calls plainly, or if only the caller can know the fact: shipwright task fix-shape --allow --reason TEXT")
     return "\n".join(lines)
 
 
