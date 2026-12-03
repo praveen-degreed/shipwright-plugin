@@ -166,6 +166,21 @@ def test_a_red_must_show_the_symptom_and_a_missing_test_runner_is_not_a_red(repo
     assert state()["items"][2]["status"] == "open"
 
 
+WHOLE = ["npx jest -c apps/lxp/jest.config.dev.mts", "npx jest -c apps/lxp/jest.config.dev.mts --coverage=false", "cd x && npx nx test lxp", "node_modules/.bin/jest --config=jest.config.ts"]
+SCOPED = ["npx jest -c apps/lxp/jest.config.dev.mts --coverage=false apps/lxp/src/app/a/b.facade.spec.ts", "npx jest -c cfg.mts a.spec.ts", "npx jest -c cfg.mts -t 'caps the topic'",
+          "npx jest -c cfg.mts --testPathPattern=builder", "npx jest -c cfg.mts apps/lxp/src/app/maestro", "pytest tests/test_a.py", "dotnet test X.csproj --filter Name~A"]
+
+
+def test_a_jest_command_that_names_no_spec_is_refused_before_it_runs(tmp_path):
+    """PD-139786: an unscoped red ran the whole lxp suite (12 GB, 15 minutes), and item 11 then had to repeat it exactly."""
+    for c in WHOLE:
+        assert "whole suite" in cl.unscoped_jest(c), c
+        with pytest.raises(cl.StepError, match="whole suite"):
+            cl.check_run(c, "fail", cwd=str(tmp_path), symptom="x", run=lambda *a, **k: pytest.fail("the command must not run"))
+    for c in SCOPED:
+        assert cl.unscoped_jest(c) == "", c
+
+
 def test_a_cite_must_quote_its_line_also_through_git(repo, tmp_path):
     close_until(5, repo, tmp_path)
     step("done", "5", "PD-1", "--cite", "a.py:2", "--quote", "return 2", "--repo", str(repo))

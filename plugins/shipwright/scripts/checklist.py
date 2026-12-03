@@ -463,9 +463,36 @@ def check_cite(spec_: str, quote: str, repo: str = "", ref: str = "", run=subpro
     return e
 
 
+JEST_CMD = re.compile(r"(^|[\s/;&|])jest(\s|$)|\bnx\s+test\b")
+JEST_VALUE_FLAGS = ("-c", "--config", "--projects", "--rootDir", "--maxWorkers", "-w", "--shard")
+JEST_SCOPE_FLAGS = ("--testPathPattern", "--findRelatedTests", "--runTestsByPath", "--testNamePattern", "-t", "--onlyChanged", "-o")
+
+
+def unscoped_jest(cmd: str) -> str:
+    """Why a Jest command would run a whole suite, or "": it names no spec file, folder, name pattern or related file. A whole app suite takes about
+    12 GB and 15 minutes (PD-139786), and item 11 must repeat the red command exactly, so the red command is scoped from the start."""
+    if not JEST_CMD.search(cmd):
+        return ""
+    toks, skip = cmd.split(), False
+    for t in toks:
+        if skip:
+            skip = False
+        elif t in JEST_VALUE_FLAGS:
+            skip = True
+        elif t.split("=")[0] in JEST_SCOPE_FLAGS:
+            return ""
+        elif re.search(r"\.(spec|test)\.[cm]?[jt]sx?$", t) or (not t.startswith("-") and "/" in t and not t.endswith("/jest") and "node_modules" not in t):
+            return ""
+    return ("this Jest command names no spec file, folder or test name, so it runs the whole suite (about 12 GB and 15 minutes; it can bring the machine down). "
+            "Scope it to the one failing spec, for example `npx jest -c CONFIG --coverage=false path/to/the.spec.ts`: item 11 must repeat this exact command on the fix")
+
+
 def check_run(cmd: str, expect: str, cwd: str = "", timeout: int = RUN_TIMEOUT, run=subprocess.run, wt: str = "", symptom: str = "") -> dict:
     if expect not in ("fail", "pass"):
         raise StepError("--run needs --expect fail or --expect pass")
+    why_whole = unscoped_jest(cmd)
+    if why_whole:
+        raise StepError(why_whole)
     if expect == "fail" and not (symptom or "").strip():
         raise StepError("a run expected to fail needs --symptom TEXT: words of the reported symptom its output must contain (the error text, the wrong value), "
                         "so a red for another reason (a missing tool, a typo) is not taken for the bug")
