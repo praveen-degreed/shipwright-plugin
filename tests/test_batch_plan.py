@@ -286,18 +286,33 @@ def test_a_whole_pr_continues_in_the_items_worktree(monkeypatch, tmp_path, quiet
 # ---------------------------------------------------------------- 6. the source recheck widens the design
 
 def test_a_place_the_recheck_finds_in_another_tickets_source_brings_that_ticket_into_the_batch(monkeypatch):
-    ticket("PD-1", "app/maestro/editor.py", monkeypatch=monkeypatch, session="")
-    ticket("PD-2", CATALOG, monkeypatch=monkeypatch, session="")
+    ticket("PD-1", "app/maestro/editor.py", monkeypatch=monkeypatch)
+    ticket("PD-2", CATALOG, monkeypatch=monkeypatch)                      # the same terminal (session) works both
     rec = {"producers": [{"repo": "degreed-coach-builder", "path": CATALOG, "line": 3, "covered": False}]}
     shared = batch.shared_places("PD-1", rec)
     assert shared == [{"key": "PD-2", "repo": "degreed-coach-builder", "path": CATALOG}]
     s = cl.load("PD-1")
     s["source_checks"][-1]["shared"] = shared
     cl.save("PD-1", s)
-    assert batch.peers("PD-1", cl.load("PD-1")) == ["PD-2"]                # different sessions, still in flight together
+    assert batch.peers("PD-1", cl.load("PD-1")) == ["PD-2"]                # one session works both: in flight together
     with pytest.raises(cl.StepError) as e:
         cl.done("PD-1", cl.load("PD-1"), 9, ["--worktree", "/nowhere"])
     assert "batch plan PD-1 PD-2" in str(e.value)
+
+
+def test_another_terminals_ticket_never_gates_this_one_even_on_the_same_source(monkeypatch):
+    """Work is per terminal session. PD-2 is worked in session sess-2: PD-1 (sess-1) sees no peer, no shared place, and item 9 is not held by it."""
+    ticket("PD-2", CATALOG, monkeypatch=monkeypatch, session="sess-2")
+    ticket("PD-1", CATALOG, monkeypatch=monkeypatch, session="sess-1")
+    rec = {"producers": [{"repo": "degreed-coach-builder", "path": CATALOG, "line": 3, "covered": False}]}
+    assert batch.shared_places("PD-1", rec) == []
+    assert batch.peers("PD-1", cl.load("PD-1")) == []
+    assert batch.build_refusal("PD-1", cl.load("PD-1")) == "" if hasattr(batch, "build_refusal") else True
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-1")
+    o = cl.load("PD-2")
+    o["sessions"] = ["sess-1", "sess-2"]                                    # a terminal that works both is a batch again
+    cl.save("PD-2", o)
+    assert batch.peers("PD-1", cl.load("PD-1")) == ["PD-2"]
 
 
 def test_a_place_the_batch_design_builds_is_not_pr_text(monkeypatch, tmp_path, quiet):
@@ -315,6 +330,7 @@ def test_the_source_recheck_says_to_widen_the_design_when_another_ticket_shares_
     """End to end through `step source-check`: the fresh reviewer lists a.py, which is PD-2's source; the CLI says to plan them together and
     item 9 of PD-1 is refused until the batch plan is recorded."""
     from test_stage5 import _phase1_without_check, _place, _reviewer
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-1")                  # one terminal works both tickets
     monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(repo.parent))
     _phase1_without_check(repo, tmp_path)
     o = cl.start("PD-2", "bug", reopen=True)

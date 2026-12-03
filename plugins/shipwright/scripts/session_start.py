@@ -30,23 +30,19 @@ def needs_setup() -> bool:
 
 
 def unfinished_hint() -> str:
-    """Work a crash left behind (an API error, a closed terminal), found from what is on disk. Cut-off work is resumed automatically; work waiting for the person is only mentioned."""
+    """Other sessions' unfinished work, mentioned and never started. Work is per terminal (per Claude Code session): a new terminal does not resume, continue or
+    act on what another one left, whether it was cut off or is still running there. `claude --resume` continues the same session; `shipwright resume KEY` is the
+    person's explicit choice."""
     try:
         import resume
         rows = [r for r in resume.unfinished(7) if r["age_s"] is not None][:3]
-        cut = [r for r in resume.interrupted(3) if r["ticket"] in {x["ticket"] for x in rows}]
     except Exception:  # noqa: BLE001  a hint must never break a session
         return ""
     if not rows:
         return ""
-    lines = ["%s (%s, %s)%s" % (r["ticket"], r["phase"], r["status"], (": " + r["next"][:120]) if r["next"] else "") for r in rows]
-    if cut:
-        k = cut[0]["ticket"]
-        return ("An earlier Shipwright session was cut off while working on %s (%s). RESUME IT AUTOMATICALLY: when the person sends their first message, say in one line that you are "
-                "resuming %s, run `shipwright resume %s`, read the files it lists, and carry on from the recorded next step with the shipwright:ship skill, without asking and without starting over "
-                "(never run `shipwright task init` again if a task exists). Only if their message is clearly about something else, answer that first and mention the unfinished work in one line. Other unfinished work: %s."
-                % (k, cut[0]["phase"], k, k, "; ".join(lines)))
-    return ("Unfinished Shipwright work, waiting for the person: " + "; ".join(lines) + ". Mention it in one line and offer to continue (`shipwright resume KEY` shows where it stood); do not start it unasked.")
+    lines = ["%s (%s, %s)" % (r["ticket"], r["phase"], r["status"]) for r in rows]
+    return ("Other Shipwright sessions on this machine left work unfinished: " + "; ".join(lines) + ". It is NOT this session's work: do not resume, continue, "
+            "start or mention it unless the person asks for it by name (`shipwright resume KEY` shows where it stood). Work is per terminal session.")
 
 
 def decide(event: dict):

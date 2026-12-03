@@ -44,18 +44,17 @@ def test_finished_and_empty_folders_are_not_listed(tmp_path, monkeypatch):
     assert load("resume").unfinished() == []
 
 
-def test_cut_off_work_resumes_automatically_but_a_clean_stop_does_not(tmp_path, monkeypatch):
+def test_another_sessions_unfinished_work_is_mentioned_never_resumed(tmp_path, monkeypatch):
+    """Work is per terminal session: a new terminal does not resume or act on what another one left, cut off or not."""
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
     (tmp_path / ".setup-done").write_text("ok")
     triage_run(tmp_path, "PD-9", age_s=600)
     r, ss = load("resume"), load("session_start")
     assert [x["ticket"] for x in r.interrupted()] == ["PD-9"]
-    text = ss.decide({"cwd": str(tmp_path / "elsewhere")})["hookSpecificOutput"]["additionalContext"]
-    assert "RESUME IT AUTOMATICALLY" in text and "shipwright resume PD-9" in text
-    r.mark_clean_stop()   # a normal end of turn after the last activity: it is waiting for the person
-    assert r.interrupted() == []
-    text = ss.decide({"cwd": str(tmp_path / "elsewhere")})["hookSpecificOutput"]["additionalContext"]
-    assert "AUTOMATICALLY" not in text and "PD-9" in text
+    for _ in range(2):                                                          # cut off, then after a clean stop: the same, never automatic
+        text = ss.decide({"cwd": str(tmp_path / "elsewhere")})["hookSpecificOutput"]["additionalContext"]
+        assert "PD-9" in text and "NOT this session's work" in text and "AUTOMATICALLY" not in text and "per terminal" in text
+        r.mark_clean_stop()
 
 
 def test_continue_and_a_ticket_key_both_point_at_the_saved_work(tmp_path, monkeypatch):

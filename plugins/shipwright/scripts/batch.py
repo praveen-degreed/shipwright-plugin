@@ -118,18 +118,21 @@ def _all_checklists() -> dict:
     return out
 
 
+def same_session(a: dict, b: dict) -> bool:
+    """Did one terminal (one Claude Code session) work both checklists? Work is per session: a ticket another terminal worked is that terminal's, never this one's."""
+    return bool(set(a.get("sessions") or []) & set(b.get("sessions") or []))
+
+
 def peers(key: str, s: dict) -> list:
-    """The other bug tickets in flight with KEY: open bug checklists worked in one of the same sessions, and open tickets a source recheck of
-    KEY found sharing a place with it. A batch names its keys itself; these are the ones the CLI finds without being told."""
+    """The other bug tickets in flight with KEY: open bug checklists worked in one of the SAME sessions. A ticket another terminal works, or one a
+    source recheck found elsewhere, is not a peer: it never gates this session (name it in `shipwright batch plan` to design them together on purpose)."""
     if not _open_bug(s):
         return []
-    mine = set(s.get("sessions") or [])
-    shared = {x.get("key") for c in s.get("source_checks") or [] for x in c.get("shared") or []}
     out = []
     for k, o in _all_checklists().items():
         if k == key or not _open_bug(o):
             continue
-        if (mine & set(o.get("sessions") or [])) or k in shared:
+        if same_session(s, o):
             out.append(k)
     return sorted(out)
 
@@ -793,15 +796,16 @@ def gate(key: str, s: dict, worktree: bool = False, base_ref: str = "", repo: st
 # ---------------------------------------------------------------- source recheck escalation
 
 def shared_places(key: str, rec: dict) -> list:
-    """Places a source recheck of KEY found that are another open bug ticket's source, fix place or uncovered place: one design across the
-    tickets, not a line in the PR. [{key, repo, path}]."""
+    """Places a source recheck of KEY found that are another open bug ticket's source, fix place or uncovered place, among the tickets THIS session
+    works: one design across the tickets, not a line in the PR. [{key, repo, path}]."""
     out = []
     mine = {(p.get("repo") or "", _norm(p.get("path"))) for p in rec.get("producers") or []}
     if not mine:
         return out
+    me = _checklist().load(key) or {}
     for k, o in _all_checklists().items():
-        if k == key or not _open_bug(o) or not ((o.get("phase1") or {}).get("answers")):
-            continue
+        if k == key or not _open_bug(o) or not ((o.get("phase1") or {}).get("answers")) or not same_session(me, o):
+            continue                                  # only tickets this session works: another terminal's tickets are theirs
         theirs = files_of(places(k, o))
         for f in sorted(mine):
             if f in theirs or (not f[0] and any(t[1] == f[1] for t in theirs)) or any(not t[0] and t[1] == f[1] for t in theirs):
