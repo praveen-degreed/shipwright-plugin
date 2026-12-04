@@ -760,6 +760,22 @@ def check_commit(wt: str, run=subprocess.run) -> dict:
     return e
 
 
+def marked_ready(url: str, run=subprocess.run) -> str:
+    """Who marked the PR ready for review, or "". The run cannot (the guard refuses it) and `task pr` opens a draft, so a PR that left draft
+    through this event was moved by a person: their decision, made. PD-140255 (2026-12-04): the person marked the PR ready after the review
+    round, and item 14 refused it for not being a draft, holding a finished run open."""
+    m = re.search(r"github\.com/([^/]+)/([^/]+)/pull/(\d+)", url or "")
+    if not m:
+        return ""
+    try:
+        r = run(["gh", "api", "repos/%s/%s/issues/%s/timeline" % m.groups(), "--paginate", "--jq",
+                 '[.[] | select(.event == "ready_for_review") | .actor.login] | last // ""'], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    out = (r.stdout or "").strip()
+    return out.splitlines()[-1].strip() if r.returncode == 0 and out else ""
+
+
 def check_pr(url: str, wt: str, run=subprocess.run) -> dict:
     e = {"kind": "pr", "url": url, "ok": False}
     try:
@@ -779,8 +795,8 @@ def check_pr(url: str, wt: str, run=subprocess.run) -> dict:
     e.update({"state": d.get("state"), "draft": d.get("isDraft"), "head": d.get("headRefOid")})
     if d.get("state") != "OPEN":
         e["why"] = "the PR is %s, not open" % d.get("state")
-    elif not d.get("isDraft"):
-        e["why"] = "the PR is not a draft (marking ready stays with the person)"
+    elif not d.get("isDraft") and not marked_ready(url, run):
+        e["why"] = "the PR is not a draft and nobody marked it ready (it was opened as ready): marking ready stays with the person"
     elif head and d.get("headRefOid") != head:
         e["why"] = "the PR head %s is not the worktree HEAD %s: push the reviewed commit" % (str(d.get("headRefOid"))[:9], head[:9])
     else:

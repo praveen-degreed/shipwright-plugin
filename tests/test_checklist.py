@@ -258,6 +258,25 @@ def test_clean_finds_a_tagged_debug_line_in_a_new_file_and_in_the_diff(repo):
     assert git(repo, "status", "--porcelain") == "M a.py"     # the index was not touched
 
 
+def test_a_pr_a_person_marked_ready_closes_the_pr_item_and_one_opened_ready_does_not(repo):
+    """PD-140255 (2026-12-04): the person marked the PR ready after the review round; item 14 refused it for not being a draft."""
+    head, url = git(repo, "rev-parse", "HEAD"), "https://github.com/degreed/Degreed/pull/59432"
+
+    def fake(cmd, **kw):
+        if cmd[:2] == ["gh", "api"]:
+            assert cmd[2] == "repos/degreed/Degreed/issues/59432/timeline"
+            return subprocess.CompletedProcess(cmd, 0, fake.ready + "\n", "")
+        if cmd[:3] == ["gh", "pr", "checks"]:
+            return subprocess.CompletedProcess(cmd, 0, "[]", "")
+        if cmd[0] == "gh":
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"state": "OPEN", "isDraft": False, "headRefOid": head}), "")
+        return subprocess.run(cmd, **kw)
+    fake.ready = "praveen-degreed"
+    assert cl.check_pr(url, str(repo), fake)["ok"]
+    fake.ready = ""
+    assert "nobody marked it ready" in cl.check_pr(url, str(repo), fake)["why"]
+
+
 def test_pr_must_be_an_open_draft_on_the_worktree_head(repo):
     head = git(repo, "rev-parse", "HEAD")
 
