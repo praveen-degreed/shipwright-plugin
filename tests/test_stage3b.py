@@ -176,13 +176,59 @@ def test_after_two_fix_rounds_the_item_is_handed_over(tmp_path):
     from test_checklist import step  # noqa: F401
     cl.start("PD-1", "bug")
     s = cl.load("PD-1")
-    s["items"][0]["rounds"] = 3
+    s["items"][0]["failed_proofs"] = 3
     cl.save("PD-1", s)
     import io
     import contextlib
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
         assert step("done", "1", "PD-1", "--file", str(tmp_path)) == 1
+    assert "fix rounds" in err.getvalue() and "--ask stuck" in err.getvalue()
+
+
+def _proven_fix(tmp_path):
+    import subprocess
+    from test_checklist import close_until, step
+    wt, seed = tmp_path / "wt", tmp_path / "seed"
+    seed.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=seed, check=True)
+    (seed / "a.py").write_text("def f():\n    return 1\n")
+    subprocess.run(["git", "add", "."], cwd=seed, check=True)
+    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], cwd=seed, check=True)
+    subprocess.run(["git", "clone", "-q", "--bare", str(seed), str(tmp_path / "origin.git")], check=True)
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(wt)], check=True)
+    subprocess.run(["git", "checkout", "-qb", "shipwright/PD-1"], cwd=wt, check=True)
+    red = close_until(11, wt, tmp_path)
+    (wt / "a.py").write_text("def f():\n    return 2\n")
+    prove = lambda: [step("done", "11", "PD-1", "--run", red + tail, "--expect", "pass", "--cwd", str(wt)) for tail in ("", " # the test")][-1]
+    assert prove() == 0
+    return wt, prove
+
+
+def test_review_fixes_and_main_merges_that_stay_green_never_hit_the_round_cap(tmp_path):
+    """PD-140255 and PD-140451 (2026-12-04): two review rounds and a merge of main reopened item 11 three times, every proof passed, and the cap
+    refused to close it, so no PR could be opened. A reopening is proven again; it is not a failed round."""
+    from test_checklist import state
+    wt, prove = _proven_fix(tmp_path)
+    for i in range(4):
+        (wt / "a.py").write_text("def f():\n    return 2  # review round %d\n" % i)
+        assert prove() == 0
+        assert state()["items"][10]["status"] == "done" and state()["items"][10]["reopens"] == i + 1
+
+
+def test_a_fix_whose_proof_keeps_failing_after_it_was_proven_is_handed_over(tmp_path):
+    import io
+    import contextlib
+    from test_checklist import state
+    wt, prove = _proven_fix(tmp_path)
+    for i in range(3):
+        (wt / "a.py").write_text("def f():\n    return 3  # attempt %d\n" % i)
+        assert prove() == 1 and prove() == 1                     # the same code run again is the same round
+        assert state()["items"][10]["failed_proofs"] == i + 1
+    (wt / "a.py").write_text("def f():\n    return 2\n")
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        assert prove() == 1
     assert "fix rounds" in err.getvalue() and "--ask stuck" in err.getvalue()
 
 
