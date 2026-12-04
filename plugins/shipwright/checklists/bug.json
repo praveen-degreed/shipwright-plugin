@@ -73,7 +73,7 @@
   {
    "id": 8,
    "title": "Cause rechecked in a fresh context",
-   "do": "Run `shipwright:claim-verify` in a fresh subagent given only the write-up and the repo paths. Each claim comes back confirmed, wrong or unverified, with evidence. Save the report and record it with `shipwright task claim-check` once the task exists. A key claim that is wrong sends you back with `shipwright step verify ... --result refuted --item 7`. The report is written in this run: one from before the checklist started is refused, because the claims are rechecked on today's code.",
+   "do": "Spawn a fresh general-purpose subagent (there is no agent named claim-verify: it is a skill) whose brief tells it to load the `shipwright:claim-verify` skill, given only the write-up and the repo paths. Each claim comes back confirmed, wrong or unverified, with evidence. Save the report and record it with `shipwright task claim-check` once the task exists. A key claim that is wrong sends you back with `shipwright step verify ... --result refuted --item 7`. The report is written in this run: one from before the checklist started is refused, because the claims are rechecked on today's code.",
    "need": [
     "file"
    ],
@@ -98,7 +98,7 @@
   {
    "id": 10,
    "title": "The bug's test, red on main's code",
-   "do": "A test at a seam that exercises the real bug pattern as it happens at the call site. It may be written before or after the fix: `--red-on-main CMD --test PATH` runs it against main's code (the CLI copies the test file into a copy of the worktree's base and runs it there), so a test that passes without the fix is refused either way. If the only seam is too shallow to catch it, block this item: no correct seam is itself the finding, and the PR says so. Record it with `shipwright task repro-test PATH --run CMD` too.",
+   "do": "A test at a seam that exercises the real bug pattern as it happens at the call site. It may be written before or after the fix: `--red-on-main CMD --test PATH` runs it against main's code (the CLI copies the test file into a copy of the worktree's base and runs it there), so a test that passes without the fix is refused either way, and so is one that does not build on main (a compile error is not a red on the bug: when the fix changes a signature, test through a caller that exists on main). If the only seam is too shallow to catch it, block this item: no correct seam is itself the finding, and the PR says so. Record it with `shipwright task repro-test PATH --run CMD` too.",
    "need": [
     "run:fail"
    ],
@@ -141,7 +141,7 @@
   {
    "id": 13,
    "title": "Reviewed on two axes, findings fixed",
-   "do": "`shipwright task review-run` starts one independent reviewer itself, in a fresh headless session that sees only the diff (`git diff origin/main...HEAD`), the approved criteria and the repo's CLAUDE.md, never the author's reasoning. It writes `.shipwright/review.md` with a Standards and a Spec section and a VERDICT, stamped with the worktree's content; a review written by hand, or one of older code, does not close this item. Then the repo's own review skill, print-only. Fix what holds, commit, run `review-run` again, and record `shipwright task review`. Before this item, the task's verification runs (`shipwright task show` names it): each criterion checked on the local stack first, in a browser for a UI fix or with a real request for an API fix, and blast radius. The review here is the whole review: the independent reviewer and the repo's own review skill; there is no separate plan review, surface map or UX review for a bug.",
+   "do": "`shipwright task review-run` starts one independent reviewer itself, in a fresh headless session that sees only the diff (`git diff origin/main...HEAD`), the approved criteria and the repo's CLAUDE.md, never the author's reasoning. It writes `.shipwright/review.md` with a Standards and a Spec section and a VERDICT, stamped with the worktree's content; a review written by hand, or one of older code, does not close this item. Then the repo's own review skill (`repo_review_skills` in `shipwright task show`), print-only; this item does not close until it is recorded with `shipwright task review --verdict ... --repo-review NAME` (or `--repo-review none --repo-review-why TEXT`). Fix what holds, commit, run `review-run` again. `--commit` needs the commit on the remote: push the task branch first. Before this item, the task's verification runs (`shipwright task show` names it): each criterion checked on the local stack first, in a browser for a UI fix or with a real request for an API fix, and blast radius. The review here is the whole review: the independent reviewer and the repo's own review skill; there is no separate plan review, surface map or UX review for a bug.",
    "need": [
     "file",
     "commit"

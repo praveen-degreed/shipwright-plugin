@@ -2035,17 +2035,37 @@ def _local_attempt(t: dict, why: str) -> None:
     t["local_attempt"] = {"reason": why, "at": int(time.time())}
 
 
-def running_stacks(ticket: str, run=subprocess.run, find=None) -> list:
-    """Local stacks that answer and are free for this ticket (the same test as `stack use`); [] when there is no stack tool or none runs."""
+def _answering_stacks(run=subprocess.run, find=None) -> tuple:
+    """(stack tool dir, the stacks that run and answer, the claims): one listing, read by every question about which stack a ticket may use."""
     sd = (find or local_stack_dir)()
     if not sd:
-        return []
+        return None, [], {}
     try:
         rows = json.loads(_stack(sd, ["ls", "--json"], run, timeout=60).stdout or "[]")
     except Exception:  # noqa: BLE001
-        return []
-    claims = _claims()
-    return [r for r in rows if isinstance(r, dict) and r.get("running") and r.get("http") == 200 and claims.get(r.get("name"), {}).get("ticket", ticket) == ticket]
+        rows = []
+    return sd, [r for r in rows if isinstance(r, dict) and r.get("running") and r.get("http") == 200], _claims()
+
+
+def running_stacks(ticket: str, run=subprocess.run, find=None) -> list:
+    """Local stacks that answer and are free for this ticket (the same test as `stack use`); [] when there is no stack tool or none runs."""
+    _, up, claims = _answering_stacks(run, find)
+    return [r for r in up if claims.get(r.get("name"), {}).get("ticket", ticket) == ticket]
+
+
+def stack_availability(ticket: str, run=subprocess.run, find=None) -> dict:
+    """What a run can verify on, now: the running stacks free for this ticket, the ones another ticket holds, and whether a new one could start
+    (the Docker engine and how to start it). PD-140255's probe said "ready to use" because clones existed; the one running stack was claimed by
+    another ticket and the Docker engine was stopped, so verification was skipped late, on a wrong reason."""
+    sd, up, claims = _answering_stacks(run, find)
+    if not sd:
+        return {"tool": False, "free": [], "claimed": {}, "docker": {}}
+    free = [r["name"] for r in up if claims.get(r.get("name"), {}).get("ticket", ticket) == ticket]
+    try:
+        docker = json.loads(_stack(sd, ["docker"], run, timeout=60).stdout or "{}")
+    except Exception:  # noqa: BLE001
+        docker = {}
+    return {"tool": True, "free": free, "claimed": {r["name"]: claims[r["name"]].get("ticket") for r in up if r["name"] not in free}, "docker": docker}
 
 
 def _others_prs(t: dict, branch: str, run=subprocess.run, prs=None) -> list:
@@ -2591,7 +2611,10 @@ def _breakdown_layers(t: dict, repo: str, run) -> list:
     return out
 
 
-def stack_up(t: dict, root, name: str, by: str, db: str = "dev", ref_layer: str = "", run=subprocess.run, find=None) -> dict:
+STACK_UP_FLAGS = ("--no-py", "--no-worker")   # passed through to the stack tool as given; PD-140255 retried with --no-py and it was dropped without a word
+
+
+def stack_up(t: dict, root, name: str, by: str, db: str = "dev", ref_layer: str = "", run=subprocess.run, find=None, flags=()) -> dict:
     """Bring up a full local stack with this task's repo on its own branch. The stack uses the human's credentials and the SHARED remote database,
     so a named human must allow it; the task's work must be committed locally first because the tool checks out refs."""
     by = by or current_user()                                               # the person running this; the stack uses their own credentials
@@ -2602,7 +2625,10 @@ def stack_up(t: dict, root, name: str, by: str, db: str = "dev", ref_layer: str 
         raise ValueError("no local-stack tool found (the plugin ships one under tools/local-stack; see docs/local-stack-setup.md)")
     repo, layer, ref = _stack_prepare(t, root, sd, ref_layer, run)
     others = _breakdown_layers(t, repo, run)
-    r = _stack(sd, ["up", name, layer, ref] + others + ["--db", db], run)
+    bad = [f for f in flags if f not in STACK_UP_FLAGS]
+    if bad:
+        raise ValueError("stack up does not take %s (it takes --name, --db, %s)" % (", ".join(bad), ", ".join(STACK_UP_FLAGS)))
+    r = _stack(sd, ["up", name, layer, ref] + others + ["--db", db] + list(flags), run)
     tail = (r.stdout + r.stderr).strip()[-600:]
     if r.returncode not in (0, 2):  # 2 = the stack is up but python is degraded: reported, not hidden
         raise ValueError("stack up failed (exit %s): %s" % (r.returncode, tail))
@@ -2762,11 +2788,13 @@ def _stack_cmd(a: list) -> int:
         root, t = _tk().find_task(from_dir)
         if not t:
             raise ValueError("no task here: run `shipwright stack up` inside the task's worktree")
-        info = stack_up(t, root, _arg(a, "--name") or os.environ.get("SHIPWRIGHT_STACK_ONLY", "") + t["ticket"].lower(), _arg(a, "--approved-by", ""), _arg(a, "--db", "dev"))
+        valued = {"--name", "--db", "--approved-by"}
+        flags = [x for i, x in enumerate(a[2:], 2) if x.startswith("--") and x not in valued and a[i - 1] not in valued]
+        info = stack_up(t, root, _arg(a, "--name") or os.environ.get("SHIPWRIGHT_STACK_ONLY", "") + t["ticket"].lower(), _arg(a, "--approved-by", ""), _arg(a, "--db", "dev"), flags=flags)
         _tk().save(root, t)
         print("stack %s is up: %s (shared %s database%s)\nrecorded in the task as access: %s" % (info["name"], info["url"], info["db"], "; python layer DEGRADED, see `stack status`" if info["degraded"] else "", t["access"]["profile"]))
         return 0
-    raise ValueError("stack where|ls|status|main --ticket KEY|use [--name N]|release NAME|up [--name N] [--db dev|staging]|down NAME|rm NAME --yes")
+    raise ValueError("stack where|ls|status|main --ticket KEY|use [--name N]|release NAME|up [--name N] [--db dev|staging] [--no-py] [--no-worker]|down NAME|rm NAME --yes")
 
 
 def _tk():

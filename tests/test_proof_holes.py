@@ -80,8 +80,10 @@ def test_a_loop_that_sets_its_own_folder_is_refused(tmp_path):
 def test_item_11_must_rerun_the_commands_that_went_red(repo, tmp_path, capsys):
     red = close_until(11, repo, tmp_path)
     (repo / "a.py").write_text("def f():\n    return 2\n")
-    assert step("done", "11", "PD-1", "--run", "true", "--expect", "pass", "--cwd", str(repo)) == 0
-    assert "not a command that went red" in capsys.readouterr().out
+    assert step("done", "11", "PD-1", "--run", "true", "--expect", "pass", "--cwd", str(repo)) == 1     # refused evidence exits 1, the reason first
+    out = capsys.readouterr().out
+    first = next(l for l in out.splitlines() if l.startswith("REFUSED item 11"))
+    assert "not a command that went red" in first
     step("done", "11", "PD-1", "--run", red, "--expect", "pass", "--cwd", str(repo))
     step("done", "11", "PD-1", "--run", red + " # the test", "--expect", "pass", "--cwd", str(repo))
     assert state()["items"][10]["status"] == "done"

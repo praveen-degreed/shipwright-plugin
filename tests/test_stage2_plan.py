@@ -177,8 +177,9 @@ def test_a_ready_probe_records_the_stack_clones(repo, tmp_path):
     root = tmp_path / "stack"
     git_dir = root / "Degreed" / ".git"
     git_dir.mkdir(parents=True)
-    out = cl.probe("PD-1", state(), browser=lambda: {"ready": True, "origins": [{"origin": "https://staging.degreed.com", "status": "ready"}]}, stack_root=root)
-    assert "ready to use (Degreed)" in out and state()["probe"]["stack_clones"] == ["Degreed"]
+    out = cl.probe("PD-1", state(), browser=lambda: {"ready": True, "origins": [{"origin": "https://staging.degreed.com", "status": "ready"}]}, stack_root=root,
+                   stacks=lambda: {"free": ["sw-1"], "claimed": {}, "docker": {"running": True}})
+    assert "ready to use: sw-1 is running and free" in out and state()["probe"]["stack_clones"] == ["Degreed"]
 
 
 def test_a_browser_confirmed_bug_proves_the_fix_by_its_test_alone(repo, tmp_path):
