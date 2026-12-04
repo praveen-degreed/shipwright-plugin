@@ -81,6 +81,9 @@ NOT_BUILT = re.compile(r"\berror (CS|TS)\d{4}\b|\bBuild FAILED\b|\berror: cannot
 # 'ValidateAdminPreviewAccessAsync' takes 4 arguments", because the symptom given was the method's name
 CLOSED = ("done", "skipped")
 MAX_ROUNDS = 2                         # research 2026-11-18: retries pay off in the first two rounds; after that the run hands over
+# A round is a proof that FAILED on the fix (a test or loop expected to pass that failed, or failing gates), not a reopening: review fixes
+# and a merge of main reopen items on healthy code, and PD-140255 (2026-12-04) hit the cap after two review rounds and one merge with
+# every test and gate green. Reopenings are kept as `reopens` for telemetry; the old `rounds` field is no longer read.
 ASK_CLASSES = COMMON_ASK + ("duplicate", "stuck", "invalid", "clarify")   # the person's decisions (one list with the task) plus duplicate (another PR) and stuck: a real dead end (no access, a service down), with what was tried
 
 
@@ -689,7 +692,7 @@ def check_gates(wt: str, run=subprocess.run) -> dict:
     if not req or not gates:
         e["why"] = "no gate results: run `shipwright task gates` (or `--start` for a long run)"
     elif failed:
-        e["why"] = "gate(s) failed: %s" % ", ".join(failed)
+        e["why"], e["failed"] = "gate(s) failed: %s" % ", ".join(failed), True
     elif not t.get("gates_tree") or t["gates_tree"] != now:
         e["why"] = "the gate results describe older code (the worktree changed since): run the gates again"
     else:
@@ -1208,7 +1211,7 @@ def refresh(key: str, s: dict, run=subprocess.run) -> list:
         if it["status"] != "done" or not spec(s, it["id"]).get("fresh"):
             continue
         if it.get("fingerprint") and it["fingerprint"] != now:
-            it["rounds"] = it.get("rounds", 0) + 1         # a fix round: the code changed after this item was proven
+            it["reopens"] = it.get("reopens", 0) + 1       # the code changed after this item was proven: proven again, not a failed round
             it.setdefault("previous", []).append({"closed": it.get("closed"), "evidence": it["evidence"]})
             it["evidence"], it["status"], it["fingerprint"] = [], "open", ""
             reopened.append(it["id"])
@@ -1268,6 +1271,14 @@ def listing(s: dict) -> str:
                                          ("   (%s)" % it.get("reason", "")) if it["status"] in ("skipped", "blocked") else "") for it in s["items"])
 
 
+def proof_failed(e: dict) -> bool:
+    """Evidence that ran and showed the fix does not work: a run expected to pass that exited non-zero (not a command that never ran), or gates that
+    failed. A mistake in the evidence (wrong command, older code, a missing file) is not a failed fix and does not count toward the cap."""
+    if e.get("kind") == "run":
+        return e.get("expect") == "pass" and e.get("exit") not in (None, 0) + NOT_A_RED
+    return e.get("kind") == "gates" and bool(e.get("failed"))
+
+
 def repo_review_left(s: dict) -> str:
     """Why the second axis of item 13 is missing: the repo has its own review skill and the task records neither its run nor a reason to skip it.
     taskstate leaves this check to item 13 for a checklist task, and item 13 only looked at the independent reviewer, so PD-140255 (2026-12-04)
@@ -1295,10 +1306,10 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
     if cur["status"] == "blocked":
         raise StepError("item %d is blocked (%s); it cannot be closed" % (n, cur.get("reason", "")))
     sp = spec(s, n)
-    if cur.get("rounds", 0) > MAX_ROUNDS:
-        raise StepError("item %d was reopened %d times by code changes (the cap is %d fix rounds): stop changing it; block it with "
+    if cur.get("failed_proofs", 0) > MAX_ROUNDS:
+        raise StepError("item %d's proof failed on the fix %d times (the cap is %d fix rounds): stop changing it; block it with "
                         "`shipwright step block %d --ask stuck --reason TEXT` naming what still fails, what was tried and the next step for a person"
-                        % (n, cur["rounds"], MAX_ROUNDS, n))
+                        % (n, cur["failed_proofs"], MAX_ROUNDS, n))
     if n == 9 and not_valid(s):
         raise StepError("the valid answer says the report is not valid, so nothing is built: end the run with `shipwright step block 9 --ask invalid "
                         "--reason TEXT` (the finding and its evidence), or correct the answer with `shipwright step facts ... --answers FILE`")
@@ -1453,8 +1464,12 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
         if not e.get("ok"):
             telemetry.emit("evidence_rejected", key=key, item=n, kind=e.get("kind"), why=e.get("why") or "")
             journal(key, "[%d %s] evidence rejected: %s (%s)" % (n, cur["title"], _brief(e), e.get("why", "")))
-    save(key, s)
     refused = [e for e in new if not e.get("ok")]
+    if sp.get("fresh") and cur.get("previous") and any(proof_failed(e) for e in refused):   # after it was proven once: building it the first time is not a round
+        code = fingerprint(worktree(s), run)
+        if code != cur.get("failed_on"):                          # one round per version of the code that fails, however many runs show it
+            cur["failed_proofs"], cur["failed_on"] = cur.get("failed_proofs", 0) + 1, code
+    save(key, s)
     if refused and cur["status"] != "done":      # the reason first, so a run that reads the head of the output sees it (PD-140255 met item 13's 5 times)
         return "\n".join(["REFUSED item %d: %s: %s" % (n, _brief(e), e.get("why", "")) for e in refused] + ["", show(key, s)])
     return show(key, s)
