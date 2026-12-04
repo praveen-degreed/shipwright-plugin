@@ -198,8 +198,9 @@ def drive_confirm(tmp, ctx, key):
     loop = ("git show %s:cart.py | python3 -c 'import sys; ns={}; exec(sys.stdin.read(), ns); "
             "t=ns[\"total\"]([{\"price\":10},{\"price\":20}]); assert t==30, \"total is %%s, expected 30\" %% t'")
     cli(tmp, "step", "done", "3", key, "--run", loop % fx["before"][:12], "--expect", "fail", "--symptom", "total is 20", "--cwd", repo, "--static")
-    cli(tmp, "step", "done", "4", key, "--run", loop % fx["sha"][:12], "--expect", "pass", "--cwd", repo, "--static")
+    r = cli(tmp, "step", "done", "4", key, "--run", loop % fx["sha"][:12], "--expect", "pass", "--cwd", repo, "--static", check=False)
     fixed = state()["items"][3]["status"] == "done"
+    assert r.returncode == (0 if fixed else 1) and (fixed or r.stdout.startswith("REFUSED item 4"))   # a refusal says so first and exits 1
     if not fixed:
         cli(tmp, "step", "skip", "4", key, "--reason", "On the fix commit the same check still says total is 20, expected 30.")
     cli(tmp, "step", "skip", "5", key, "--reason", "The fix adds no test; the change is one line in cart.py.")

@@ -386,7 +386,7 @@ def py_problems(env_file: Path | None = None) -> tuple[list[str], list[str]]:
     if not ok:
         bad.append(f"shared venv at {COACH / 'venv'} is missing or cannot import uvicorn/fastapi → cd degreed-coach-builder && python3.12 -m venv venv && venv/bin/pip install -r backend/requirements.txt")
     if not docker_ok():
-        bad.append("Docker is not running (the shared Redis Stack runs in Docker) → open -a Docker   (`up` starts it for you)")
+        bad.append(f"Docker is not running (the shared Redis Stack runs in Docker) → {docker_fix()}")
     if not shutil.which("az") or not _az("account", "show", "--query", "user.name", "-o", "tsv"):
         bad.append("not logged in to Azure (Python reads App Config; secrets are pulled with your login) → az login")
     if env_file is not None and not env_file.exists():
@@ -415,7 +415,7 @@ CORE_CHECKS = [("dotnet", check_dotnet), ("pwsh/psake", check_pwsh), ("node", ch
                ("github token", check_token), ("azure", check_az), ("repos", check_primary)]
 def check_redis():
     if not docker_ok():
-        return WARN, "Docker not running (the shared Redis Stack needs it; `up` starts Docker for you)", "open -a Docker"
+        return WARN, "Docker not running (the shared Redis Stack needs it)", docker_fix()
     s = redis_state()
     if not s["exists"]:
         return WARN, f"shared Redis container '{REDIS_CONTAINER}' not created yet (created on first `up` with Python)", "stack.py redis up"
@@ -442,6 +442,12 @@ def cmd_doctor(args) -> int:
             if f and s != OK:
                 say(f"       fix: {f}")
     return 1 if any(s == FAIL for _, s, _, _ in results) else 0
+
+
+def cmd_docker(args) -> int:
+    name, _ = docker_runtime()
+    say(json.dumps({"running": docker_ok(), "runtime": name, "fix": docker_fix()}))
+    return 0
 
 
 # --------------------------------------------------------------------------- git: refs, worktrees, switching
@@ -704,13 +710,34 @@ def docker_ok() -> bool:
     return bool(shutil.which("docker", path=tool_env()["PATH"])) and docker("info", "--format", "{{.ServerVersion}}", timeout=30).returncode == 0
 
 
+def docker_runtime() -> tuple[str, list[str]]:
+    """(name, start command) of the Docker engine this machine has: colima, Docker Desktop, or none. The one place that knows it, so starting
+    Docker and every message that says how agree. PD-140255 (2026-12-04): the machine had the docker CLI and colima, the daemon was stopped,
+    and every hint said `open -a Docker`; the run concluded Docker was not installed and skipped the local stack."""
+    path = tool_env()["PATH"]
+    if shutil.which("colima", path=path):
+        return "colima", ["colima", "start"]
+    if sys.platform == "darwin" and Path("/Applications/Docker.app").exists():
+        return "Docker Desktop", ["open", "-a", "Docker"]
+    return "", []
+
+
+def docker_fix() -> str:
+    """How a person starts Docker on this machine, or installs it when there is none."""
+    name, cmd = docker_runtime()
+    if cmd:
+        return " ".join(cmd) + (f"   (`up` starts {name} for you)")
+    return "install a Docker engine (colima: brew install colima docker, or Docker Desktop)"
+
+
 def ensure_docker(start: bool = False) -> bool:
     if docker_ok():
         return True
-    if not (start and sys.platform == "darwin" and Path("/Applications/Docker.app").exists()):
+    name, cmd = docker_runtime()
+    if not (start and cmd):
         return False
-    say("  → starting Docker Desktop …")
-    subprocess.run(["open", "-a", "Docker"])
+    say(f"  → starting {name} …")
+    subprocess.run(cmd, capture_output=True, text=True, env=tool_env(), timeout=600)
     for _ in range(60):
         if docker_ok():
             return True
@@ -1424,6 +1451,9 @@ def main() -> int:
     p = sub.add_parser("doctor", help="check prerequisites")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_doctor)
+
+    p = sub.add_parser("docker", help="is the Docker engine running, which one this machine has, and how to start it (JSON)")
+    p.set_defaults(fn=cmd_docker)
 
     p = sub.add_parser("up", help="create + start a full stack (every layer from main unless overridden)")
     p.add_argument("name")

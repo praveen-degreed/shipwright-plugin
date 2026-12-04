@@ -76,6 +76,9 @@ RUN_TIMEOUT = 900
 NOT_A_RED = (124, 126, 127)            # timeout, not executable, not found: the command never ran the bug's path
 DID_NOT_RUN = re.compile(r"No module named '?(pytest|jest|unittest|nose)|can't open file|command not found|No such file or directory: '[^']*(pytest|jest|npm|npx|dotnet)"
                          r"|no tests ran|No tests found|ERROR: file or directory not found|Unknown command|is not recognized as an internal", re.IGNORECASE)
+NOT_BUILT = re.compile(r"\berror (CS|TS)\d{4}\b|\bBuild FAILED\b|\berror: cannot find symbol\b|\bSyntaxError:|\bCompilation failed\b", re.IGNORECASE)
+# a test that does not compile against the code never ran: PD-140255 (2026-12-04) closed item 10 on "error CS1501: No overload for method
+# 'ValidateAdminPreviewAccessAsync' takes 4 arguments", because the symptom given was the method's name
 CLOSED = ("done", "skipped")
 MAX_ROUNDS = 2                         # research 2026-11-18: retries pay off in the first two rounds; after that the run hands over
 ASK_CLASSES = COMMON_ASK + ("duplicate", "stuck", "invalid", "clarify")   # the person's decisions (one list with the task) plus duplicate (another PR) and stuck: a real dead end (no access, a service down), with what was tried
@@ -515,11 +518,15 @@ def check_run(cmd: str, expect: str, cwd: str = "", timeout: int = RUN_TIMEOUT, 
     else:
         norm = lambda x: " ".join(x.split())  # noqa: E731
         miss = DID_NOT_RUN.search(out)
-        e["ok"] = code != 0 and code not in NOT_A_RED and not miss and norm(symptom) in norm(out)
+        unbuilt = NOT_BUILT.search(out)
+        e["ok"] = code != 0 and code not in NOT_A_RED and not miss and not unbuilt and norm(symptom) in norm(out)
         if code in NOT_A_RED:
             e["why"] = "exit %s means the command did not run (not found, not executable or timed out), so it is not a red on the bug" % code
         elif miss:
             e["why"] = "the output says the command itself did not run (%r), so it is not a red on the bug" % miss.group(0)
+        elif unbuilt:
+            e["why"] = ("the code did not build (%r), so no test ran: a red on the bug is the wrong value or the error the bug throws. When the fix changes "
+                        "a signature, test through a caller that exists on main (the seam where the person meets the bug)" % unbuilt.group(0))
         elif code != 0 and norm(symptom) not in norm(out):
             e["why"] = "it failed, but its output does not contain the symptom %r: it may be failing for another reason" % symptom[:80]
     if not e["ok"] and "why" not in e:
@@ -1261,6 +1268,24 @@ def listing(s: dict) -> str:
                                          ("   (%s)" % it.get("reason", "")) if it["status"] in ("skipped", "blocked") else "") for it in s["items"])
 
 
+def repo_review_left(s: dict) -> str:
+    """Why the second axis of item 13 is missing: the repo has its own review skill and the task records neither its run nor a reason to skip it.
+    taskstate leaves this check to item 13 for a checklist task, and item 13 only looked at the independent reviewer, so PD-140255 (2026-12-04)
+    closed with `dg-maestro-review` listed and never run; the person's review then found five points it covers."""
+    wt = worktree(s)
+    if not wt:
+        return ""
+    import taskstate
+    root, t = taskstate.find_task(Path(wt))
+    if not t:
+        return ""
+    taskstate.refresh_repo_review(t, root)
+    if not taskstate.repo_review_missing(t):
+        return ""
+    return ("the repo's own review was not run: run %s print-only, fix what holds, then record it with `shipwright task review --verdict "
+            "pass|findings_addressed --repo-review NAME` (or `--repo-review none --repo-review-why TEXT`)" % " or ".join(t["repo_review_skills"]))
+
+
 def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
     cur = current(s)
     if cur is None:
@@ -1338,6 +1363,11 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
                     e["ok"], e["why"] = False, "the review is of older code (the worktree changed since): run `shipwright task review-run` again"
                 elif m.group(2) != "pass":
                     e["ok"], e["why"] = False, "the reviewer's verdict is findings: fix what holds, commit, run `shipwright task review-run` again"
+        why = repo_review_left(s)
+        if why:
+            for e in new:
+                if e["kind"] == "file" and e.get("ok"):
+                    e["ok"], e["why"] = False, why
     if cur.get("needs_browser"):                 # the cause is in front-end code and staging is ready: only the browser confirms it
         for e in new:
             if e["kind"] == "run" and e.get("ok"):
@@ -1424,6 +1454,9 @@ def done(key: str, s: dict, n: int, a: list, run=subprocess.run) -> str:
             telemetry.emit("evidence_rejected", key=key, item=n, kind=e.get("kind"), why=e.get("why") or "")
             journal(key, "[%d %s] evidence rejected: %s (%s)" % (n, cur["title"], _brief(e), e.get("why", "")))
     save(key, s)
+    refused = [e for e in new if not e.get("ok")]
+    if refused and cur["status"] != "done":      # the reason first, so a run that reads the head of the output sees it (PD-140255 met item 13's 5 times)
+        return "\n".join(["REFUSED item %d: %s: %s" % (n, _brief(e), e.get("why", "")) for e in refused] + ["", show(key, s)])
     return show(key, s)
 
 
@@ -1520,7 +1553,28 @@ def apply_plan(key: str, s: dict) -> list:
     return passed
 
 
-def probe(key: str, s: dict, browser=None, stack_root=None) -> str:
+def stack_line(clones: list, root, av: dict) -> str:
+    """The probe's local-stack line: ready only when a running stack is free for this ticket; otherwise what is in the way, in the words of the
+    command that clears it."""
+    if not clones:
+        return ("not set up (%s has no clones): a fix in .NET or Python cannot be checked locally until a person sets it up "
+                "(docs/local-stack-setup.md); a frontend fix can be served with `shipwright serve up`" % root)
+    if av.get("free"):
+        return "ready to use: %s is running and free (`shipwright stack use`)" % ", ".join(av["free"])
+    held = "; running but held by another ticket: %s" % ", ".join("%s (%s)" % kv for kv in sorted(av.get("claimed", {}).items())) if av.get("claimed") else ""
+    d = av.get("docker") or {}
+    if d.get("running"):
+        start = "`shipwright stack up` starts one (Docker is running)"
+    elif d.get("runtime"):
+        start = "`shipwright stack up` starts one and starts %s first; by hand: %s" % (d["runtime"], d.get("fix", ""))
+    elif d:
+        start = "a new stack needs a Docker engine and this machine has none: %s (or `shipwright stack up --no-py` for .NET and the frontend only)" % d.get("fix", "")
+    else:
+        start = "`shipwright stack up` starts one"
+    return "set up (%s), no running stack free for this ticket%s: %s" % (", ".join(clones), held, start)
+
+
+def probe(key: str, s: dict, browser=None, stack_root=None, stacks=None) -> str:
     """Check, before any work, what the proof steps will need: a signed-in browser on staging (`browser ready --no-serve`) and a local stack with its
     clones. The CLI records the real result; a blocked staging is what later lets a run alone confirm the bug, never a sentence the agent writes."""
     if browser is None:
@@ -1535,18 +1589,24 @@ def probe(key: str, s: dict, browser=None, stack_root=None) -> str:
         r = {"ready": False, "origins": [], "text": "ENV: browser check failed: %s" % str(x)[:120]}
     o = next(iter(r.get("origins") or []), {})
     clones = sorted(p.name for p in Path(stack_root).iterdir() if (p / ".git").exists()) if Path(stack_root).is_dir() else []
+    if stacks is None:
+        import sw
+        stacks = lambda: sw.stack_availability(key)      # noqa: E731
+    try:
+        av = stacks() if clones else {}
+    except Exception:  # noqa: BLE001
+        av = {}
     s["probe"] = {"at": int(time.time()), "staging": o.get("status") or ("ready" if r.get("ready") else "unreachable"), "staging_origin": o.get("origin", ""),
                   "staging_text": redact.text(str(o.get("text") or r.get("text") or ""))[:240], "local_stack": bool(clones), "stack_clones": clones,
-                  "stack_root": str(stack_root)}
+                  "stack_root": str(stack_root), "stack_free": av.get("free", []), "stack_claimed": av.get("claimed", {}),
+                  "docker": (av.get("docker") or {}).get("running")}
     pr = s["probe"]
     telemetry.emit("probe", key=key, staging=pr["staging"], local_stack=pr["local_stack"])
     journal(key, "[probe] staging %s; local stack %s" % (pr["staging"], "has %s" % ", ".join(clones) if clones else "has no clones in %s" % stack_root))
     save(key, s)
     lines = ["probe for %s:" % key,
              "  staging browser: %s %s" % (pr["staging"], pr["staging_text"] if pr["staging"] != "ready" else pr["staging_origin"]),
-             "  local stack: %s" % ("ready to use (%s)" % ", ".join(clones) if clones else
-                                    "not set up (%s has no clones): a fix in .NET or Python cannot be checked locally until a person sets it up "
-                                    "(docs/local-stack-setup.md); a frontend fix can be served with `shipwright serve up`" % stack_root)]
+             "  local stack: %s" % stack_line(clones, stack_root, av)]
     if pr["staging"] != "ready":
         lines.append("  the bug cannot be confirmed in a browser now: item 3 accepts a run alone, and the PR says why")
     try:
@@ -2663,6 +2723,9 @@ def main(a: list, run=subprocess.run) -> int:
             n = int(rest[0])
             if sub == "done":
                 out = done(key, s, n, rest[1:], run)
+                if out.startswith("REFUSED"):
+                    print(out)
+                    return 1
                 if apply_plan(key, s):
                     out = show(key, s)
                 print(out)
