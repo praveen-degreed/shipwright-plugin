@@ -17,7 +17,7 @@ The plan leaves no design or architecture choice to the implementer. If the impl
 API path, choose a dependency or decide an edge case, the plan fails: decide it now and write it down as a default (`task default`), or use the person's answer from the one question round (an ask-class decision is asked there, before the plan is recorded); never leave it open.
 The plan states: exact repo-relative files to create, modify or delete (this becomes the scope allowlist; a glob only for generated
 output); the precise change per file; phases that each leave the code building and testable; the test cases (happy and edge)
-that will be written; and the checkable acceptance criteria.
+that will be written; the new public names (inputs, outputs, selectors, exported symbols, i18n keys), checked against the repo's naming rule, with a name the rule does not settle asked in the question round (a rename after the push costs a new commit, since force push is blocked); and the checkable acceptance criteria.
 
 ## Zoom-out check (before approval)
 - **Context:** can a reader tell what we are achieving and why? If not, resolve it from the ticket and the code, write it into the plan, or record the gap as a default.

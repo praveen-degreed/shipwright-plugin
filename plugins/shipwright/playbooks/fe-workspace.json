@@ -41,6 +41,18 @@
    "auto": true
   },
   {
+   "name": "typecheck-lxp",
+   "cmd": "npx ngc -p apps/lxp/tsconfig.app.json --noEmit",
+   "cwd": ".",
+   "what": "Type-check app-lxp without building it. Jest transpiles without type-checking and build-affected skips app-lxp (tagged skip-build), so without this a type error first shows in CI's build:lxp. Run after edits",
+   "affected_only": false,
+   "source": {
+    "path": ".github/workflows/lxp-pr-validation.yml",
+    "line": 52
+   },
+   "auto": true
+  },
+  {
    "name": "jest-targeted",
    "cmd": "npx jest --config <config-path> --no-coverage --forceExit --maxWorkers=4 --workerIdleMemoryLimit=1GB --testPathPatterns=\"<changed spec paths>\"",
    "cwd": ".",
@@ -90,11 +102,11 @@
    "name": "commit-msg",
    "cmd": "npx --no-install commitlint -V --edit .git/COMMIT_EDITMSG",
    "cwd": ".",
-   "what": "Commit message must be conventional with a mandatory scope (husky commit-msg hook runs commitlint)",
+   "what": "Commit message must be conventional with a mandatory scope (husky commit-msg hook runs commitlint). The scope is a product: an `app-*` project name without `app-` (for example `lxp`), or `apollo`, `core`, `proto`, `tinymce`, `repo`, `release`; a feature name such as `maestro` is rejected",
    "affected_only": false,
    "source": {
-    "path": ".husky/commit-msg",
-    "line": 7
+    "path": ".commitlintrc.js",
+    "line": 33
    },
    "auto": false
   }

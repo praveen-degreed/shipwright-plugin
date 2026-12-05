@@ -27,6 +27,8 @@ The one-time fix for the person goes once in the PR body and the final report: `
 - Cookies are per host. Staging and `https://localhost:PORT` are separate sign-ins; `browser ready` handles both.
 
 ## 4. Drive the page
+- Never send commands to a browser session while the person is using it (signing in, opening a form): wait until they say they are done.
+- After a build error in the served dev server, restart it (`shipwright serve stop`, then `shipwright browser ready`) before trusting the page: hot reload can keep serving the component from before the error.
 - Use `playwright-cli -s=<session>` (the profile's session name; `browser ready` opened it on the saved profile, so never `open` a new one). Run the commands from the evidence folder: the CLI writes its snapshot files into the current folder.
 - Dismiss the cookie banner first (`find "Got It!"`, then `click` its ref); click buttons by their visible text; `snapshot` for refs and `screenshot` (then move the file to `NN-name.png` in the evidence folder) for evidence. Use `fill`, not `type`, for form fields: Angular forms need the change events `fill` sends.
 - Read-only unless the person's quoted approval of staging writes covers it (the test user's own test content). Otherwise never click Save, Create, Submit, Delete or Publish.
