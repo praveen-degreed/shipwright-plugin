@@ -98,11 +98,12 @@
   {
    "id": 10,
    "title": "The bug's test, red on main's code",
-   "do": "A test at a seam that exercises the real bug pattern as it happens at the call site. It may be written before or after the fix: `--red-on-main CMD --test PATH` runs it against main's code (the CLI copies the test file into a copy of the worktree's base and runs it there), so a test that passes without the fix is refused either way, and so is one that does not build on main (a compile error is not a red on the bug: when the fix changes a signature, test through a caller that exists on main). If the only seam is too shallow to catch it, block this item: no correct seam is itself the finding, and the PR says so. Record it with `shipwright task repro-test PATH --run CMD` too.",
+   "do": "A test at a seam that exercises the real bug pattern as it happens at the call site. It may be written before or after the fix: `--red-on-main CMD --test PATH` runs it against main's code (the CLI copies the test file into a copy of the worktree's base and runs it there), so a test that passes without the fix is refused either way, and so is one that does not build on main (a compile error is not a red on the bug: when the fix changes a signature, test through a caller that exists on main). If the only seam is too shallow to catch it, block this item: no correct seam is itself the finding, and the PR says so. Record it with `shipwright task repro-test PATH --run CMD` too. When no runnable test exists in this environment (no database or SDK the test needs) and the person decides to go on without one, `shipwright step waive 10 --decision TEXT` with their words closes the item; the PR then says it has no failing test.",
    "need": [
     "run:fail"
    ],
    "blockable": true,
+   "waivable": true,
    "hint": "--red-on-main \"<the test command>\" --test <path of the test file in the worktree> --symptom \"<the assertion or error that is the bug>\"   (or --run CMD --expect fail ... --cwd <worktree> before the fix)",
    "executes": true
   },
@@ -117,6 +118,9 @@
    "fresh": true,
    "need_if_skipped": {
     "3": [
+     "run:pass"
+    ],
+    "10": [
      "run:pass"
     ]
    },
