@@ -22,6 +22,8 @@
                                                          fact calls for them: a slow red run, a regression, a cause not shown by a run)
     shipwright step block N --reason TEXT [KEY]          only items marked blockable: the flow stops here, the reason goes to the person
     shipwright step unblock N --decision TEXT [KEY]      the person decided: record it and reopen the blocked item
+    shipwright step waive N --decision TEXT [KEY]        only items marked waivable (the bug's failing test, item 10): the person decided to go on
+                                                         without it because no runnable test exists here; recorded in the PR as untested
     shipwright step source-check [KEY]                   after `step facts`: a fresh reviewer the CLI starts tries to prove the source and fix
                                                          place wrong across every repo; item 9 opens on "confirmed", or after 2 rounds with the
                                                          places still uncovered listed in the PR
@@ -2565,6 +2567,30 @@ def unblock(key: str, s: dict, n: int, decision: str) -> str:
     return show(key, s)
 
 
+def waive(key: str, s: dict, n: int, decision: str) -> str:
+    """The person decided to go on without this item's test (no runnable test exists in this environment). Closes the item as skipped,
+    marked `waived`, with their words: the edit guard lifts, the fix is proven by the loop alone (item 11), and the PR says it has no failing test.
+    Only an item marked `waivable`; never a way to hide a test that could run."""
+    if not spec(s, n).get("waivable"):
+        raise StepError("item %d cannot be waived: only an item marked waivable (the bug's failing test)" % n)
+    it = item(s, n)
+    if it["status"] not in ("open", "blocked"):
+        raise StepError("item %d is %s: only an open or blocked item is waived" % (n, it["status"]))
+    cur = current(s)
+    if not cur or cur["id"] != n:
+        raise StepError("only the current item can be waived")
+    if len((decision or "").strip()) < 20:
+        raise StepError("--decision must say what the person decided, who and when, in a sentence (their words)")
+    it.setdefault("previous", []).append({"closed": it.get("closed"), "reason": it.get("reason", ""), "status": it["status"]})
+    it["status"], it["waived"], it["closed"] = "skipped", True, _today()
+    it["decision"] = redact.text(decision.strip())
+    it["reason"] = "the person waived the failing test (no runnable test here): " + it["decision"]
+    telemetry.emit("step_waived", key=key, item=n, seconds=_close_clock(s, it), reason=it["reason"])
+    journal(key, "[%d %s] waived: %s" % (n, it["title"], it["decision"]))
+    save(key, s)
+    return show(key, s)
+
+
 # ---------------------------------------------------------------- for the task state and the Stop hook
 
 def unmet(key: str) -> list:
@@ -2615,6 +2641,8 @@ def session_hold(session_id: str) -> str:
                "one already running in the background is waited for, or its files are read, never left." % (cur["id"], key)]
         if sp.get("skippable"):
             out.append("Not reproduced, or blocked on access or a write, is not a stop: try the other surfaces, then `shipwright step skip %d %s --reason TEXT` listing every attempt, and go on." % (cur["id"], key))
+        if sp.get("waivable"):
+            out.append("No runnable test in this environment, and the person decided to go on without one: `shipwright step waive %d %s --decision \"WHAT, WHO, WHEN\"` with their words. Never waive a test that could run." % (cur["id"], key))
         out.append("A decision only a person may take, or a real dead end: `shipwright step block %d %s --ask CLASS --reason TEXT` (classes: %s); the reason goes in the final message." % (cur["id"], key, ", ".join(ASK_CLASSES)))
         out.append("Otherwise do the item (`shipwright step %s`). A run asked only for the cause starts with `shipwright step start KEY --cause-only` and may stop after item 8." % key)
         return "\n".join(out)
@@ -2748,6 +2776,10 @@ def main(a: list, run=subprocess.run) -> int:
             if not rest or not rest[0].isdigit():
                 raise StepError("usage: shipwright step unblock N --decision TEXT")
             print(unblock(key, s, int(rest[0]), _val(rest, "--decision")))
+        elif sub == "waive":
+            if not rest or not rest[0].isdigit():
+                raise StepError("usage: shipwright step waive N --decision TEXT")
+            print(waive(key, s, int(rest[0]), _val(rest, "--decision")))
         elif sub in ("done", "skip", "block"):
             if not rest or not rest[0].isdigit():
                 raise StepError("usage: shipwright step %s N ..." % sub)

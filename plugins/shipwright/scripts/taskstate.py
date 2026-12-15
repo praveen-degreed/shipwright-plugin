@@ -105,7 +105,7 @@ def step_states(t: dict) -> list:
     done = {
         "triage": bool(t.get("triage")) and bool(t.get("claim_check") or t.get("kind") != "bug"),
         "plan": bool(c) and bool((t.get("plan_review") or {}).get("verdict")),
-        "test first": bool(t.get("repro_test")) or t.get("kind") != "bug",
+        "test first": bool(t.get("repro_test")) or t.get("kind") != "bug" or bool(test_waived(t)),
         "build": bool(need) and all(gate_ok(gates.get(g)) for g in need),
         "verify": bool(checks) and len(checks) >= len(criteria_items(c)) and (t.get("blast_radius") or {}).get("file") is not None,
         "review": bool((t.get("review") or {}).get("verdict")),
@@ -278,6 +278,13 @@ def bug_checklist(t: dict):
     except Exception:  # noqa: BLE001
         return None
     return s if s.get("kind") == "bug" else None
+
+
+def test_waived(t: dict) -> str:
+    """The person's words when they waived the bug's failing test (checklist item 10: no runnable test in this environment); "" otherwise."""
+    cl = bug_checklist(t)
+    it = next((x for x in (cl or {}).get("items", []) if x["id"] == 10 and x.get("waived")), None)
+    return (it or {}).get("decision", "")
 
 
 def _closed(s, n: int) -> bool:

@@ -1892,12 +1892,16 @@ def final_handoff(t: dict, day: str) -> str:
 
 
 def pr_body(t: dict) -> str:
+    import taskstate as ts
     c = t.get("criteria") or {}
     lines = ["Ticket: %s" % t["ticket"], "", "## Acceptance criteria (approved by %s)" % c.get("approved_by", "?"), c.get("text", ""), "", "## Gates"]
     lines += ["- %s: %s" % (n, gate_word(g)) for n, g in sorted((t.get("gates") or {}).items())] or ["- none configured"]
     lines += ["", "## Review", "- independent review: %s" % (t.get("review") or {}).get("verdict", "none")]
     if t.get("repro_test"):
         lines += ["", "## Failing test first", "- %s" % t["repro_test"]]
+    if ts.test_waived(t):
+        lines += ["", "## No failing test", "- This fix has no failing test: no runnable test existed in the environment it was written in, "
+                  "and the person decided to go on without one. Run the tests that cover it before merging.", "- Their decision: %s" % ts.test_waived(t)]
     dflt = sorted(t.get("defaults") or [], key=lambda d: not d.get("changes_scope"))
     if dflt:
         lines += ["", "## Decisions made for you (change any of these on the PR)"] + [decision_line(d) for d in dflt]

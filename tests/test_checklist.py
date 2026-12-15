@@ -569,3 +569,44 @@ def test_an_early_ask_block_from_an_older_version_is_reopened(repo, tmp_path):
 def test_item_3_approves_a_real_model_replay_with_dev_keys_only():
     do = cl.template("bug")["items"][2]["do"]
     assert "real model" in do and "dev keys only" in do and "never print" in do
+
+
+def test_the_person_can_waive_the_failing_test_when_no_runnable_test_exists(repo, tmp_path):
+    """PD-132025: no SQL Server and no SDK on the machine, so no test could go red; the person decided to go on, in their words."""
+    close_until(10, repo, tmp_path)
+    assert step("waive", "10", "PD-1", "--decision", "ok") == 1                                   # their words, who and when
+    assert step("waive", "3", "PD-1", "--decision", "Praveen, 2026-12-15: open the PR without the test") == 1   # not waivable, not current
+    assert step("waive", "10", "PD-1", "--decision", "Praveen, 2026-12-15: open the PR without the test") == 0
+    s = state()
+    it = s["items"][9]
+    assert it["status"] == "skipped" and it["waived"] is True and it["decision"].startswith("Praveen, 2026-12-15")
+    assert "waived the failing test" in it["reason"]
+    assert cl.current(s)["id"] == 11
+    assert cl.needs(cl.spec(s, 11), s) == ["run:pass"]                                              # the fix is proven by the loop alone
+    assert "[10 The bug's test, red on main's code] waived: Praveen" in (cl.task_dir("PD-1") / "scratchpad.md").read_text()
+
+
+def test_a_blocked_failing_test_can_be_waived_and_other_items_cannot(repo, tmp_path, capsys):
+    close_until(10, repo, tmp_path)
+    step("block", "10", "PD-1", "--reason", "No SQL Server and no .NET 8 SDK here, so no test can go red.")
+    assert state()["items"][9]["status"] == "blocked"
+    assert step("waive", "10", "PD-1", "--decision", "Praveen, 2026-12-15: open the PR without the test") == 0
+    assert state()["items"][9]["status"] == "skipped" and state()["items"][9]["waived"]
+    capsys.readouterr()
+    assert step("waive", "9", "PD-1", "--decision", "Praveen, 2026-12-15: skip the worktree") == 1
+    assert "cannot be waived" in capsys.readouterr().err
+    assert state()["items"][8]["status"] == "done"
+
+
+def test_a_waived_test_lifts_the_edit_guard_and_the_pr_says_it_has_no_failing_test(repo, tmp_path):
+    import sw
+    import taskstate as ts
+    t = {"kind": "bug", "ticket": "PD-1", "status": "active", "repro_test": "", "criteria": {"text": "AC1: x", "approved_by": "p"}, "gates": {}, "review": {}}
+    close_until(10, repo, tmp_path)
+    assert not ts.test_waived(t)
+    assert ts.phase_block("src/app.py", t)                                                        # no failing test recorded: only test files may be edited
+    step("waive", "10", "PD-1", "--decision", "Praveen, 2026-12-15: open the PR without the test")
+    assert ts.test_waived(t).startswith("Praveen, 2026-12-15")
+    assert not ts.phase_block("src/app.py", t)
+    body = sw.pr_body(t)
+    assert "## No failing test" in body and "Praveen, 2026-12-15" in body
