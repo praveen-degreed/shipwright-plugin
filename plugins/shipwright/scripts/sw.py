@@ -1773,7 +1773,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
                                                        if cls in ("stuck", "access-unrecoverable") else
                                                        "It goes in the question round: `shipwright ask open %s` asks the person every open question at once, before the work." % t.get("ticket")))
     elif sub == "pr-update":
-        print(pr_update(t, root, _arg(a, "--by", "") or current_user(), "--push" in a))
+        print(pr_update(t, root, _arg(a, "--by", "") or current_user(), "--push" in a, body_file=_arg(a, "--body-file", "")))
         if "--push" in a:
             t["pr_head"] = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
             ts.save(root, t)
@@ -1975,8 +1975,10 @@ def merge_evidence(body: str, block: str) -> str:
     return pat.sub(lambda m: block, body) if pat.search(body) else (body.rstrip() + "\n\n" + block + "\n")
 
 
-def pr_update(t: dict, root, by: str, push: bool = False, run=subprocess.run) -> str:
-    """Refresh the evidence in an EXISTING PR for this branch. Never merges, never marks ready, never changes draft state."""
+def pr_update(t: dict, root, by: str, push: bool = False, run=subprocess.run, body_file: str = "") -> str:
+    """Refresh the evidence in an EXISTING PR for this branch. Never merges, never marks ready, never changes draft state.
+    With body_file the write-up is rewritten too, through the repo's PR template exactly as `task pr` does, so a changed design or answer reaches the PR
+    without anyone replacing the body by hand (which drops the template; PD-141761 did that three times)."""
     if not by:
         raise ValueError("updating a PR needs --by NAME: the human who asked for it")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1999,7 +2001,14 @@ def pr_update(t: dict, root, by: str, push: bool = False, run=subprocess.run) ->
         r = run(["git", "push", "origin", "HEAD"], cwd=root, capture_output=True, text=True)
         if r.returncode != 0:
             raise ValueError("push failed (never forced): %s" % (r.stderr or r.stdout).strip()[-200:])
-    body = merge_evidence(pr.get("body") or "", evidence_block(t, sha))
+    current = pr.get("body") or ""
+    if body_file:
+        try:
+            write_up = Path(body_file).read_text()
+        except OSError as e:
+            raise ValueError("cannot read --body-file: %s" % e)
+        current = apply_pr_template(repo_pr_template(root), t["ticket"], t.get("kind", ""), write_up or pr_body(t), t)
+    body = merge_evidence(current, evidence_block(t, sha))
     tmp = Path(root) / ".shipwright" / "pr-body.md"
     tmp.parent.mkdir(parents=True, exist_ok=True)
     tmp.write_text(body)

@@ -1043,6 +1043,22 @@ def test_pr_update_edits_the_body_only_and_never_touches_draft_state(tmp_path):
     assert ["git", "push", "origin"] in calls
 
 
+def test_pr_update_body_file_rewrites_the_write_up_inside_the_repo_template(tmp_path):
+    (tmp_path / ".github").mkdir()
+    (tmp_path / ".github" / "pull_request_template.md").write_text("## Description\n- [PD-xxxxx]\n\n## Type of change\n- [ ] New feature\n")
+    (tmp_path / "write-up.md").write_text("The new design.")
+    t = _done_task()
+    t["verify"] = ""
+    t["kind"] = "feature"
+    sw.pr_update(t, tmp_path, "Pat", run=_gh([], {"body": "old text", "isDraft": False}), body_file=str(tmp_path / "write-up.md"))
+    body = (tmp_path / ".shipwright" / "pr-body.md").read_text()
+    assert "The new design." in body and "old text" not in body
+    assert "## Type of change" in body and "- [x] New feature" in body      # the template survives
+    assert body.count("shipwright:evidence start") == 1
+    with pytest.raises(ValueError, match="cannot read --body-file"):
+        sw.pr_update(t, tmp_path, "Pat", run=_gh([]), body_file=str(tmp_path / "missing.md"))
+
+
 def test_pr_update_refusals(tmp_path):
     t = _done_task()
     with pytest.raises(ValueError, match="--by"):
