@@ -1506,6 +1506,21 @@ def test_the_repos_own_review_skill_is_required_before_a_task_is_done_and_can_be
     assert run("review", "--verdict", "pass", "--repo-review", "dg-wip-review").returncode == 0
 
 
+def test_a_pr_number_review_the_repo_carries_can_be_recorded_print_only(tmp_path):
+    """Run PD-141761: `dg-pr-review` is what the repo's review is, but only before-PR skills were accepted, so it was recorded as none."""
+    sk = tmp_path / ".claude" / "skills" / "dg-pr-review"
+    sk.mkdir(parents=True)
+    (sk / "SKILL.md").write_text("---\nname: dg-pr-review\ndescription: Review a pull request by number or URL for correctness and rules.\n---\nReview it.\n")
+    t = taskstate.new_task("PD-1", "bug", ["src/*"], {})
+    t["repo_review_skills"] = ["dg-wip-review"]
+    taskstate.save(tmp_path, t)
+    run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
+    assert run("review", "--verdict", "pass", "--repo-review", "other-skill").returncode == 1
+    r = run("review", "--verdict", "pass", "--repo-review", "dg-pr-review")
+    assert r.returncode == 0, r.stderr
+    assert taskstate.find_task(tmp_path)[1]["review"]["repo_review"]["skill"] == "dg-pr-review"
+
+
 def test_review_skills_come_from_the_playbook_and_from_what_the_person_chose_including_their_own(tmp_path, monkeypatch):
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "h"))
     pb = {"repo": "R", "experts": [{"name": "cb-wip-review"}]}

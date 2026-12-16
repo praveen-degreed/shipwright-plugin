@@ -1711,7 +1711,14 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
                 if not why.strip():
                     raise ValueError("--repo-review none needs --repo-review-why TEXT (why the repo's own review was not run)")
             elif known and rr not in known:
-                raise ValueError("--repo-review must be one of %s (or none with --repo-review-why)" % ", ".join(known))
+                from capabilities import repo_pr_review_skills
+                try:
+                    pb = json.loads((Path(__file__).resolve().parent.parent / "playbooks" / (t["playbook"] + ".json")).read_text())
+                except (OSError, ValueError, KeyError):
+                    pb = {"repo": t.get("playbook") or "repo"}
+                by_pr = repo_pr_review_skills(pb, root)       # a PR-number review run print-only on the branch's diff (dg-pr-review)
+                if rr not in by_pr:
+                    raise ValueError("--repo-review must be one of %s (or none with --repo-review-why)" % ", ".join(known + by_pr))
             t["review"]["repo_review"] = {"skill": rr, "why": why}
     elif sub == "default":
         q, chose = _arg(a, "--question"), _arg(a, "--chose")
