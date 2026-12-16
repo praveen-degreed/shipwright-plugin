@@ -49,7 +49,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import (KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATUS, CONFIDENCE, SECRET_WORDS, NAME_RE, home)  # noqa: E402,F401
+from common import (branch_for, KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATUS, CONFIDENCE, SECRET_WORDS, NAME_RE, home)  # noqa: E402,F401
 from ticket import (MAX_COMMENTS, USEFUL_FIELD, SECTION_HEADS, MAX_FIELD_CHARS, adf_to_text, _text, jira_field_names, parse_ticket, _section, steps_to_reproduce, render_ticket_md, route_for, _jira_login, _NoRedirect, download_attachments, fetch_ticket, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES)  # noqa: E402,F401
 from checks import (_safe_rel, _check_ref, lint_report, KINDS, PLAYBOOK_LISTS, lint_playbook, playbook_warnings, _symbol_near, lint_pack, pack_status, SURFACE_LAYERS, lint_surfaces)  # noqa: E402,F401
 import capabilities  # noqa: E402
@@ -2475,7 +2475,7 @@ def not_its_worktree(d, key: str, run=subprocess.run) -> str:
         return "task init runs in the ticket's worktree, and %s is not in a git repo: `shipwright worktree new %s --repo NAME`, then cd there" % (d, key)
     gd, cd = g("rev-parse", "--absolute-git-dir").stdout.strip(), g("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
     branch = g("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
-    if gd == cd or not branch.lower().startswith(("shipwright/%s" % key).lower()):
+    if gd == cd or not (branch.lower().startswith(("shipwright/%s" % key).lower()) or branch == branch_for(key)):
         return ("task init runs only in the worktree `shipwright worktree new %s --repo NAME` made (a linked worktree on branch shipwright/%s); "
                 "%s is %s on branch %s. A task started here would bind every session in this folder" %
                 (key, key, top.stdout.strip(), "a main clone" if gd == cd else "another worktree", branch or "?"))
