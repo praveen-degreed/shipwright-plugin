@@ -232,3 +232,39 @@ def test_the_reviewer_checks_the_change_against_the_decided_design(monkeypatch):
                    {"where": "a.ts:4", "finding": "typo", "blocking": False}], "standards": []}
     assert [x["where"] for x in sw.disputed(sr)] == ["a.ts:3"]
     assert "disputes the decided fix_place" in sw.render_review(dict(sr, verdict="findings"))
+
+
+def _pasted(home, key, summary):
+    d = home / "triage" / key.lower()
+    d.mkdir(parents=True)
+    (d / "ticket.json").write_text(json.dumps({"key": key, "summary": summary}))
+
+
+def test_a_pasted_report_gets_a_branch_named_for_the_problem_and_a_ticket_keeps_its_key(tmp_path, monkeypatch):
+    from common import branch_for, key_of_branch
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    _pasted(tmp_path, "NEW-3", "Coach reply cuts off after 200 characters, in Safari only!")
+    assert branch_for("NEW-3") == "shipwright/coach-reply-cuts-off-after-200"
+    assert branch_for("PD-141761") == "shipwright/PD-141761"
+    assert branch_for("PD-141761", "W2") == "shipwright/PD-141761-W2"
+    assert branch_for("NEW-9") == "shipwright/NEW-9"                      # no summary known: the key
+    assert key_of_branch("shipwright/coach-reply-cuts-off-after-200") == "NEW-3"
+    assert key_of_branch("shipwright/PD-9-W1") == "PD-9" and key_of_branch("feature/x") == ""
+
+
+def test_a_task_for_a_pasted_report_starts_on_its_description_branch(repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
+    _pasted(tmp_path / "home", "NEW-1", "Login page shows a blank screen")
+    wt = tmp_path / "blank-screen-wt"
+    git(repo, "worktree", "add", "-q", "-b", "shipwright/login-page-shows-a-blank-screen", str(wt))
+    assert sw.not_its_worktree(wt, "NEW-1") == ""
+    assert "another worktree" in sw.not_its_worktree(wt, "NEW-2")
+
+
+def test_no_push_while_the_pr_cannot_open_for_a_description_branch(tmp_path, monkeypatch):
+    import guard
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
+    _pasted(tmp_path, "NEW-1", "Login page shows a blank screen")
+    (tmp_path / "tasks" / "NEW-1").mkdir(parents=True)
+    (tmp_path / "tasks" / "NEW-1" / "checklist.json").write_text(json.dumps({"phase1": {"pr_key_missing": {"why": "pasted report"}}}))
+    assert "no push yet" in guard.pr_cannot_open("shipwright/login-page-shows-a-blank-screen")

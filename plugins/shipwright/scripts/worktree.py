@@ -1,6 +1,6 @@
 """Worktrees for the work: make one from the latest main, list them, and clean the finished ones. Stdlib only.
 
-    shipwright worktree new KEY --repo NAME [--item ID] [--base REF] [--branch B] [--new]   fetch origin, refuse if the ticket already has a branch or open PR (--new overrides), record the base SHA, then a worktree on a new branch cut from origin/main (default branch shipwright/KEY); a breakdown item stacked on the previous item gets --item (branch shipwright/KEY-ID) and --base (that item's branch)
+    shipwright worktree new KEY --repo NAME [--item ID] [--base REF] [--branch B] [--new]   fetch origin, refuse if the ticket already has a branch or open PR (--new overrides), record the base SHA, then a worktree on a new branch cut from origin/main (default branch shipwright/KEY, or shipwright/<short-description> for a report pasted as text); a breakdown item stacked on the previous item gets --item (branch shipwright/KEY-ID) and --base (that item's branch)
     shipwright worktree list [--repo NAME]                 the worktrees under the worktree root, with branch, PR state and whether they have changes
     shipwright worktree clean [--repo NAME] [--yes]        show the finished ones (PR merged, or closed and pushed; no uncommitted changes); --yes removes them and their local branches
 
@@ -77,7 +77,9 @@ def new(repo: str, key: str, branch: str = "", run=subprocess.run, force: bool =
             raise ValueError("--base %s is not a branch of %s's clone (the previous item's branch, e.g. shipwright/%s-W1)" % (base_ref, repo, key))
         base = base_ref
     path = worktree_root() / ("%s-%s%s" % (key, (item + "-") if item else "", repo.lower()))
-    branch = branch or ("shipwright/%s-%s" % (key, item) if item else "shipwright/%s" % key)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from common import branch_for
+    branch = branch or branch_for(key, item)
     existing = preflight(clone, key, branch, run=run, prs=not item and not base_ref)
     if existing and not force:
         raise ValueError("%s already has work: %s. Continue it instead of starting a second one (--new to start anyway)" % (key, "; ".join(existing)))

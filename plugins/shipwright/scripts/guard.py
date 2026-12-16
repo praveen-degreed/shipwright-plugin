@@ -271,12 +271,14 @@ def check_push(rest: list, workdir: str):
 def pr_cannot_open(branch: str):
     """A ticket branch is pushed only when its draft PR can open. Phase 1 records pr_key_missing when the repo's PR title needs a key the ticket
     does not have; a push then leaves a branch on GitHub with no PR, for a person to delete (runs 6 and 7, 2026-11-19)."""
-    m = re.match(r"shipwright/([A-Za-z][A-Za-z0-9]*-\d+)", branch)
-    if not m:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from common import key_of_branch
+    key = key_of_branch(branch)
+    if not key:
         return None
     home = os.environ.get("SHIPWRIGHT_HOME") or os.path.expanduser("~/.shipwright")
     try:
-        with open(os.path.join(home, "tasks", m.group(1), "checklist.json")) as f:
+        with open(os.path.join(home, "tasks", key, "checklist.json")) as f:
             p1 = json.load(f).get("phase1") or {}
     except (OSError, ValueError):
         return None
