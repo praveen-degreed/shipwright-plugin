@@ -202,6 +202,12 @@ def repo_review_skills(pb: dict, root=None) -> list:
 
 
 
+def repo_pr_review_skills(pb: dict, root) -> list:
+    """The repo's own skills that review a pull request by number (`dg-pr-review`): not required before the PR, but a person or the pr-review skill may run one
+    on the branch's diff in print-only mode, and `task review --repo-review NAME` records it."""
+    return [c["name"] for c in scan({pb.get("repo", "repo"): str(root)}) if review_kind(c) == "after_pr"] if root else []
+
+
 def main(a: list, home: Path, find_repos) -> int:
     def arg(flag, default=None):
         return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
