@@ -14,6 +14,43 @@ from pathlib import Path
 
 
 KEY_RE = re.compile(r"^[A-Z][A-Z0-9]{1,9}-\d{1,7}$")
+LOCAL_KEY_RE = re.compile(r"^NEW-\d+$", re.IGNORECASE)   # the id of a report pasted as text: it is no ticket, so its branch is named for the problem
+
+
+def slug(text: str, words: int = 6, limit: int = 40) -> str:
+    """A short branch-name slug of a report's summary: lowercase words joined by '-', at most `words` words and `limit` characters."""
+    return "-".join(re.findall(r"[a-z0-9]+", (text or "").lower())[:words])[:limit].strip("-")
+
+
+def _shipwright_home(home_dir=None) -> Path:
+    return Path(home_dir or os.environ.get("SHIPWRIGHT_HOME") or Path.home() / ".shipwright")
+
+
+def branch_for(key: str, item: str = "", home_dir=None) -> str:
+    """The branch of a task: shipwright/KEY for a ticket (shipwright/KEY-ITEM for a stacked item), and shipwright/<short-description> for a report
+    pasted as text, taken from its summary (triage/<key>/ticket.json). A pasted report whose summary is not known keeps shipwright/KEY."""
+    if item:
+        return "shipwright/%s-%s" % (key, item)
+    if LOCAL_KEY_RE.match(key or ""):
+        try:
+            summary = json.loads((_shipwright_home(home_dir) / "triage" / key.lower() / "ticket.json").read_text()).get("summary", "")
+        except (OSError, ValueError):
+            summary = ""
+        if slug(summary):
+            return "shipwright/%s" % slug(summary)
+    return "shipwright/%s" % key
+
+
+def key_of_branch(branch: str, home_dir=None) -> str:
+    """The ticket key a shipwright/ branch belongs to, or "": a branch that starts with a key, or the description branch of a pasted report."""
+    m = re.match(r"shipwright/([A-Za-z][A-Za-z0-9]*-\d+)", branch or "")
+    if m:
+        return m.group(1)
+    root = _shipwright_home(home_dir) / "triage"
+    for d in sorted(root.glob("new-*")) if root.is_dir() else []:
+        if branch_for(d.name.upper(), home_dir=home_dir) == branch:
+            return d.name.upper()
+    return ""
 
 
 MAX_VERIFIER_ROUNDS = 2
