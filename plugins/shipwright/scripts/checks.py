@@ -11,7 +11,7 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
-from common import (KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATUS, CONFIDENCE, SECRET_WORDS, NAME_RE, home)  # noqa: F401
+from common import (JIRA_KEY_RE, KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATUS, CONFIDENCE, SECRET_WORDS, NAME_RE, home)  # noqa: F401
 
 
 def _safe_rel(path: str) -> bool:
@@ -475,7 +475,7 @@ def lint_surfaces(r: dict, roots: dict) -> list:
     if len(set(ids)) != len(ids) or not all(ids):
         p.append("work item ids must be present and unique")
     for it in items:
-        if it.get("tickets") is not None and not (isinstance(it["tickets"], list) and all(isinstance(k, str) and KEY_RE.match(k) for k in it["tickets"])):
+        if it.get("tickets") is not None and not (isinstance(it["tickets"], list) and all(isinstance(k, str) and JIRA_KEY_RE.match(k) for k in it["tickets"])):
             p.append("work item %s: tickets is a list of Jira keys such as [\"PD-123\"]" % it.get("id"))
         for d in it.get("depends_on") or []:
             if d not in ids:

@@ -423,18 +423,24 @@ def pr_strategy(doc: dict, repo: str) -> str:
     return "stacked" if sum(1 for it in doc.get("work_items") or [] if it.get("repo") == repo) >= 3 else "whole"
 
 
-def item_branch(key: str, item: str, strategy: str, jira: str = "") -> str:
+def item_branch(key: str, item: str, strategy: str, jira: str = "", title: str = "") -> str:
     if strategy != "stacked":
         return "shipwright/%s" % key
     from common import branch_for
-    return branch_for(key, item, jira=jira)
+    return branch_for(key, item, jira=jira, title=title)
+
+
+def item_named(key: str, item: str) -> dict:
+    """What names an item's branch: the one Jira ticket it delivers (`jira`), else its title (`title`, for a short-description branch)."""
+    from common import item_jira
+    doc = _read(home() / "surfaces" / ("%s.json" % key))
+    it = next((x for x in (doc or {}).get("work_items") or [] if x.get("id") == item), None)
+    return {"jira": item_jira(it), "title": str((it or {}).get("title") or "")}
 
 
 def item_jira_of(key: str, item: str) -> str:
     """The one Jira ticket the breakdown KEY's work item ITEM delivers, or "" (no breakdown, no such item, no ticket or several)."""
-    from common import item_jira
-    doc = _read(home() / "surfaces" / ("%s.json" % key))
-    return item_jira(next((x for x in (doc or {}).get("work_items") or [] if x.get("id") == item), None))
+    return item_named(key, item)["jira"]
 
 
 def in_progress(prog: dict) -> list:

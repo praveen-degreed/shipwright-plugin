@@ -13,13 +13,32 @@ import urllib.request
 from pathlib import Path
 
 
-KEY_RE = re.compile(r"^[A-Z][A-Z0-9]{1,9}-\d{1,7}$")
-LOCAL_KEY_RE = re.compile(r"^NEW-\d+$", re.IGNORECASE)   # the id of a report pasted as text: it is no ticket, so its branch is named for the problem
+JIRA_KEY_RE = re.compile(r"^[A-Z][A-Z0-9]{1,9}-\d{1,7}$")
+# the id of a report pasted as text: it is no ticket, so it is named for the problem, a short lowercase description of at least three words
+# (never a Jira-shaped key). Its branch is shipwright/<id> and its folders under the Shipwright home carry the same name.
+LOCAL_KEY_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+){2,}$")
+KEY_RE = re.compile(JIRA_KEY_RE.pattern[:-1] + "|" + LOCAL_KEY_RE.pattern[1:])
+
+
+def is_local_key(key: str) -> bool:
+    return bool(LOCAL_KEY_RE.match(key or ""))
 
 
 def slug(text: str, words: int = 6, limit: int = 40) -> str:
     """A short branch-name slug of a report's summary: lowercase words joined by '-', at most `words` words and `limit` characters."""
     return "-".join(re.findall(r"[a-z0-9]+", (text or "").lower())[:words])[:limit].strip("-")
+
+
+def local_id(summary: str, taken=()) -> str:
+    """The id of a pasted report: the slug of its summary, padded to three words, and numbered (-2, -3 ...) when that id is already used."""
+    parts = [w for w in slug(summary).split("-") if w] or ["pasted"]
+    parts += ["report", "text"][:max(0, 3 - len(parts))]
+    base = "-".join(parts)
+    out, n = base, 1
+    while out in taken:
+        n += 1
+        out = "%s-%d" % (base[:40 - len(str(n)) - 1].strip("-"), n)
+    return out
 
 
 def _shipwright_home(home_dir=None) -> Path:
@@ -31,39 +50,32 @@ def item_jira(it) -> str:
     keys = []
     for k in (it or {}).get("tickets") or []:
         k = str(k).strip().upper()
-        if KEY_RE.match(k) and not LOCAL_KEY_RE.match(k) and k not in keys:
+        if JIRA_KEY_RE.match(k) and k not in keys:
             keys.append(k)
     return keys[0] if len(keys) == 1 else ""
 
 
-def branch_for(key: str, item: str = "", home_dir=None, jira: str = "") -> str:
-    """The branch of a task: shipwright/KEY for a ticket, shipwright/<JIRA-KEY> for a stacked item that delivers one Jira ticket (the repo's PR title
-    and branch rules want a Jira key, not Shipwright's internal one), shipwright/KEY-ITEM for a stacked item with several tickets or none, and
-    shipwright/<short-description> for a report pasted as text, taken from its summary (triage/<key>/ticket.json). A pasted report whose summary
-    is not known keeps shipwright/KEY."""
-    if item and jira and KEY_RE.match(jira):
+def branch_for(key: str, item: str = "", home_dir=None, jira: str = "", title: str = "") -> str:
+    """The branch of a task: shipwright/KEY for a Jira ticket; for a stacked breakdown item shipwright/<JIRA-KEY> when it delivers exactly one
+    ticket (the repo's PR title and branch rules want a Jira key), else shipwright/<short-description> taken from its title; and
+    shipwright/<id> for a report pasted as text, whose id is already a short description."""
+    if item and jira and JIRA_KEY_RE.match(jira):
         return "shipwright/%s" % jira
+    if item and slug(title):
+        return "shipwright/%s" % slug(title)
     if item:
         return "shipwright/%s-%s" % (key, item)
-    if LOCAL_KEY_RE.match(key or ""):
-        try:
-            summary = json.loads((_shipwright_home(home_dir) / "triage" / key.lower() / "ticket.json").read_text()).get("summary", "")
-        except (OSError, ValueError):
-            summary = ""
-        if slug(summary):
-            return "shipwright/%s" % slug(summary)
     return "shipwright/%s" % key
 
 
 def key_of_branch(branch: str, home_dir=None) -> str:
-    """The ticket key a shipwright/ branch belongs to, or "": a branch that starts with a key, or the description branch of a pasted report."""
+    """The key a shipwright/ branch belongs to, or "": a branch that starts with a Jira key, or the branch of a pasted report (named by its id)."""
     m = re.match(r"shipwright/([A-Za-z][A-Za-z0-9]*-\d+)", branch or "")
     if m:
         return m.group(1)
-    root = _shipwright_home(home_dir) / "triage"
-    for d in sorted(root.glob("new-*")) if root.is_dir() else []:
-        if branch_for(d.name.upper(), home_dir=home_dir) == branch:
-            return d.name.upper()
+    name = (branch or "")[len("shipwright/"):] if (branch or "").startswith("shipwright/") else ""
+    if is_local_key(name) and any((_shipwright_home(home_dir) / d / name).exists() for d in ("triage", "tasks", "investigations")):
+        return name
     return ""
 
 

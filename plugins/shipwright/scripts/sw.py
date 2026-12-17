@@ -3,7 +3,7 @@
 test-user profiles. No install step, no network except what the `jira` command itself does.
 
     shipwright triage start KEY [--out DIR]       read a whole ticket (description, comments, links, assignee, status) into ticket.md / ticket.json; when the Jira CLI fails it prints the Atlassian MCP calls to make and `--issue FILE --comments FILE` takes their output
-    shipwright triage start --text FILE [--type Bug] [--key NEW-1]   the same from a pasted report (redacted; a NEW-n key when none is given)
+    shipwright triage start --text FILE [--type Bug] [--key KEY]   the same from a pasted report (redacted; an id from the report's first words when no key is given)
     shipwright step [start KEY|list|done N|verify|skip N|block N] ...   the guided checklist: one item at a time, each closed on evidence the code checks
     shipwright batch plan KEY KEY...|design|question|ask|show   several bug tickets: compare their sources, fix places, files and open PRs after phase 1; overlap is one design, one question round, built in order
     shipwright telemetry [KEY] [--month YYYY-MM] [--json]      what runs cost and where they stalled (steps, rejections, gates, denials, subagents, tokens)
@@ -49,7 +49,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import (branch_for, KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATUS, CONFIDENCE, SECRET_WORDS, NAME_RE, home)  # noqa: E402,F401
+from common import (branch_for, is_local_key, KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATUS, CONFIDENCE, SECRET_WORDS, NAME_RE, home)  # noqa: E402,F401
 from ticket import (ticket_from_mcp, mcp_steps, comments_problem, saved_ticket, read_line, owner_warning, mark_owner, my_names, MAX_COMMENTS, USEFUL_FIELD, SECTION_HEADS, MAX_FIELD_CHARS, adf_to_text, _text, jira_field_names, parse_ticket, _section, steps_to_reproduce, render_ticket_md, route_for, _jira_login, _NoRedirect, download_attachments, fetch_ticket, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES)  # noqa: E402,F401
 from checks import (_safe_rel, _check_ref, lint_report, KINDS, PLAYBOOK_LISTS, lint_playbook, playbook_warnings, _symbol_near, lint_pack, pack_status, SURFACE_LAYERS, lint_surfaces)  # noqa: E402,F401
 import capabilities  # noqa: E402
@@ -1303,7 +1303,7 @@ class _MergeSave:
 
 def gates_job(root, a: list, popen=subprocess.Popen) -> int:
     """The gates as a job the CLI owns: a gate run can take longer than one agent command may (Claude Code stops a command after 10 minutes), and a
-    run that backgrounded it itself lost it (NEW-1, 2026-11-18). `--start` launches `shipwright task gates` detached and returns; `--status` says
+    run that backgrounded it itself lost it (2026-11-18). `--start` launches `shipwright task gates` detached and returns; `--status` says
     running or prints the recorded result. The result is saved on the task with the worktree content it ran on, and item 12 takes `--gates`."""
     job = Path(root) / ".shipwright" / "gates-job.json"
     log = Path(root) / ".shipwright" / "gates.log"
@@ -2506,11 +2506,11 @@ def not_its_worktree(d, key: str, run=subprocess.run, item: str = "") -> str:
         return "task init runs in the ticket's worktree, and %s is not in a git repo: `shipwright worktree new %s --repo NAME`, then cd there" % (d, key)
     gd, cd = g("rev-parse", "--absolute-git-dir").stdout.strip(), g("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
     branch = g("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
-    jira = ""
+    named = ""
     if item:
         import journey
-        jira = journey.item_jira_of(key, item)
-    if gd == cd or not (branch.lower().startswith(("shipwright/%s" % key).lower()) or branch == branch_for(key) or (jira and branch.lower() == ("shipwright/%s" % jira).lower())):
+        named = branch_for(key, item, **journey.item_named(key, item))
+    if gd == cd or not (branch.lower().startswith(("shipwright/%s" % key).lower()) or branch == branch_for(key) or (named and branch.lower() == named.lower())):
         return ("task init runs only in the worktree `shipwright worktree new %s --repo NAME` made (a linked worktree on branch shipwright/%s); "
                 "%s is %s on branch %s. A task started here would bind every session in this folder" %
                 (key, key, top.stdout.strip(), "a main clone" if gd == cd else "another worktree", branch or "?"))
@@ -2869,25 +2869,22 @@ def split_globs(values: list) -> list:
     return [x for x in out if x]
 
 
-def next_local_key(run=None) -> str:
-    """NEW-n for a report pasted as text: one more than the highest NEW-n already used, under $SHIPWRIGHT_HOME and by a `shipwright/NEW-n`
-    branch in the repos (local or pushed). A fresh home started at NEW-1 again while the branches of an earlier pasted run were still pushed
-    with open draft PRs (2026-11-23): a new run would have pushed over the code under review."""
-    used = [int(m.group(1)) for d in ("triage", "tasks", "investigations") for p in (home() / d).glob("*")
-            for m in [re.match(r"^new-(\d+)$", p.name, re.IGNORECASE)] if m]
-    run = run or subprocess.run
-    base = Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
-    for clone in sorted(base.iterdir()) if base.is_dir() else []:
-        if not (clone / ".git").exists():
-            continue
-        for cmd in (["git", "-C", str(clone), "for-each-ref", "--format=%(refname)", "refs/heads/shipwright/", "refs/remotes/origin/shipwright/"],
-                    ["git", "-C", str(clone), "ls-remote", "--heads", "origin", "shipwright/NEW-*"]):
+def local_key(summary: str, run=None) -> str:
+    """The id of a report pasted as text: a short description of the problem (its summary's first words), numbered when already used under
+    $SHIPWRIGHT_HOME or by a branch of that name in the repos (local or pushed): a new run must not push over the code of one under review."""
+    from common import local_id
+    taken = {p.name for d in ("triage", "tasks", "investigations") for p in (home() / d).glob("*")}
+    base = local_id(summary)
+    base_root = Path(os.environ.get("SHIPWRIGHT_REPOS_ROOT") or Path.home() / "Degreed")
+    for clone in sorted(base_root.iterdir()) if base_root.is_dir() else []:
+        if (clone / ".git").exists():
             try:
-                out = run(cmd, capture_output=True, text=True, timeout=20).stdout
+                out = (run or subprocess.run)(["git", "-C", str(clone), "for-each-ref", "--format=%(refname:lstrip=-1)", "refs/heads/shipwright/", "refs/remotes/origin/shipwright/"],
+                                              capture_output=True, text=True, timeout=20).stdout
             except (OSError, subprocess.SubprocessError):
                 continue
-            used += [int(m.group(1)) for m in re.finditer(r"shipwright/NEW-(\d+)", out or "", re.IGNORECASE)]
-    return "NEW-%d" % (max(used, default=0) + 1)
+            taken |= {x.strip() for x in out.splitlines() if x.strip()}
+    return local_id(summary, taken) if base in taken else base
 
 
 def _triage_start(a: list) -> int:
@@ -2899,7 +2896,7 @@ def _triage_start(a: list) -> int:
         src = Path(_arg(a, "--text", ""))
         if not src.is_file():
             raise ValueError("--text needs a file holding the pasted report (save the text to a file first)")
-        key = _arg(a, "--key") or next_local_key()
+        key = _arg(a, "--key") or local_key(src.read_text(errors="replace").strip().partition("\n")[0])
         ticket = ticket_from_text(key, src.read_text(errors="replace"), _arg(a, "--type", "Bug"), _arg(a, "--assignee", ""), _arg(a, "--status", "pasted"), "--no-comments" in a)
     elif "--issue" in a:
         issue_f, comments_f = Path(_arg(a, "--issue", "")), _arg(a, "--comments")
@@ -2930,7 +2927,7 @@ def _triage_start(a: list) -> int:
     (out / "ticket.md").write_text(render_ticket_md(ticket))
     rt = route_for(ticket)
     print(read_line(ticket))
-    print("  type %s%s" % (ticket["type"] or "?", " · from pasted text (no Jira ticket)" if pasted and ticket["key"].startswith("NEW-") else ""))
+    print("  type %s%s" % (ticket["type"] or "?", " · from pasted text (no Jira ticket)" if pasted and is_local_key(ticket["key"]) else ""))
     print("  route: %s (%s)" % (rt["route"], rt["why"]))
     problem = comments_problem(ticket)
     print("  comments: %s" % ("NOT READ: " + problem if problem else "%d read, oldest first, in ticket.md" % len(ticket["comments"])))

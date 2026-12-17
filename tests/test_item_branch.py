@@ -1,5 +1,5 @@
-"""A stacked breakdown item's branch and PR title carry the Jira ticket it delivers, not Shipwright's internal key (NEW-11, 2026-12-17):
-`shipwright/NEW-11-W2` has no Jira key and the repo's PR title rule wants one."""
+"""A stacked breakdown item's branch and PR title carry the Jira ticket it delivers, not Shipwright's internal key (PD-100, 2026-12-17):
+`shipwright/PD-100-W2` has no Jira key and the repo's PR title rule wants one."""
 
 import json
 import sys
@@ -16,14 +16,14 @@ import journey  # noqa: E402
 import sw  # noqa: E402
 
 
-def _breakdown(home, key="NEW-11"):
+def _breakdown(home, key="PD-100"):
     d = home / "surfaces"
     d.mkdir(parents=True, exist_ok=True)
     (d / ("%s.json" % key)).write_text(json.dumps({"work_items": [
         {"id": "W1", "repo": "r", "tickets": ["PD-141459"]},
         {"id": "W2", "repo": "r", "tickets": ["PD-141797"]},
-        {"id": "W3", "repo": "r", "tickets": ["PD-1", "PD-2"]},
-        {"id": "W4", "repo": "r"},
+        {"id": "W3", "repo": "r", "title": "Add the retry route to the API!", "tickets": ["PD-1", "PD-2"]},
+        {"id": "W4", "repo": "r", "title": "Cut the screen over"},
     ]}))
 
 
@@ -31,13 +31,14 @@ def test_an_item_with_one_jira_ticket_is_named_for_it_and_the_others_keep_the_ol
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
     _breakdown(tmp_path)
     jira = journey.item_jira_of
-    assert jira("NEW-11", "W2") == "PD-141797" and jira("NEW-11", "W1") == "PD-141459"
-    assert jira("NEW-11", "W3") == "" and jira("NEW-11", "W4") == "" and jira("NEW-11", "W9") == "" and jira("NEW-12", "W1") == ""
-    assert common.branch_for("NEW-11", "W2", jira="PD-141797") == "shipwright/PD-141797"
-    assert common.branch_for("NEW-11", "W3") == "shipwright/NEW-11-W3"            # several tickets: the old name
+    assert jira("PD-100", "W2") == "PD-141797" and jira("PD-100", "W1") == "PD-141459"
+    assert jira("PD-100", "W3") == "" and jira("PD-100", "W4") == "" and jira("PD-100", "W9") == "" and jira("PD-101", "W1") == ""
+    assert common.branch_for("PD-100", "W2", jira="PD-141797") == "shipwright/PD-141797"
+    assert common.branch_for("PD-100", "W3", title="Add the retry route to the API!") == "shipwright/add-the-retry-route-to-the"   # several tickets: a short description
+    assert journey.item_named("PD-100", "W4") == {"jira": "", "title": "Cut the screen over"}
     assert common.branch_for("PD-5", "W1") == "shipwright/PD-5-W1"
-    assert journey.item_branch("NEW-11", "W2", "stacked", "PD-141797") == "shipwright/PD-141797"
-    assert journey.item_branch("NEW-11", "W2", "whole", "PD-141797") == "shipwright/NEW-11"   # one branch for the repo's items
+    assert journey.item_branch("PD-100", "W2", "stacked", "PD-141797") == "shipwright/PD-141797"
+    assert journey.item_branch("PD-100", "W2", "whole", "PD-141797") == "shipwright/PD-100"   # one branch for the repo's items
     assert common.key_of_branch("shipwright/PD-141797") == "PD-141797"
 
 
@@ -52,8 +53,8 @@ def test_worktree_new_for_an_item_uses_the_ticket_branch(tmp_path, monkeypatch):
     (tmp_path / "r" / ".git").mkdir(parents=True)
     for item in ("W2", "W3"):
         with pytest.raises(ValueError):
-            worktree.new("r", "NEW-11", item=item)
-    assert seen == ["shipwright/PD-141797", "shipwright/NEW-11-W3"]
+            worktree.new("r", "PD-100", item=item)
+    assert seen == ["shipwright/PD-141797", "shipwright/add-the-retry-route-to-the"]
 
 
 def test_the_item_worktree_check_accepts_the_ticket_branch(tmp_path, monkeypatch):
@@ -67,19 +68,19 @@ def test_the_item_worktree_check_accepts_the_ticket_branch(tmp_path, monkeypatch
     g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x", cwd=main)
     wt = tmp_path / "wt"
     g("worktree", "add", "-q", "-b", "shipwright/PD-141797", str(wt), cwd=main)
-    assert sw.not_its_worktree(wt, "NEW-11", item="W2") == ""
-    assert sw.not_its_worktree(wt, "NEW-11", item="W1") != ""      # W1 delivers another ticket
-    assert sw.not_its_worktree(wt, "NEW-11") != ""
+    assert sw.not_its_worktree(wt, "PD-100", item="W2") == ""
+    assert sw.not_its_worktree(wt, "PD-100", item="W1") != ""      # W1 delivers another ticket
+    assert sw.not_its_worktree(wt, "PD-100") != ""
 
 
 def test_the_pr_title_may_start_with_the_items_jira_key(tmp_path, monkeypatch):
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
     _breakdown(tmp_path)
     monkeypatch.setattr(sw, "pr_key", lambda t: t["ticket"])
-    t = {"ticket": "NEW-11", "item": "W2", "breakdown": "NEW-11"}
+    t = {"ticket": "PD-100", "item": "W2", "breakdown": "PD-100"}
     sw.title_key_check(t, "PD-141797: add the route")
     sw.title_key_check(t, "[PD-141797] add the route")
-    sw.title_key_check(t, "NEW-11: add the route")
+    sw.title_key_check(t, "PD-100: add the route")
     with pytest.raises(ValueError, match="PD-141797"):
         sw.title_key_check(t, "PD-141459: wrong ticket")
     with pytest.raises(ValueError):                                  # an item with several tickets has no Jira key to accept
@@ -88,5 +89,5 @@ def test_the_pr_title_may_start_with_the_items_jira_key(tmp_path, monkeypatch):
 
 def test_only_real_jira_keys_name_a_branch():
     assert common.item_jira({"tickets": ["PD-1"]}) == "PD-1" and common.item_jira({"tickets": ["pd-1"]}) == "PD-1"
-    assert common.item_jira({"tickets": ["NEW-3"]}) == "" and common.item_jira({"tickets": "PD-1"}) == "" and common.item_jira({}) == ""
+    assert common.item_jira({"tickets": "PD-1"}) == "" and common.item_jira({}) == ""
     assert common.item_jira({"tickets": ["PD-1", "PD-1"]}) == "PD-1"          # the same ticket twice is one ticket

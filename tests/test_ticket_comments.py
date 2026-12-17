@@ -89,8 +89,8 @@ def test_a_pasted_real_key_without_comments_is_incomplete_unless_none_exist(tmp_
     assert tk.saved_ticket("PD-7")["comments_read"]["complete"] is False
     sw.main(["sw", "triage", "start", "--text", str(f), "--key", "PD-7", "--no-comments"])
     assert tk.saved_ticket("PD-7")["comments_read"]["complete"] is True
-    sw.main(["sw", "triage", "start", "--text", str(f), "--key", "NEW-3"])                 # a report with no Jira ticket has nothing to read
-    assert tk.saved_ticket("NEW-3")["comments_read"]["complete"] is True
+    sw.main(["sw", "triage", "start", "--text", str(f), "--key", "limit-the-title-text"])                 # a report with no Jira ticket has nothing to read
+    assert tk.saved_ticket("limit-the-title-text")["comments_read"]["complete"] is True
 
 
 def test_a_round_with_no_saved_ticket_warns_instead_of_claiming_it_was_read():

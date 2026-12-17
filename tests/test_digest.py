@@ -111,21 +111,21 @@ def test_a_decision_about_the_fix_is_asked_only_after_the_digest(repo, tmp_path,
 
 
 def test_what_the_pr_needs_is_found_in_phase_1(repo, tmp_path, monkeypatch, capsys):
-    """Run 6 (2026-11-19) found the repo's PR-title rule only at the PR, after 28 minutes: a pasted report's NEW-1 is not a Jira key."""
+    """Run 6 (2026-11-19) found the repo's PR-title rule only at the PR, after 28 minutes: a pasted report's TST-1 is not a Jira key."""
     pb = tmp_path / "pb"
     (pb / "playbooks").mkdir(parents=True)
     (pb / "playbooks" / ("%s.json" % repo.name)).write_text(json.dumps({"pr_title_pattern": "^PD-[0-9]+"}))
     monkeypatch.setattr(cl, "TEMPLATES", pb / "checklists")
     assert cl.pr_key_needs("PD-1", [repo.name]) == ("PD-1", {})
-    assert cl.pr_key_needs("NEW-1", [repo.name])[0] == "" and repo.name in cl.pr_key_needs("NEW-1", [repo.name])[1]
-    assert cl.pr_key_needs("NEW-1", [repo.name], "PD-77")[0] == "PD-77"
-    assert cl.pr_key_needs("NEW-1", [repo.name], "XX-1")[0] == ""
-    assert cl.pr_key_needs("NEW-1", ["no-playbook"]) == ("NEW-1", {})
+    assert cl.pr_key_needs("TST-1", [repo.name])[0] == "" and repo.name in cl.pr_key_needs("TST-1", [repo.name])[1]
+    assert cl.pr_key_needs("TST-1", [repo.name], "PD-77")[0] == "PD-77"
+    assert cl.pr_key_needs("TST-1", [repo.name], "XX-1")[0] == ""
+    assert cl.pr_key_needs("TST-1", ["no-playbook"]) == ("TST-1", {})
 
 
 def test_the_pr_title_takes_the_key_phase_1_recorded(monkeypatch):
     monkeypatch.setattr(cl, "load", lambda k: {"phase1": {"pr_key": "PD-77"}})
-    assert sw.pr_key({"ticket": "NEW-1"}) == "PD-77"
+    assert sw.pr_key({"ticket": "TST-1"}) == "PD-77"
     monkeypatch.setattr(cl, "load", lambda k: {})
     assert sw.pr_key({"ticket": "PD-1"}) == "PD-1"
 
@@ -135,13 +135,13 @@ def test_a_task_starts_only_in_its_own_worktree(repo, tmp_path, monkeypatch):
     import guard
     monkeypatch.delenv("SHIPWRIGHT_TASK_ANYWHERE")
     monkeypatch.chdir(repo)
-    assert sw.main(["task", "init", "NEW-1", "--kind", "bug"]) != 0 and not (repo / ".shipwright").exists()
-    assert "for Shipwright's own tests" in guard.check_command("SHIPWRIGHT_TASK_ANYWHERE=1 shipwright task init NEW-1", str(repo))
-    assert "a main clone" in sw.not_its_worktree(repo, "NEW-1")
-    assert "not in a git repo" in sw.not_its_worktree(tmp_path, "NEW-1")
-    wt = tmp_path / "NEW-1-wt"
-    git(repo, "worktree", "add", "-q", "-b", "shipwright/NEW-1", str(wt))
-    assert sw.not_its_worktree(wt, "NEW-1") == ""
+    assert sw.main(["task", "init", "TST-1", "--kind", "bug"]) != 0 and not (repo / ".shipwright").exists()
+    assert "for Shipwright's own tests" in guard.check_command("SHIPWRIGHT_TASK_ANYWHERE=1 shipwright task init TST-1", str(repo))
+    assert "a main clone" in sw.not_its_worktree(repo, "TST-1")
+    assert "not in a git repo" in sw.not_its_worktree(tmp_path, "TST-1")
+    wt = tmp_path / "TST-1-wt"
+    git(repo, "worktree", "add", "-q", "-b", "shipwright/TST-1", str(wt))
+    assert sw.not_its_worktree(wt, "TST-1") == ""
     assert "another worktree" in sw.not_its_worktree(wt, "PD-9")
 
 
@@ -156,12 +156,12 @@ def test_the_digest_asks_for_the_features_own_switch():
 def test_no_push_while_the_pr_cannot_open(tmp_path, monkeypatch):
     import guard
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
-    (tmp_path / "tasks" / "NEW-1").mkdir(parents=True)
-    rec = tmp_path / "tasks" / "NEW-1" / "checklist.json"
+    (tmp_path / "tasks" / "TST-1").mkdir(parents=True)
+    rec = tmp_path / "tasks" / "TST-1" / "checklist.json"
     rec.write_text(json.dumps({"phase1": {"pr_key_missing": {"why": "pasted report"}}}))
-    assert "no push yet" in guard.pr_cannot_open("shipwright/NEW-1")
+    assert "no push yet" in guard.pr_cannot_open("shipwright/TST-1")
     rec.write_text(json.dumps({"phase1": {"pr_key_missing": {"why": "x"}, "pr_key": "PD-7"}}))
-    assert guard.pr_cannot_open("shipwright/NEW-1") is None
+    assert guard.pr_cannot_open("shipwright/TST-1") is None
     assert guard.pr_cannot_open("feature/x") is None and guard.pr_cannot_open("shipwright/PD-9") is None
 
 
@@ -169,10 +169,10 @@ def test_the_guard_follows_cd_before_a_push(repo, tmp_path, monkeypatch):
     """Run 8 ran `cd WORKTREE && git push -u origin HEAD`: the guard read the branch in the start folder (no repo) and let it through."""
     import guard
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
-    (tmp_path / "home" / "tasks" / "NEW-1").mkdir(parents=True)
-    (tmp_path / "home" / "tasks" / "NEW-1" / "checklist.json").write_text(json.dumps({"phase1": {"pr_key_missing": {"why": "pasted"}}}))
-    wt = tmp_path / "NEW-1-wt"
-    git(repo, "worktree", "add", "-q", "-b", "shipwright/NEW-1", str(wt))
+    (tmp_path / "home" / "tasks" / "TST-1").mkdir(parents=True)
+    (tmp_path / "home" / "tasks" / "TST-1" / "checklist.json").write_text(json.dumps({"phase1": {"pr_key_missing": {"why": "pasted"}}}))
+    wt = tmp_path / "TST-1-wt"
+    git(repo, "worktree", "add", "-q", "-b", "shipwright/TST-1", str(wt))
     elsewhere = tmp_path / "start"
     elsewhere.mkdir()
     assert "no push yet" in guard.check_command("cd %s && git push -u origin HEAD" % wt, str(elsewhere))
@@ -183,17 +183,17 @@ def test_the_guard_follows_cd_before_a_push(repo, tmp_path, monkeypatch):
 
 
 def test_every_branch_a_push_sends_is_checked_and_an_unknown_one_is_refused(tmp_path, monkeypatch):
-    """AIDATASCI-5086 step 1c run 1 (2026-11-20): `for r in ...; do (cd $r; git push -u origin shipwright/NEW-1); done` pushed three ticket branches
+    """AIDATASCI-5086 step 1c run 1 (2026-11-20): `for r in ...; do (cd $r; git push -u origin shipwright/TST-1); done` pushed three ticket branches
     with no PR key. The check read only the folder's branch, and the folder came from a variable, so it saw no branch at all."""
     import guard
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
-    (tmp_path / "home" / "tasks" / "NEW-1").mkdir(parents=True)
-    (tmp_path / "home" / "tasks" / "NEW-1" / "checklist.json").write_text(json.dumps({"phase1": {"pr_key_missing": {"why": "pasted"}}}))
+    (tmp_path / "home" / "tasks" / "TST-1").mkdir(parents=True)
+    (tmp_path / "home" / "tasks" / "TST-1" / "checklist.json").write_text(json.dumps({"phase1": {"pr_key_missing": {"why": "pasted"}}}))
     start = tmp_path / "start"
     start.mkdir()
-    loop = "for r in a b c; do (cd $r; git push -u origin shipwright/NEW-1 2>&1 | tail -3); done"
+    loop = "for r in a b c; do (cd $r; git push -u origin shipwright/TST-1 2>&1 | tail -3); done"
     assert "no push yet" in guard.check_command(loop, str(start))                             # the named branch is checked, wherever it runs
-    assert "no push yet" in guard.check_command("git push origin HEAD:shipwright/NEW-1", str(start))
+    assert "no push yet" in guard.check_command("git push origin HEAD:shipwright/TST-1", str(start))
     assert "cannot be told" in guard.check_command("cd $r && git push -u origin HEAD", str(start))   # the folder is unknown: refused
     assert guard.check_command("git push origin feature/x", str(start)) is None               # a named branch with no ticket record is fine
 
@@ -209,7 +209,7 @@ def test_a_local_only_run_pushes_nothing_and_opens_no_pr(tmp_path, monkeypatch):
     assert "local only" in guard.check_command("gh pr create --draft --title x --body y", str(start))
     assert guard.check_command("gh pr list", str(start)) is None
     try:
-        sw.open_draft_pr({"ticket": "NEW-1", "status": "active"}, str(start), "Praveen", "x",
+        sw.open_draft_pr({"ticket": "TST-1", "status": "active"}, str(start), "Praveen", "x",
                          run=lambda *a, **k: (_ for _ in ()).throw(AssertionError("nothing may run")))
         raise AssertionError("a PR opened in a local-only run")
     except ValueError as e:
@@ -224,10 +224,10 @@ def test_the_reviewer_checks_the_change_against_the_decided_design(monkeypatch):
            "fix_place": {"answer": "Gate the two rows on the GA flag in the settings component.", "cites": []},
            "symptom": {"answer": "not given to the reviewer as design", "cites": []}}
     monkeypatch.setattr(cl, "load", lambda k: {"phase1": {"answers": ans}})
-    d = sw.decided_design("NEW-1")
+    d = sw.decided_design("TST-1")
     assert "Ask Maestro flag turns on nothing" in d and "g.ts:20" in d and "disputes" in d and "symptom" not in d
     monkeypatch.setattr(cl, "load", lambda k: {})
-    assert sw.decided_design("NEW-1") == ""
+    assert sw.decided_design("TST-1") == ""
     sr = {"spec": [{"where": "a.ts:3", "finding": "drop the GA flag", "blocking": True, "disputes": "fix_place", "evidence": "x.ts:9 'askMaestro'"},
                    {"where": "a.ts:4", "finding": "typo", "blocking": False}], "standards": []}
     assert [x["where"] for x in sw.disputed(sr)] == ["a.ts:3"]
@@ -235,36 +235,40 @@ def test_the_reviewer_checks_the_change_against_the_decided_design(monkeypatch):
 
 
 def _pasted(home, key, summary):
-    d = home / "triage" / key.lower()
+    d = home / "triage" / key
     d.mkdir(parents=True)
     (d / "ticket.json").write_text(json.dumps({"key": key, "summary": summary}))
 
 
-def test_a_pasted_report_gets_a_branch_named_for_the_problem_and_a_ticket_keeps_its_key(tmp_path, monkeypatch):
-    from common import branch_for, key_of_branch
+def test_a_pasted_report_is_named_for_the_problem_and_a_ticket_keeps_its_key(tmp_path, monkeypatch):
+    from common import KEY_RE, branch_for, key_of_branch, local_id
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
-    _pasted(tmp_path, "NEW-3", "Coach reply cuts off after 200 characters, in Safari only!")
-    assert branch_for("NEW-3") == "shipwright/coach-reply-cuts-off-after-200"
+    assert local_id("Coach reply cuts off after 200 characters, in Safari only!") == "coach-reply-cuts-off-after-200"
+    assert local_id("Bug") == "bug-report-text" and local_id("a b c", {"a-b-c"}) == "a-b-c-2"
+    assert KEY_RE.match("coach-reply-cuts-off-after-200") and KEY_RE.match("PD-141761")
+    assert not any(KEY_RE.match(w) for w in ("show", "need-human", "--help", "pd-1"))      # a subcommand or a flag is never a key
+    assert branch_for("coach-reply-cuts-off-after-200") == "shipwright/coach-reply-cuts-off-after-200"
     assert branch_for("PD-141761") == "shipwright/PD-141761"
-    assert branch_for("PD-141761", "W2") == "shipwright/PD-141761-W2"
-    assert branch_for("NEW-9") == "shipwright/NEW-9"                      # no summary known: the key
-    assert key_of_branch("shipwright/coach-reply-cuts-off-after-200") == "NEW-3"
-    assert key_of_branch("shipwright/PD-9-W1") == "PD-9" and key_of_branch("feature/x") == ""
+    _pasted(tmp_path, "coach-reply-cuts-off-after-200", "Coach reply cuts off")
+    assert key_of_branch("shipwright/coach-reply-cuts-off-after-200") == "coach-reply-cuts-off-after-200"
+    assert key_of_branch("shipwright/not-a-known-report") == "" and key_of_branch("shipwright/PD-9-W1") == "PD-9" and key_of_branch("feature/x") == ""
 
 
 def test_a_task_for_a_pasted_report_starts_on_its_description_branch(repo, tmp_path, monkeypatch):
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))
-    _pasted(tmp_path / "home", "NEW-1", "Login page shows a blank screen")
+    key = "login-page-shows-a-blank-screen"
+    _pasted(tmp_path / "home", key, "Login page shows a blank screen")
     wt = tmp_path / "blank-screen-wt"
-    git(repo, "worktree", "add", "-q", "-b", "shipwright/login-page-shows-a-blank-screen", str(wt))
-    assert sw.not_its_worktree(wt, "NEW-1") == ""
-    assert "another worktree" in sw.not_its_worktree(wt, "NEW-2")
+    git(repo, "worktree", "add", "-q", "-b", "shipwright/" + key, str(wt))
+    assert sw.not_its_worktree(wt, key) == ""
+    assert "another worktree" in sw.not_its_worktree(wt, "PD-9")
 
 
 def test_no_push_while_the_pr_cannot_open_for_a_description_branch(tmp_path, monkeypatch):
     import guard
+    key = "login-page-shows-a-blank-screen"
     monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path))
-    _pasted(tmp_path, "NEW-1", "Login page shows a blank screen")
-    (tmp_path / "tasks" / "NEW-1").mkdir(parents=True)
-    (tmp_path / "tasks" / "NEW-1" / "checklist.json").write_text(json.dumps({"phase1": {"pr_key_missing": {"why": "pasted report"}}}))
-    assert "no push yet" in guard.pr_cannot_open("shipwright/login-page-shows-a-blank-screen")
+    _pasted(tmp_path, key, "Login page shows a blank screen")
+    (tmp_path / "tasks" / key).mkdir(parents=True)
+    (tmp_path / "tasks" / key / "checklist.json").write_text(json.dumps({"phase1": {"pr_key_missing": {"why": "pasted report"}}}))
+    assert "no push yet" in guard.pr_cannot_open("shipwright/" + key)
