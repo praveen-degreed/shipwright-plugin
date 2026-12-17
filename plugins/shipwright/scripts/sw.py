@@ -1115,7 +1115,7 @@ def _task_cmd(a: list) -> int:
               "KEY is a ticket key like PD-12345 (a flag such as --help is not a key, and nothing was created)", file=sys.stderr)
         return 2 if len(a) >= 3 and a[2].startswith("-") else 1
     if sub == "init" and len(a) >= 3:
-        why = "" if os.environ.get("SHIPWRIGHT_TASK_ANYWHERE") == "1" else not_its_worktree(Path.cwd(), a[2])   # tests only: the guard refuses it
+        why = "" if os.environ.get("SHIPWRIGHT_TASK_ANYWHERE") == "1" else not_its_worktree(Path.cwd(), a[2], item=_arg(a, "--item", ""))   # tests only: the guard refuses it
         if why:
             raise ValueError(why)
         kind = _arg(a, "--kind", "feature")
@@ -1431,8 +1431,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
         t["repro_test"] = a[2]
     elif sub == "title-check":
         title = _arg(a, "--title") or (a[2] if len(a) > 2 else "")
-        if not title.startswith(pr_key(t)):
-            raise ValueError("the title must start with the ticket key, e.g. '%s: ...'" % (pr_key(t)))
+        title_key_check(t, title)
         if t.get("pr_title_pattern") and not re.search(t["pr_title_pattern"], title):
             raise ValueError("the title %r does not match this repo's PR title rule %s" % (title, t["pr_title_pattern"]))
         print("title ok: %s" % title)
@@ -2123,6 +2122,24 @@ def pr_key(t: dict) -> str:
         return t["ticket"]
 
 
+def item_jira_key(t: dict) -> str:
+    """The one Jira ticket the task's breakdown item delivers, or ""."""
+    if not (t.get("item") and t.get("breakdown")):
+        return ""
+    try:
+        import journey
+        return journey.item_jira_of(t["breakdown"], t["item"])
+    except Exception:
+        return ""
+
+
+def title_key_check(t: dict, title: str) -> None:
+    """A PR title starts with the key the repo's title rule wants: the one phase 1 recorded (else the task's own), or the Jira ticket the task's breakdown item delivers."""
+    keys = [pr_key(t)] + ([item_jira_key(t)] if item_jira_key(t) else [])
+    if not any(title.startswith(k) or title.startswith("[" + k) for k in keys):
+        raise ValueError("the title must start with the ticket key, e.g. '%s: ...'" % ": ...' or '".join(keys))
+
+
 def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main", run=subprocess.run, body_file: str = "", prs=None) -> str:
     """Draft PR only. It opens once everything but the review is met (the repo's review runs on the PR, and its findings are fixed and pushed); done tasks may open one too."""
     if os.environ.get("SHIPWRIGHT_LOCAL_ONLY"):
@@ -2135,8 +2152,7 @@ def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main
     blocking = [u for u in _tk().unmet(t) if not u.startswith(review_only) and not _after_pr_item(t, u)]
     if blocking:
         raise ValueError("not ready for a PR yet, only the review may be open: %s" % "; ".join(blocking[:3]))
-    if not title.startswith(pr_key(t)):
-        raise ValueError("the title must start with the ticket key, e.g. '%s: ...'" % (pr_key(t)))
+    title_key_check(t, title)
     pat = t.get("pr_title_pattern")
     if pat and not re.search(pat, title):
         raise ValueError("the title %r does not match this repo's PR title rule %s" % (title, pat))
@@ -2481,7 +2497,7 @@ def own_repo_names(d) -> set:
     return names
 
 
-def not_its_worktree(d, key: str, run=subprocess.run) -> str:
+def not_its_worktree(d, key: str, run=subprocess.run, item: str = "") -> str:
     """Why a task for KEY cannot start in d, or "". A task's state lives only in the worktree `shipwright worktree new KEY` made (a linked
     worktree on branch shipwright/KEY...): a task started in a person's own clone or any other folder makes every session there obey it."""
     g = lambda *x: run(["git", *x], cwd=d, capture_output=True, text=True)
@@ -2490,7 +2506,11 @@ def not_its_worktree(d, key: str, run=subprocess.run) -> str:
         return "task init runs in the ticket's worktree, and %s is not in a git repo: `shipwright worktree new %s --repo NAME`, then cd there" % (d, key)
     gd, cd = g("rev-parse", "--absolute-git-dir").stdout.strip(), g("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
     branch = g("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
-    if gd == cd or not (branch.lower().startswith(("shipwright/%s" % key).lower()) or branch == branch_for(key)):
+    jira = ""
+    if item:
+        import journey
+        jira = journey.item_jira_of(key, item)
+    if gd == cd or not (branch.lower().startswith(("shipwright/%s" % key).lower()) or branch == branch_for(key) or (jira and branch.lower() == ("shipwright/%s" % jira).lower())):
         return ("task init runs only in the worktree `shipwright worktree new %s --repo NAME` made (a linked worktree on branch shipwright/%s); "
                 "%s is %s on branch %s. A task started here would bind every session in this folder" %
                 (key, key, top.stdout.strip(), "a main clone" if gd == cd else "another worktree", branch or "?"))

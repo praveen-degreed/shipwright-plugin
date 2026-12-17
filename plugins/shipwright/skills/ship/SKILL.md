@@ -48,7 +48,7 @@ Tickets reported apart often share one cause (nine Maestro character-limit bugs,
 
 ## 3. Breakdown items
 `shipwright surface next KEY` prints ONE ready item with its start commands; it refuses a new item while one is in progress. Start it:
-- **stacked** repo: `shipwright worktree new KEY --repo R --item W2 --base shipwright/KEY-W1` (branch `shipwright/KEY-W2`, cut from the previous item's branch in that repo; gates, integrity and scope measure only this item; the PR targets the previous branch). The first item of a repo has no `--base`.
+- **stacked** repo: `shipwright worktree new KEY --repo R --item W2 --base shipwright/PD-nnnnnn` (branch `shipwright/PD-nnnnnn` when the item's `tickets` holds exactly that one Jira key, else `shipwright/KEY-W2`; cut from the previous item's branch in that repo; gates, integrity and scope measure only this item; the PR targets the previous branch). The first item of a repo has no `--base`.
 - **whole** repo: the first item `shipwright worktree new KEY --repo R`; later items continue in the same worktree.
 - Then `shipwright task init KEY --kind feature --item W2` (it copies the item's criteria from the breakdown and the breakdown review; the answers travel into each PR).
 

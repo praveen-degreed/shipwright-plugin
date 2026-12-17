@@ -475,6 +475,8 @@ def lint_surfaces(r: dict, roots: dict) -> list:
     if len(set(ids)) != len(ids) or not all(ids):
         p.append("work item ids must be present and unique")
     for it in items:
+        if it.get("tickets") is not None and not (isinstance(it["tickets"], list) and all(isinstance(k, str) and KEY_RE.match(k) for k in it["tickets"])):
+            p.append("work item %s: tickets is a list of Jira keys such as [\"PD-123\"]" % it.get("id"))
         for d in it.get("depends_on") or []:
             if d not in ids:
                 p.append("work item %s depends on %s, which does not exist" % (it.get("id"), d))

@@ -26,9 +26,23 @@ def _shipwright_home(home_dir=None) -> Path:
     return Path(home_dir or os.environ.get("SHIPWRIGHT_HOME") or Path.home() / ".shipwright")
 
 
-def branch_for(key: str, item: str = "", home_dir=None) -> str:
-    """The branch of a task: shipwright/KEY for a ticket (shipwright/KEY-ITEM for a stacked item), and shipwright/<short-description> for a report
-    pasted as text, taken from its summary (triage/<key>/ticket.json). A pasted report whose summary is not known keeps shipwright/KEY."""
+def item_jira(it) -> str:
+    """The Jira ticket a breakdown item delivers: its one key in `tickets` (a list of keys), or "" when it carries none or several."""
+    keys = []
+    for k in (it or {}).get("tickets") or []:
+        k = str(k).strip().upper()
+        if KEY_RE.match(k) and not LOCAL_KEY_RE.match(k) and k not in keys:
+            keys.append(k)
+    return keys[0] if len(keys) == 1 else ""
+
+
+def branch_for(key: str, item: str = "", home_dir=None, jira: str = "") -> str:
+    """The branch of a task: shipwright/KEY for a ticket, shipwright/<JIRA-KEY> for a stacked item that delivers one Jira ticket (the repo's PR title
+    and branch rules want a Jira key, not Shipwright's internal one), shipwright/KEY-ITEM for a stacked item with several tickets or none, and
+    shipwright/<short-description> for a report pasted as text, taken from its summary (triage/<key>/ticket.json). A pasted report whose summary
+    is not known keeps shipwright/KEY."""
+    if item and jira and KEY_RE.match(jira):
+        return "shipwright/%s" % jira
     if item:
         return "shipwright/%s-%s" % (key, item)
     if LOCAL_KEY_RE.match(key or ""):
