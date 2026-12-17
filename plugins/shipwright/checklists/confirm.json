@@ -5,7 +5,7 @@
   {
    "id": 1,
    "title": "Read the ticket",
-   "do": "`shipwright triage start KEY` (or `--text FILE` for a pasted report) and read ticket.md: what was wrong, what correct looks like, the environment it names, and any comment since the fix (\"still happens on staging\" changes the verdict).",
+   "do": "`shipwright triage start KEY` (or `--text FILE` for a pasted report; the Atlassian MCP output goes in with `--issue FILE --comments FILE` when the Jira CLI fails) and read ticket.md with its comments: what was wrong, what correct looks like, the environment it names, and any comment since the fix (\"still happens on staging\" changes the verdict).",
    "need": [
     "file"
    ],

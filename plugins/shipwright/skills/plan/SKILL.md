@@ -7,7 +7,7 @@ description: Internal step called by shipwright:ship (through the feature workfl
 
 Before showing the plan, check it against `standards.md` in this folder (Alternatives Rule, Zero-Decision Rule, zoom-out check).
 
-Inputs: the ticket; the surface map (`shipwright:surface-map`, the plan's scope comes from its surfaces); for a bug the accepted triage report (`$SHIPWRIGHT_HOME/investigations/<key>/proposal.md`).
+Inputs: the ticket read in full (`ticket.md`: description and every comment; the plan states how many comments were read and which one changed the scope, and `task approve` refuses a ticket whose comments were not read); the surface map (`shipwright:surface-map`, the plan's scope comes from its surfaces); for a bug the accepted triage report (`$SHIPWRIGHT_HOME/investigations/<key>/proposal.md`).
 
 1. **Only change code that is alive.** Before a file goes into the scope, the investigation's `liveness` (or your own check: callers, route, screen, flag, traffic) must say it is used. Legacy or unreachable code stays out of the change and becomes a follow-up unless the person says otherwise.
 2. **Zoom out first, cheaply.** Read the repo's CLAUDE.md and only the files and direct callers the change touches (grep, not a repo sweep). Name the user-visible goal, the other callers/consumers of what you will touch, every place that builds or fills the objects involved (mappers, copies, DTO builders, fixtures, config), and what must not change.

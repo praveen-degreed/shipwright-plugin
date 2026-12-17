@@ -646,6 +646,8 @@ def ask_open(bid: str) -> str:
     import journey
     b = load(bid)
     _ready_for_round(b)
+    for k in b["keys"]:
+        journey.ticket_head(k)               # refuses before anything is written when a ticket's comments were not read
     r = b.get("round") or {}
     if r.get("status") == "closed":
         raise BatchError("batch %s's round is closed: the work goes on with its answers (`shipwright batch ask show %s`)" % (bid, bid))
@@ -682,12 +684,13 @@ def ask_open(bid: str) -> str:
     save(b)
     _emit("batch_round_opened", key=bid, questions=len(qs), tickets=len(b["keys"]))
     if not qs:
-        return "batch %s: no open questions on any ticket. Close the round: `shipwright batch ask close %s`" % (bid, bid)
+        return "".join(journey.ticket_head(k) for k in b["keys"]) + "batch %s: no open questions on any ticket. Close the round: `shipwright batch ask close %s`" % (bid, bid)
     how = (("This run is unattended (SHIPWRIGHT_UNATTENDED=1): `shipwright batch ask close %s` takes each default." % bid) if journey.unattended() else
            ("Ask the person ALL of these now, in one round (AskUserQuestion, up to 4 per call, the default first) and wait. Record each answer once "
             "with `shipwright batch ask answer %s N --text \"their words\"`: it is written verbatim on every ticket the question applies to. Then "
             "`shipwright batch ask close %s`." % (bid, bid)))
-    return "batch %s: %d question(s) across %d ticket(s)\n%s\n\n%s" % (bid, len(qs), len(b["keys"]), _render(qs), how)
+    heads = "".join(journey.ticket_head(k) for k in b["keys"])
+    return "%sbatch %s: %d question(s) across %d ticket(s)\n%s\n\n%s" % (heads, bid, len(qs), len(b["keys"]), _render(qs), how)
 
 
 def _render(qs: list) -> str:

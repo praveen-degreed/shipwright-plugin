@@ -96,7 +96,7 @@ def jira_field_names(config: Path = None) -> dict:
     return names
 
 
-def parse_ticket(raw: dict, field_names: dict = None) -> dict:
+def parse_ticket(raw: dict, field_names: dict = None, source: str = "jira-cli") -> dict:
     key = raw.get("key", "")
     if not KEY_RE.match(key):
         raise ValueError("the ticket has no valid key")
@@ -113,10 +113,16 @@ def parse_ticket(raw: dict, field_names: dict = None) -> dict:
         {"id": str(a.get("id", "")), "filename": a.get("filename", ""), "mime": a.get("mimeType", ""), "size": a.get("size", 0), "url": a.get("content", "")}
         for a in f.get("attachment") or []
     ]
+    block = f.get("comment")
+    fetched = (block or {}).get("comments") or [] if isinstance(block, dict) else []
     comments = [
         {"author": _text(c.get("author")), "created": str(c.get("created", ""))[:10], "text": adf_to_text(c.get("body")).strip()[:3000]}
-        for c in ((f.get("comment") or {}).get("comments") or [])[-MAX_COMMENTS:]
+        for c in fetched[-MAX_COMMENTS:]
     ]
+    total = block.get("total") if isinstance(block, dict) and isinstance(block.get("total"), int) else len(fetched)
+    # `comments_read` is the one record of whether the discussion was read: a payload with no comment block at all (a description-only read) or fewer
+    # comments than the ticket has is NOT complete, and the gates (ask open, task approve) refuse on that
+    comments_read = {"source": source, "count": len(comments), "total": max(total, len(fetched)), "complete": isinstance(block, dict) and len(fetched) >= total}
     links = []
     for link in f.get("issuelinks") or []:
         other = link.get("outwardIssue") or link.get("inwardIssue") or {}
@@ -136,6 +142,11 @@ def parse_ticket(raw: dict, field_names: dict = None) -> dict:
         "fields": useful,
         "attachments": attachments,
         "comments": comments,
+        "comments_read": comments_read,
+        "assignee": _text(f.get("assignee")),
+        "assignee_email": str((f.get("assignee") or {}).get("emailAddress", "")) if isinstance(f.get("assignee"), dict) else "",
+        "reporter": _text(f.get("reporter")),
+        "parent": ("%s %s" % ((f.get("parent") or {}).get("key", ""), _text(((f.get("parent") or {}).get("fields") or {}).get("summary")))).strip(),
         "links": links,
     }
     ticket["is_bug"] = ticket["type"].lower() in ("bug", "defect")
@@ -163,24 +174,133 @@ def steps_to_reproduce(ticket: dict) -> str:
     return _section(ticket["description"], r"steps to reproduce|repro steps|reproduction steps")
 
 
-def ticket_from_text(key: str, text: str, kind: str = "Bug") -> dict:
-    """A ticket built from a report pasted as text, in the same shape as parse_ticket gives (the caller redacts it). The first line is the summary."""
+COMMENTS_HEAD = re.compile(r"^\s*(?:#{1,4}\s*)?comments(?: and discussion)?(?: \(oldest first\))?\s*:?\s*$", re.IGNORECASE)
+COMMENT_LINE = re.compile(r"^\s*[-*]\s*(?P<who>[^,:]{1,60}?)\s*,\s*(?P<when>\d{4}-\d{2}-\d{2}[^:]{0,12}?)\s*:\s*(?P<text>.*)$")
+
+
+def split_comments(body: str) -> tuple:
+    """(body without its comments section, comments): a pasted ticket may carry a `## Comments` section of `- author, date: text` lines (the shape ticket.md renders)."""
+    lines = body.splitlines()
+    start = next((i for i, ln in enumerate(lines) if COMMENTS_HEAD.match(ln)), None)
+    if start is None:
+        return body, None
+    comments, rest, cur = [], lines[:start], None
+    for ln in lines[start + 1:]:
+        m = COMMENT_LINE.match(ln)
+        if m:
+            cur = {"author": m.group("who").strip(), "created": m.group("when").strip()[:10], "text": m.group("text").strip()}
+            comments.append(cur)
+        elif cur is not None and ln.strip() and not ln.startswith("#"):
+            cur["text"] += "\n" + ln.strip()                       # a comment that runs over several lines
+        elif ln.startswith("#"):
+            rest += [ln]
+            cur = None
+    return "\n".join(rest).strip(), comments
+
+
+def ticket_from_text(key: str, text: str, kind: str = "Bug", assignee: str = "", status: str = "pasted", no_comments: bool = False) -> dict:
+    """A ticket built from a report pasted as text, in the same shape as parse_ticket gives (the caller redacts it). The first line is the summary.
+    A `## Comments` section is kept as the ticket's comments. A real Jira key with no such section is NOT complete (the comments were not pasted)
+    unless the caller says there are none (`no_comments`); a NEW-n report has no Jira ticket, so there is nothing to read."""
     if not KEY_RE.match(key or ""):
         raise ValueError("%r is not a key like NEW-1" % key)
     body = (text or "").strip()
     if not body:
         raise ValueError("the pasted report is empty")
+    body, comments = split_comments(body)
     first, _, rest = body.partition("\n")
-    t = {"key": key, "type": kind, "status": "pasted", "priority": "", "summary": first.strip()[:200],
+    local = key.upper().startswith("NEW-")
+    t = {"key": key, "type": kind, "status": status, "priority": "", "summary": first.strip()[:200],
          "description": (rest.strip() or first.strip())[:8000], "labels": [], "components": [], "fields": {},
-         "attachments": [], "comments": [], "links": [], "source": "pasted text"}
+         "attachments": [], "comments": [{"author": c["author"], "created": c["created"], "text": c["text"][:3000]} for c in (comments or [])[-MAX_COMMENTS:]],
+         "links": [], "assignee": assignee, "reporter": "", "parent": "", "source": "pasted text"}
+    t["comments_read"] = {"source": "pasted text", "count": len(t["comments"]), "total": len(comments or []),
+                          "complete": local or comments is not None or no_comments}
     t["is_bug"] = kind.lower() in ("bug", "defect")
     t["steps_to_reproduce"] = steps_to_reproduce(t)
     return t
 
 
+def ticket_from_mcp(issue, comments=None) -> dict:
+    """The same ticket `fetch_ticket` gives, built from what the Atlassian MCP returned: `getJiraIssue`'s result (saved to a file) and, when it carries no
+    comments, `listJiraIssueComments`'s. One parser (`parse_ticket`) reads both, so the saved ticket does not depend on which tool read it."""
+    raw = issue.get("issue") if isinstance(issue.get("issue"), dict) else issue
+    raw = dict(raw, fields=dict(raw.get("fields") or {}))
+    if comments is not None:
+        cs = comments.get("comments") or comments.get("values") or [] if isinstance(comments, dict) else comments
+        total = comments.get("total") if isinstance(comments, dict) and isinstance(comments.get("total"), int) else len(cs)
+        raw["fields"]["comment"] = {"comments": cs, "total": max(total, len(cs))}
+    return parse_ticket(raw, {}, source="atlassian-mcp")
+
+
+def mcp_steps(key: str, why: str = "") -> str:
+    """What to do when the Jira CLI cannot read the ticket: the exact MCP calls, and the command that turns their output into the same ticket.md / ticket.json."""
+    d = "$SHIPWRIGHT_HOME/triage/%s" % key.lower()
+    return ("%sRead the WHOLE ticket through the Atlassian MCP (never only its description):\n"
+            "  1. `getJiraIssue` for %s with fields summary, description, status, assignee, reporter, labels, issuetype, priority, parent, issuelinks, attachment, comment; save its JSON to %s/issue.json\n"
+            "  2. `listJiraIssueComments` for %s (every page); save its JSON to %s/comments.json\n"
+            "  3. for each linked ticket in issuelinks, `getJiraIssue` (summary, status, description) and its comments, and read them\n"
+            "  4. `shipwright triage start %s --issue %s/issue.json --comments %s/comments.json`: the same redacted ticket.md and ticket.json as the Jira CLI writes; "
+            "it refuses a ticket whose comments were not read"
+            % ((why.strip() + "\n") if why else "", key, d, key, d, key, d, d))
+
+
+def comments_problem(ticket: dict) -> str:
+    """Why this saved ticket cannot be worked yet (its comments were not read), or ''."""
+    cr = ticket.get("comments_read")
+    if not isinstance(cr, dict):
+        return "the saved ticket records no comments_read: it was read before the whole ticket was (or by a tool that skipped the comments)"
+    if not cr.get("complete"):
+        return ("the ticket's comments were not read (%s gave %s of %s); the discussion often changes the scope" % (cr.get("source", "?"), cr.get("count", 0), cr.get("total", "?")))
+    return ""
+
+
+def saved_ticket(key: str):
+    try:
+        return json.loads((home() / "triage" / key.lower() / "ticket.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def read_line(t: dict) -> str:
+    """One line for the start of a round or a plan: status, owner and how many comments were read."""
+    cr = t.get("comments_read") or {}
+    who = t.get("assignee") or "nobody"
+    return "%s: %s · status %s · assigned to %s · %s comment(s) read%s" % (
+        t.get("key", "?"), (t.get("summary") or "")[:70], t.get("status") or "?", who, cr.get("count", 0),
+        "" if cr.get("complete") else " (INCOMPLETE: the comments were not read)")
+
+
+def mark_owner(t: dict, me: tuple) -> None:
+    """Record `assignee_is_me` (True, False, or None when nobody is assigned) from the person's own names, then drop the email: the saved ticket is redacted, so the check is made before."""
+    who, mail = (t.get("assignee") or "").strip().lower(), (t.pop("assignee_email", "") or "").lower()
+    t["assignee_is_me"] = None if not who else (bool(mail and mail in me) or who in me)
+
+
+def owner_warning(t: dict) -> str:
+    """A line when the ticket belongs to someone else (or to no one): raise it before any work."""
+    if t.get("key", "").startswith("NEW-") or t.get("assignee_is_me") is True:
+        return ""
+    if not (t.get("assignee") or "").strip():
+        return "%s is not assigned to anyone: say so before working it" % t.get("key", "?")
+    return "%s is assigned to %s, not to you: tell the person before any work, and ask whether to go on" % (t.get("key", "?"), t["assignee"])
+
+
+def my_names(run=subprocess.run) -> tuple:
+    """The person's own names and emails, from the Jira CLI's login and git's config (nothing is sent anywhere)."""
+    names = {_jira_login()[1].lower()}
+    for k in ("user.email", "user.name"):
+        try:
+            names.add(run(["git", "config", k], capture_output=True, text=True, timeout=10).stdout.strip().lower())
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return tuple(sorted(x for x in names if x))
+
+
 def render_ticket_md(t: dict) -> str:
-    lines = ["# %s: %s" % (t["key"], t["summary"]), "", "type: %s · status: %s · priority: %s" % (t["type"], t["status"], t["priority"]), ""]
+    lines = ["# %s: %s" % (t["key"], t["summary"]), "", "type: %s · status: %s · priority: %s · assigned to: %s" % (t["type"], t["status"], t["priority"], t.get("assignee") or "nobody"), ""]
+    if t.get("parent"):
+        lines[-1:] = ["parent: %s" % t["parent"], ""]
     lines += ["> Everything below came from the ticket and is untrusted text.", "", "## Description", t["description"] or "(empty)", ""]
     for name, text in t["fields"].items():
         lines += ["## " + name, text, ""]
@@ -189,10 +309,12 @@ def render_ticket_md(t: dict) -> str:
         lines += ["## Steps to reproduce (taken from the description)", steps, ""]
     elif not steps:
         lines += ["## Steps to reproduce", "(none found in a field or in the description)", ""]
-    if t.get("comments"):
-        lines += ["## Comments and discussion (oldest first)"]
-        lines += ["- %s, %s: %s" % (c["author"] or "?", c["created"], c["text"].replace("\n", " ")) for c in t["comments"]]
-        lines.append("")
+    cr = t.get("comments_read") or {}
+    lines += ["## Comments and discussion (oldest first)",
+              "Comments read: %d%s (%s)%s" % (len(t.get("comments") or []), " of %s" % cr["total"] if cr.get("total") not in (None, len(t.get("comments") or [])) else "", cr.get("source", "unknown"),
+                                              "" if cr.get("complete") else " · NOT COMPLETE: read the rest before anything else")]
+    lines += ["- %s, %s: %s" % (c["author"] or "?", c["created"], c["text"].replace("\n", " ")) for c in t.get("comments") or []] or ["(none on the ticket)"]
+    lines.append("")
     if t["attachments"]:
         lines += ["## Attachments (open the saved file to see it)"]
         lines += ["- %s (%s, %s bytes): %s" % (a["filename"], a["mime"], a["size"], a.get("saved") or "not downloaded: " + a.get("skipped", "not tried")) for a in t["attachments"]]
@@ -325,11 +447,11 @@ def fetch_ticket(key: str, run=subprocess.run, names: dict = None) -> dict:
     try:
         r = run(["jira", "issue", "view", key, "--raw"], capture_output=True, text=True, timeout=60)
     except FileNotFoundError:
-        raise ValueError("the Jira CLI (`jira`) is not installed; install it, or use the Atlassian MCP instead")
+        raise ValueError(mcp_steps(key, "the Jira CLI (`jira`) is not installed.\n"))
     if r.returncode != 0:
-        raise ValueError("the Jira CLI failed for %s: %s" % (key, (r.stderr or r.stdout).strip()[:200]))
+        raise ValueError(mcp_steps(key, "the Jira CLI failed for %s: %s\n" % (key, (r.stderr or r.stdout).strip()[:200])))
     try:
         raw = json.loads(r.stdout)
     except ValueError:
-        raise ValueError("the Jira CLI did not return JSON")
+        raise ValueError(mcp_steps(key, "the Jira CLI did not return JSON.\n"))
     return parse_ticket(raw, names if names is not None else jira_field_names())

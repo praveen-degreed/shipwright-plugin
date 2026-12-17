@@ -86,7 +86,7 @@ def close_until(n, wt, tmp_path):
     tj = cl.home() / "triage" / "pd-1" / "ticket.json"   # a pasted report: no Jira discussion for item 2 to check
     if not tj.exists():
         tj.parent.mkdir(parents=True, exist_ok=True)
-        tj.write_text('{"key": "PD-1", "summary": "f returns 1", "source": "pasted text"}')
+        tj.write_text('{"key": "PD-1", "summary": "f returns 1", "source": "pasted text", "comments_read": {"source": "jira-cli", "count": 0, "total": 0, "complete": true}}')
     f = tmp_path / "ticket.json"
     f.write_text('{"key": "PD-1", "summary": "f returns 1, should return 2"}')
     claims = tmp_path / "claims.md"
@@ -340,7 +340,7 @@ def test_a_pasted_report_becomes_a_redacted_ticket_with_a_local_key(tmp_path, ca
 def test_a_jira_ticket_closes_item_2_only_when_its_discussion_brief_checks(repo, tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("SHIPWRIGHT_REPOS_ROOT", str(tmp_path / "no-clones"))   # the quote format is checked; no clone to read it in
     close_until(2, repo, tmp_path)
-    (cl.home() / "triage" / "pd-1" / "ticket.json").write_text('{"key": "PD-1", "summary": "f returns 1"}')   # from Jira
+    (cl.home() / "triage" / "pd-1" / "ticket.json").write_text('{"key": "PD-1", "summary": "f returns 1", "comments_read": {"source": "jira-cli", "count": 0, "total": 0, "complete": true}}')   # from Jira
     note = "Expected f() to return 2; it returns 1 for every caller."
     step("done", "2", "PD-1", "--note", note)
     assert state()["items"][1]["status"] == "open" and "no discussion brief" in state()["items"][1]["evidence"][-1]["why"]
