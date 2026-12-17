@@ -11,7 +11,7 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
-from common import (KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATUS, CONFIDENCE, SECRET_WORDS, NAME_RE, home)  # noqa: F401
+from common import (is_local_key, KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATUS, CONFIDENCE, SECRET_WORDS, NAME_RE, home)  # noqa: F401
 
 
 MAX_COMMENTS, MAX_ATTACHMENTS = 40, 50
@@ -201,15 +201,15 @@ def split_comments(body: str) -> tuple:
 def ticket_from_text(key: str, text: str, kind: str = "Bug", assignee: str = "", status: str = "pasted", no_comments: bool = False) -> dict:
     """A ticket built from a report pasted as text, in the same shape as parse_ticket gives (the caller redacts it). The first line is the summary.
     A `## Comments` section is kept as the ticket's comments. A real Jira key with no such section is NOT complete (the comments were not pasted)
-    unless the caller says there are none (`no_comments`); a NEW-n report has no Jira ticket, so there is nothing to read."""
+    unless the caller says there are none (`no_comments`); a report with no Jira key has no Jira ticket, so there is nothing to read."""
     if not KEY_RE.match(key or ""):
-        raise ValueError("%r is not a key like NEW-1" % key)
+        raise ValueError("%r is not a key like PD-123 or a short description id" % key)
     body = (text or "").strip()
     if not body:
         raise ValueError("the pasted report is empty")
     body, comments = split_comments(body)
     first, _, rest = body.partition("\n")
-    local = key.upper().startswith("NEW-")
+    local = is_local_key(key)
     t = {"key": key, "type": kind, "status": status, "priority": "", "summary": first.strip()[:200],
          "description": (rest.strip() or first.strip())[:8000], "labels": [], "components": [], "fields": {},
          "attachments": [], "comments": [{"author": c["author"], "created": c["created"], "text": c["text"][:3000]} for c in (comments or [])[-MAX_COMMENTS:]],
@@ -279,7 +279,7 @@ def mark_owner(t: dict, me: tuple) -> None:
 
 def owner_warning(t: dict) -> str:
     """A line when the ticket belongs to someone else (or to no one): raise it before any work."""
-    if t.get("key", "").startswith("NEW-") or t.get("assignee_is_me") is True:
+    if is_local_key(t.get("key", "")) or t.get("assignee_is_me") is True:
         return ""
     if not (t.get("assignee") or "").strip():
         return "%s is not assigned to anyone: say so before working it" % t.get("key", "?")

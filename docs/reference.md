@@ -7,7 +7,7 @@ All commands are `shipwright ...` (the `bin/shipwright` wrapper runs `scripts/sw
 
 **Intake and investigation**
 ```
-triage start KEY | --text FILE [--type Bug|Story] [--key NEW-1]   read a ticket (read-only, redacted) into ticket.md / ticket.json
+triage start KEY | --text FILE [--type Bug|Story] [--key KEY]   read a ticket (read-only, redacted) into ticket.md / ticket.json
 triage brief KEY [--check]                    the ticket's discussion: decisions, questions and replies
 triage check REPORT.json                      verify a triage report
 resolve "QUESTION" --repo NAME [--terms a,b] [--ticket KEY]   look in the code, history, notes and ticket before asking (reads only)
@@ -58,7 +58,7 @@ task title-check | pr --title T --body-file F | pr-update --push | done | handof
 
 **Worktrees, stack, browser**
 ```
-worktree new KEY --repo NAME [--item W2 --base shipwright/KEY-W1] | list | clean [--yes]
+worktree new KEY --repo NAME [--item W2 --base BRANCH] | list | clean [--yes]
 stack where|ls|status|main --ticket KEY|use [--name N]|release NAME|up|down NAME|rm NAME --yes
 serve up|status|stop                          serve this worktree's branch with the repo's dev server
 browser ready [--no-serve] [--json] | plan | check --host URL | login [--done]

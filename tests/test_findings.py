@@ -82,7 +82,7 @@ def test_one_hold_is_not_friction_but_the_same_hold_again_and_again_is():
 
 
 def test_placeholder_and_test_runs_are_left_out_unless_asked():
-    rs = telemetry.runs([ev("06:00", "run_state", key="NEW-1", current=1), ev("06:00", "run_state", key="PD-9", current=1, session="S2")])
+    rs = telemetry.runs([ev("06:00", "run_state", key="TST-1", current=1), ev("06:00", "run_state", key="PD-9", current=1, session="S2")])
     assert [r["key"] for r in telemetry.real_runs(rs)] == ["PD-9"]
 
 
@@ -157,10 +157,10 @@ def test_the_report_and_status_lead_with_the_findings(tmp_path, monkeypatch, cap
     write([ev("06:00", "checklist_started", kind="bug", items=15), ev("06:30", "step_closed", item=3, seconds=600),
            ev("07:00", "run_state", furthest=7, current=7, blocked=7, blocked_class="stuck"),
            ev("07:00", "step_blocked", item=7, ask="stuck", reason="needs a person (stuck): no proof"),
-           ev("06:00", "run_state", "S9", "NEW-1", current=1)])
+           ev("06:00", "run_state", "S9", "TST-1", current=1)])
     assert telemetry.main(["report"]) == 0
     out = capsys.readouterr().out
-    assert out.startswith("PD-9 (bug, 60 min): stopped at item 7") and "waiting on you: no proof" in out and "NEW-1" not in out
+    assert out.startswith("PD-9 (bug, 60 min): stopped at item 7") and "waiting on you: no proof" in out and "TST-1" not in out
     home = Path(telemetry.home())
     (home / "tasks" / "PD-9").mkdir(parents=True)
     (home / "tasks" / "PD-9" / "state.json").write_text(json.dumps({"ticket": "PD-9", "status": "active", "updated": __import__("time").time()}))

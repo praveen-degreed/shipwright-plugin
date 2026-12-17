@@ -114,7 +114,7 @@ def test_phase1_reopens_item_3_for_a_replay_and_a_plain_run_is_refused(tmp_path,
          "phase1": {"P6_proof": {"AC1": "eval"}, "P4_repos": [{"repo": "cb"}]}, "probe": {"model_replay": profiles.dev_envs()}}
     monkeypatch.setattr(cl, "journal", lambda *a, **k: None)
     assert cl.replay_needed(s) == "cb"
-    assert "replay of the real model" in cl.decide_replay("NEW-1", s)
+    assert "replay of the real model" in cl.decide_replay("TST-1", s)
     three = s["items"][0]
     assert three["status"] == "open" and three["evidence"] == [] and three["needs_replay"]
     s["phase1"]["P6_proof"] = {"AC1": "unit"}
@@ -508,13 +508,13 @@ def test_stuck_needs_the_attempts_and_unmeasured_is_not_stuck(tmp_path, monkeypa
     home = Path(sw.home())
     d = home / "surfaces"
     d.mkdir(parents=True, exist_ok=True)
-    (d / "NEW-5.json").write_text(json.dumps({"ticket": "NEW-5", "ticket_kind": "epic", "work_items": [
+    (d / "TST-5.json").write_text(json.dumps({"ticket": "TST-5", "ticket_kind": "epic", "work_items": [
         {"id": "W1", "title": "coach tools", "repo": "cb", "layer": "agent", "criteria": ["the coach picks the tool"]}]}))
     try:
-        sw.surface_cmd(["surface", "block", "NEW-5", "W1", "--class", "stuck", "--reason", "no model credentials to measure tool choice here"])
+        sw.surface_cmd(["surface", "block", "TST-5", "W1", "--class", "stuck", "--reason", "no model credentials to measure tool choice here"])
         raise AssertionError("an unmeasured item was blocked as stuck")
     except ValueError as e:
         assert "cannot be measured here is not stuck" in str(e)
-    out = sw.surface_cmd(["surface", "block", "NEW-5", "W1", "--class", "stuck", "--reason", "the voice worker does not build on this machine",
+    out = sw.surface_cmd(["surface", "block", "TST-5", "W1", "--class", "stuck", "--reason", "the voice worker does not build on this machine",
                           "--attempts", "ran uv sync three ways and the livekit wheel fails to build on macOS arm64 each time"])
     assert "W1 blocked (stuck)" in out

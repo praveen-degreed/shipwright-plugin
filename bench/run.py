@@ -39,6 +39,17 @@ TOOLS = "Bash Read Edit Write Glob Grep Agent Skill ToolSearch TodoWrite"
 MODEL = "claude-sonnet-5-5"     # every run is pinned and states its model; this default matches every run logged before the pin (2026-11-20)
 
 
+def pasted_key(case: dict) -> str:
+    """The id a pasted case gets in a fresh home: the short description of its report's first line (what `triage start --text` makes)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins" / "shipwright" / "scripts"))
+    from common import local_id
+    try:
+        first = (BENCH / "cases" / case["file"]).read_text().strip().partition("\n")[0]
+    except (OSError, KeyError):
+        return ""
+    return local_id(first)
+
+
 def cases() -> dict:
     return json.loads((BENCH / "cases.json").read_text())
 
@@ -47,11 +58,12 @@ def preflight(case: dict) -> list:
     """Why this case cannot start fresh, or []."""
     errs = []
     key = case.get("key", "")
-    leftovers = sorted(str(w) for w in (REPOS / "worktrees").glob("NEW-*"))     # a pasted case is NEW-1 in a fresh home: an old one would collide
-    for c in CLONES:
-        r = subprocess.run(["git", "-C", str(REPOS / c), "branch", "--list", "shipwright/NEW-*"], capture_output=True, text=True)
+    pk = pasted_key(case) if not key else ""             # a pasted case has the id of its report in a fresh home: an old one would collide
+    leftovers = sorted(str(w) for w in (REPOS / "worktrees").glob("%s-*" % pk)) if pk else []
+    for c in CLONES if pk else ():
+        r = subprocess.run(["git", "-C", str(REPOS / c), "branch", "--list", "shipwright/%s" % pk], capture_output=True, text=True)
         leftovers += ["%s branch %s" % (c, b) for b in r.stdout.split() if b not in ("*", "+")]
-        # a pushed NEW-n branch (draft PRs a person keeps, 2026-11-23) no longer blocks: a pasted run's key skips every NEW-n a branch holds
+        # a pushed branch of that name (draft PRs a person keeps) no longer blocks: a pasted run's id is numbered when a branch holds it
     if leftovers:
         errs.append("leftovers from an earlier pasted run: %s (`python3 bench/run.py --clean` removes them)" % ", ".join(leftovers))
     if key:
@@ -131,7 +143,7 @@ def prompt_for(name: str, case: dict) -> str:
 
 
 def keys_of(case: dict) -> list:
-    return [case["key"]] if case.get("key") else ["NEW-*"]
+    return [case["key"]] if case.get("key") else [pasted_key(case)]
 
 
 def clean(patterns: list, save_to: Path = None) -> list:
@@ -385,7 +397,7 @@ def main(a: list) -> int:
         return a[a.index(flag) + 1] if flag in a and a.index(flag) + 1 < len(a) else default
     allc = cases()
     if "--clean" in a:
-        print("\n".join(clean(["NEW-*"])) or "nothing to clean")
+        print("\n".join(clean([pasted_key(c) for c in allc.values() if not c.get("key") and pasted_key(c)])) or "nothing to clean")
         return 0
     if "--resume" in a:
         return resume(Path(arg("--resume")), "--continue" if "--continue" in a else "" if "--defaults" in a else arg("--answers"), float(arg("--max-minutes", "0") or 0), float(arg("--stall-minutes", "45") or 45))

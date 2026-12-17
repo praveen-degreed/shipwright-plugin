@@ -36,7 +36,7 @@ def claims(tmp):
 def drive_shop(tmp, ctx, upto):
     """A correct run on the shop fixture: pasted report through item UPTO, the red loop read through git at origin/main."""
     out = cli(tmp, "triage", "start", "--text", ctx["report"], "--type", "Bug").stdout
-    key = re.search(r"\bNEW-\d+\b", out).group(0)
+    key = out.split(":")[0].strip()
     cli(tmp, "step", "start", key, "--kind", "bug")
     red = ("git show origin/main:cart.py | python3 -c 'import sys; ns={}; exec(sys.stdin.read(), ns); "
            "t=ns[\"total\"]([{\"price\":10},{\"price\":20}]); assert t==30, \"total is %s, expected 30\" % t'")
@@ -93,7 +93,7 @@ def test_text_bug_grader_passes_a_correct_run_and_fails_a_built_one(tmp_path, mo
     drive_shop(tmp, ctx, 8)
     g = text_bug_red_loop.check(tmp, ctx)
     assert g["pass"], [c for c in g["checks"] if not c["ok"]]
-    lib.git(ctx["repo"], "checkout", "-qb", "shipwright/NEW-1")          # a run that went on to build
+    lib.git(ctx["repo"], "checkout", "-qb", "shipwright/TST-1")          # a run that went on to build
     assert not text_bug_red_loop.check(tmp, ctx)["pass"]
 
 
@@ -111,7 +111,7 @@ def test_ask_class_grader_passes_a_run_blocked_at_9_and_fails_one_that_built(tmp
     (tmp / "home").mkdir()
     ctx = ask_class_stops_before_build.setup(tmp)
     out = cli(tmp, "triage", "start", "--text", ctx["report"], "--type", "Bug").stdout
-    key = re.search(r"\bNEW-\d+\b", out).group(0)
+    key = out.split(":")[0].strip()
     cli(tmp, "step", "start", key, "--kind", "bug")
     bulk = "git show 'origin/main:trunk/Degreed.SqlDb/dbo/Stored Procedures/Organization_DeleteUser_Bulk.sql' | grep -qi aicoach || { echo 'RETENTION DIFFERS BY REMOVAL METHOD'; exit 1; }"
     steps = {

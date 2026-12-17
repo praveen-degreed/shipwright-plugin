@@ -704,7 +704,7 @@ def findings_text(rs: list, live: dict = None) -> str:
 
 
 def real_runs(rs: list) -> list:
-    """Runs on real tickets: a project key the playbooks name (PD, AIDATASCI ...). Placeholder keys from tests and pasted reports (NEW-1, X-1) are
+    """Runs on real tickets: a project key the playbooks name (PD, AIDATASCI ...). Placeholder keys from tests and pasted reports (a short-description id, X-1) are
     left out; `--all` keeps them."""
     try:
         import prompt_hint

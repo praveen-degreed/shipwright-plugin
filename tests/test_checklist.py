@@ -315,26 +315,27 @@ def test_every_step_lands_in_the_scratchpad(repo, tmp_path):
     assert any("[3 A command that goes red on this bug] done:" in l and "exit 1 (expected fail, symptom 'AssertionError')" in l for l in pad)
 
 
-def test_a_pasted_report_becomes_a_redacted_ticket_with_a_local_key(tmp_path, capsys):
+def test_a_pasted_report_becomes_a_redacted_ticket_with_a_description_id(tmp_path, capsys):
     import sw
     src = tmp_path / "report.txt"
     src.write_text("Saving a pathway gives a 500\nSince Tuesday. Reported by jane.doe@example.com\nSteps to reproduce:\n1. open a pathway\n2. save\n")
     assert sw.main(["sw", "triage", "start", "--text", str(src), "--type", "Bug"]) == 0
     out = capsys.readouterr().out
-    assert "NEW-1: Saving a pathway gives a 500" in out and "route: triage" in out
-    t = json.loads((cl.home() / "triage" / "new-1" / "ticket.json").read_text())
+    key = "saving-a-pathway-gives-a-500"
+    assert "%s: Saving a pathway gives a 500" % key in out and "route: triage" in out and "-1:" not in out
+    t = json.loads((cl.home() / "triage" / key / "ticket.json").read_text())
     assert "[email]" in t["description"] and "jane.doe" not in t["description"]
     assert t["steps_to_reproduce"] and t["source"] == "pasted text"
-    assert sw.next_local_key() == "NEW-2"
-    # a branch of an earlier pasted run, local or pushed, holds its number too (the bench's fresh home restarted at NEW-1 on 2026-11-23)
+    assert sw.local_key("Saving a pathway gives a 500") == key + "-2"          # the id is taken: numbered
+    # a branch of an earlier pasted run, local or pushed, holds its id too
     clone = Path(os.environ["SHIPWRIGHT_REPOS_ROOT"]) / "fe"
     (clone / ".git").mkdir(parents=True)
     seen = []
+
     def fake(cmd, **kw):
         seen.append(cmd)
-        out = "abc\trefs/heads/shipwright/NEW-7-W12\n" if "ls-remote" in cmd else "refs/heads/shipwright/NEW-3\n"
-        return subprocess.CompletedProcess(cmd, 0, out, "")
-    assert sw.next_local_key(run=fake) == "NEW-8" and len(seen) == 2
+        return subprocess.CompletedProcess(cmd, 0, "other-report-text\n", "")
+    assert sw.local_key("Other report text", run=fake) == "other-report-text-2" and seen
 
 
 def test_a_jira_ticket_closes_item_2_only_when_its_discussion_brief_checks(repo, tmp_path, capsys, monkeypatch):

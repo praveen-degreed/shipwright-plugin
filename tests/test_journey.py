@@ -176,7 +176,7 @@ def test_code_changing_in_the_runs_worktree_is_progress(tmp_path, monkeypatch):
     import os
     import subprocess
     bench = _bench(monkeypatch, tmp_path)
-    wt = tmp_path / "worktrees" / "NEW-1-W9-fe"
+    wt = tmp_path / "worktrees" / "TST-1-W9-fe"
     wt.mkdir(parents=True)
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(wt)]
     subprocess.run(git + ["init", "-q"], check=True)
@@ -184,15 +184,15 @@ def test_code_changing_in_the_runs_worktree_is_progress(tmp_path, monkeypatch):
     subprocess.run(git + ["add", "."], check=True)
     subprocess.run(git + ["commit", "-qm", "a"], check=True)
     home = tmp_path / "home"
-    before = bench.progress(home, ["NEW-*"])
-    assert before[-1] and before[-1][0][0] == "NEW-1-W9-fe"
+    before = bench.progress(home, ["TST-*"])
+    assert before[-1] and before[-1][0][0] == "TST-1-W9-fe"
     (wt / "a.ts").write_text("b")
     os.utime(wt / "a.ts", (2000000000, 2000000000))
-    edited = bench.progress(home, ["NEW-*"])
+    edited = bench.progress(home, ["TST-*"])
     assert edited != before
-    assert bench.progress(home, ["NEW-*"]) == edited          # nothing moved since: no progress
+    assert bench.progress(home, ["TST-*"]) == edited          # nothing moved since: no progress
     subprocess.run(git + ["commit", "-qam", "b"], check=True)
-    assert bench.progress(home, ["NEW-*"]) != edited
+    assert bench.progress(home, ["TST-*"]) != edited
     assert bench.progress(home, ["PD-1"]) == bench.progress(home)   # another case's worktrees are not this run's
 
 
@@ -201,11 +201,11 @@ def test_the_bench_knows_which_breakdown_items_are_left(tmp_path, monkeypatch):
     bench = _bench(monkeypatch, tmp_path)
     home = tmp_path / "home"
     (home / "surfaces").mkdir(parents=True)
-    (home / "surfaces" / "NEW-2.json").write_text(json.dumps({"work_items": [{"id": "W1"}, {"id": "W10"}, {"id": "W11"}]}))
+    (home / "surfaces" / "TST-2.json").write_text(json.dumps({"work_items": [{"id": "W1"}, {"id": "W10"}, {"id": "W11"}]}))
     assert bench.items_left(home) == ["W1", "W10", "W11"]
-    (home / "surfaces" / "NEW-2.progress.json").write_text(json.dumps({"done": ["W1"], "items": {"W1": {}, "W10": {}}}))
+    (home / "surfaces" / "TST-2.progress.json").write_text(json.dumps({"done": ["W1"], "items": {"W1": {}, "W10": {}}}))
     assert bench.items_left(home) == ["W10", "W11"]
-    (home / "surfaces" / "NEW-2.progress.json").write_text(json.dumps({"done": ["W1", "W10", "W11"]}))
+    (home / "surfaces" / "TST-2.progress.json").write_text(json.dumps({"done": ["W1", "W10", "W11"]}))
     assert bench.items_left(home) == []
 
 
