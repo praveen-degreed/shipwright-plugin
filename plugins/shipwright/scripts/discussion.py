@@ -156,6 +156,8 @@ def render(ticket: dict, today=None) -> str:
          "",
          "Deterministic first pass over the ticket (a lead list, not proof). Fill EVERY `TODO` from the code and the comments, then run `shipwright triage brief %s --check`. Questions the ticket asks are answered here by reading the code, not by asking the person." % ticket.get("key", "KEY"),
          "",
+         "Comments read: %d (%s); status %s; assigned to %s" % (len(ticket.get("comments") or []), (ticket.get("comments_read") or {}).get("source", "not recorded"), ticket.get("status") or "?", ticket.get("assignee") or "nobody"),
+         "",
          "## Expected behaviour (the ticket's own words)", d["expected"] or "none stated in the description: TODO (derive it from the discussion below and say from whom)", "",
          "## Actual behaviour (the ticket's own words)", d["actual"] or "none stated in the description", "",
          "## Statements that look like decisions or directions (oldest first)"]

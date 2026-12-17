@@ -5,7 +5,7 @@ description: Internal step called by shipwright:ship (through the feature workfl
 
 # Surface map
 
-Input: the ticket and the triage report if any, read against main of the local repos.
+Input: the ticket and the triage report if any, read against main of the local repos. The ticket is the saved `ticket.md` from `shipwright triage start KEY` with its comments (a comment can widen or narrow the surfaces); a surface map built from a description alone is redone.
 
 1. **Surfaces.** Every place the ticket changes, one entry each: `layer` (fe, api, db, test, config, docs, infra), `repo`, `path`, `change`
    (modify, create, delete), `why`, and a `cite` for anything that already exists. `modify` and `delete` must be existing files; `create` must be a new

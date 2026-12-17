@@ -11,7 +11,7 @@ This is not a separate workflow. A bug is worked as the checklist in `shipwright
 
 ## Items 1 and 2: the ticket and its discussion
 
-1. **Read the ticket.** `shipwright triage start KEY` (Jira CLI) gives the description, comments, links and downloaded attachments. Say in two lines what is wrong and what correct looks like.
+1. **Read the ticket.** `shipwright triage start KEY` gives the description, comments, links and downloaded attachments (the Jira CLI, or the Atlassian MCP calls it prints when the CLI fails: `shipwright:ship` step 1). State the comment count you read. Say in two lines what is wrong and what correct looks like.
 2. **Read the discussion yourself, then answer its questions yourself.** Run `shipwright triage brief KEY`: it extracts the ticket's expected and actual behaviour, every statement that looks like a decision, a direction or an ownership statement (who, when, kind), the decision status and every question asked on the ticket, each with the later replies that may answer it. Read the comments themselves to confirm the status. Fill `$SHIPWRIGHT_HOME/investigations/KEY/discussion.md`: for each question say whether the ticket already answered it (naming who replied), and answer it from the code (`path:line "the words on that line"` as they are on origin/main), from CODEOWNERS and git history for an ownership question, or write `cannot answer from code: what would settle it`, `same as Qn`, or `not a code question: why`. Then fill the deviation table and name the conflicts. A question the code or the ticket can answer is never left to the person. `shipwright triage brief KEY --check` must pass before item 2 closes.
 
 ## Item 3: where to make it go red

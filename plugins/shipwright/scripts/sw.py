@@ -2,7 +2,7 @@
 """The plugin's own CLI (stdlib only, Python 3.9+): ticket intake through the Jira CLI, the triage report checker, and
 test-user profiles. No install step, no network except what the `jira` command itself does.
 
-    shipwright triage start KEY [--out DIR]       read a ticket (read-only) into ticket.md / ticket.json
+    shipwright triage start KEY [--out DIR]       read a whole ticket (description, comments, links, assignee, status) into ticket.md / ticket.json; when the Jira CLI fails it prints the Atlassian MCP calls to make and `--issue FILE --comments FILE` takes their output
     shipwright triage start --text FILE [--type Bug] [--key NEW-1]   the same from a pasted report (redacted; a NEW-n key when none is given)
     shipwright step [start KEY|list|done N|verify|skip N|block N] ...   the guided checklist: one item at a time, each closed on evidence the code checks
     shipwright batch plan KEY KEY...|design|question|ask|show   several bug tickets: compare their sources, fix places, files and open PRs after phase 1; overlap is one design, one question round, built in order
@@ -50,7 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (branch_for, KEY_RE, MAX_VERIFIER_ROUNDS, HOW_SURE, VERDICTS, REPRO_STATUS, CONFIDENCE, SECRET_WORDS, NAME_RE, home)  # noqa: E402,F401
-from ticket import (MAX_COMMENTS, USEFUL_FIELD, SECTION_HEADS, MAX_FIELD_CHARS, adf_to_text, _text, jira_field_names, parse_ticket, _section, steps_to_reproduce, render_ticket_md, route_for, _jira_login, _NoRedirect, download_attachments, fetch_ticket, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES)  # noqa: E402,F401
+from ticket import (ticket_from_mcp, mcp_steps, comments_problem, saved_ticket, read_line, owner_warning, mark_owner, my_names, MAX_COMMENTS, USEFUL_FIELD, SECTION_HEADS, MAX_FIELD_CHARS, adf_to_text, _text, jira_field_names, parse_ticket, _section, steps_to_reproduce, render_ticket_md, route_for, _jira_login, _NoRedirect, download_attachments, fetch_ticket, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES)  # noqa: E402,F401
 from checks import (_safe_rel, _check_ref, lint_report, KINDS, PLAYBOOK_LISTS, lint_playbook, playbook_warnings, _symbol_near, lint_pack, pack_status, SURFACE_LAYERS, lint_surfaces)  # noqa: E402,F401
 import capabilities  # noqa: E402
 import integrity  # noqa: E402
@@ -1383,6 +1383,12 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             raise ValueError("the router chose the light route because only test or docs files are involved: --scope must list only those paths. "
                              "If a production file must change, escalate: shipwright task route --escalate standard --reason TEXT")
         t["criteria"] = {"text": text, "approved_by": by, "words": words}
+        saved = saved_ticket(str(t.get("ticket") or ""))
+        problem = comments_problem(saved) if saved is not None else ""
+        if problem:
+            raise ValueError("%s: %s. %s" % (t.get("ticket"), problem, mcp_steps(str(t.get("ticket")))))
+        t["ticket_read"] = {"comments": (saved.get("comments_read") or {}).get("count") if saved else None, "source": (saved.get("comments_read") or {}).get("source", "") if saved else "",
+                            "assignee": (saved or {}).get("assignee", ""), "status": (saved or {}).get("status", "")}
         if scope:
             t["scope"] = scope
     elif sub == "claim-check":
@@ -1901,7 +1907,9 @@ def final_handoff(t: dict, day: str) -> str:
 def pr_body(t: dict) -> str:
     import taskstate as ts
     c = t.get("criteria") or {}
-    lines = ["Ticket: %s" % t["ticket"], "", "## Acceptance criteria (approved by %s)" % c.get("approved_by", "?"), c.get("text", ""), "", "## Gates"]
+    tr = t.get("ticket_read") or {}
+    lines = ["Ticket: %s" % t["ticket"], "", "Ticket read in full: %s" % ("%s comment(s) read (%s); status %s; assigned to %s" % (tr.get("comments"), tr.get("source") or "?", tr.get("status") or "?", tr.get("assignee") or "nobody")
+                                                                    if tr.get("comments") is not None else "not recorded (no saved ticket: its comments may not have been read)"), "", "## Acceptance criteria (approved by %s)" % c.get("approved_by", "?"), c.get("text", ""), "", "## Gates"]
     lines += ["- %s: %s" % (n, gate_word(g)) for n, g in sorted((t.get("gates") or {}).items())] or ["- none configured"]
     lines += ["", "## Review", "- independent review: %s" % (t.get("review") or {}).get("verdict", "none")]
     if t.get("repro_test"):
@@ -2862,6 +2870,73 @@ def next_local_key(run=None) -> str:
     return "NEW-%d" % (max(used, default=0) + 1)
 
 
+def _triage_start(a: list) -> int:
+    """`triage start`: the ONE place a ticket is read into ticket.md / ticket.json, whichever tool read it: the Jira CLI (`KEY`), the Atlassian MCP's saved output
+    (`KEY --issue FILE [--comments FILE]`) or a pasted report (`--text FILE`, with its `## Comments` section kept). The same record comes out of all three."""
+    from ticket import ticket_from_text
+    pasted = "--text" in a
+    if pasted:
+        src = Path(_arg(a, "--text", ""))
+        if not src.is_file():
+            raise ValueError("--text needs a file holding the pasted report (save the text to a file first)")
+        key = _arg(a, "--key") or next_local_key()
+        ticket = ticket_from_text(key, src.read_text(errors="replace"), _arg(a, "--type", "Bug"), _arg(a, "--assignee", ""), _arg(a, "--status", "pasted"), "--no-comments" in a)
+    elif "--issue" in a:
+        issue_f, comments_f = Path(_arg(a, "--issue", "")), _arg(a, "--comments")
+        try:
+            issue = json.loads(issue_f.read_text())
+            comments = json.loads(Path(comments_f).read_text()) if comments_f else None
+        except (OSError, ValueError) as e:
+            raise ValueError("--issue FILE (and --comments FILE) hold the Atlassian MCP's JSON: %s" % e)
+        ticket = ticket_from_mcp(issue, comments)
+        if ticket["key"] != a[2]:
+            raise ValueError("%s was asked for but the saved issue is %s" % (a[2], ticket["key"]))
+    else:
+        ticket = fetch_ticket(a[2])
+    out = Path(_arg(a, "--out") or home() / "triage" / ticket["key"].lower())
+    out.mkdir(parents=True, exist_ok=True)
+    if not pasted:
+        download_attachments(ticket, out)
+        raw = out / "raw"                                  # the unredacted copy: nothing the model reads points here
+        raw.mkdir(parents=True, exist_ok=True, mode=0o700)
+        (raw / "ticket.json").write_text(json.dumps(ticket, indent=2))
+        (raw / "ticket.json").chmod(0o600)
+        for att in ticket["attachments"]:
+            if att.get("saved"):
+                att["redaction"] = redact.redact_file(Path(att["saved"]), raw / "attachments")
+    mark_owner(ticket, my_names())                         # before the redaction, which would hide the email it compares
+    ticket = redact.ticket(ticket)                         # everything the model reads comes from the redacted copy
+    (out / "ticket.json").write_text(json.dumps(ticket, indent=2))
+    (out / "ticket.md").write_text(render_ticket_md(ticket))
+    rt = route_for(ticket)
+    print(read_line(ticket))
+    print("  type %s%s" % (ticket["type"] or "?", " · from pasted text (no Jira ticket)" if pasted and ticket["key"].startswith("NEW-") else ""))
+    print("  route: %s (%s)" % (rt["route"], rt["why"]))
+    problem = comments_problem(ticket)
+    print("  comments: %s" % ("NOT READ: " + problem if problem else "%d read, oldest first, in ticket.md" % len(ticket["comments"])))
+    if problem and not pasted:
+        print("  " + mcp_steps(ticket["key"]).replace("\n", "\n  "))
+    elif problem:
+        print("  paste the ticket's comments as a `## Comments` section of `- author, date: text` lines, or pass --no-comments when the ticket has none")
+    warn = owner_warning(ticket)
+    if warn:
+        print("  OWNER: " + warn)
+    if not pasted:
+        print("  steps to reproduce: %s" % ("found" if ticket["steps_to_reproduce"] else "none found in a field or the description"))
+        print("  attachments: %d saved of %d · links: %d" % (sum(1 for x in ticket["attachments"] if x.get("saved")), len(ticket["attachments"]), len(ticket["links"])))
+    print("  written: %s" % (out / "ticket.md"))
+    if not pasted:
+        import checklist
+        prs = checklist.open_prs(ticket["key"])
+        (out / "open_prs.json").write_text(json.dumps(prs, indent=1))
+        if prs:
+            print("  OPEN PRs already name %s (someone may be fixing it; read them before proposing or building the same change):\n%s"
+                  % (ticket["key"], checklist.pr_lines(prs)))
+        else:
+            print("  open PRs naming %s: none" % ticket["key"])
+    return 1 if problem and not pasted else 0
+
+
 def _arg(args: list, flag: str, default=None):
     return args[args.index(flag) + 1] if flag in args and args.index(flag) + 1 < len(args) else default
 
@@ -2893,52 +2968,8 @@ def main(argv: list) -> int:
         if a[:2] == ["triage", "brief"] and len(a) >= 3:
             import discussion
             return discussion.main(["brief"] + a[2:])
-        if a[:2] == ["triage", "start"] and "--text" in a:
-            from ticket import ticket_from_text
-            src = Path(_arg(a, "--text", ""))
-            if not src.is_file():
-                raise ValueError("--text needs a file holding the pasted report (save the text to a file first)")
-            key = _arg(a, "--key") or next_local_key()
-            ticket = redact.ticket(ticket_from_text(key, src.read_text(errors="replace"), _arg(a, "--type", "Bug")))
-            out = Path(_arg(a, "--out") or home() / "triage" / key.lower())
-            out.mkdir(parents=True, exist_ok=True)
-            (out / "ticket.json").write_text(json.dumps(ticket, indent=2))
-            (out / "ticket.md").write_text(render_ticket_md(ticket))
-            rt = route_for(ticket)
-            print("%s: %s\n  from pasted text (no Jira ticket) · type %s\n  route: %s (%s)\n  written: %s"
-                  % (key, ticket["summary"], ticket["type"], rt["route"], rt["why"], out / "ticket.md"))
-            return 0
-        if a[:2] == ["triage", "start"] and len(a) >= 3:
-            ticket = fetch_ticket(a[2])
-            out = Path(_arg(a, "--out") or home() / "triage" / ticket["key"].lower())
-            out.mkdir(parents=True, exist_ok=True)
-            download_attachments(ticket, out)
-            raw = out / "raw"                                  # the unredacted copy: nothing the model reads points here
-            raw.mkdir(parents=True, exist_ok=True, mode=0o700)
-            (raw / "ticket.json").write_text(json.dumps(ticket, indent=2))
-            (raw / "ticket.json").chmod(0o600)
-            for att in ticket["attachments"]:
-                if att.get("saved"):
-                    att["redaction"] = redact.redact_file(Path(att["saved"]), raw / "attachments")
-            ticket = redact.ticket(ticket)                     # everything the model reads comes from the redacted copy
-            (out / "ticket.json").write_text(json.dumps(ticket, indent=2))
-            (out / "ticket.md").write_text(render_ticket_md(ticket))
-            print("%s: %s" % (ticket["key"], ticket["summary"]))
-            rt = route_for(ticket)
-            print("  type %s · status %s" % (ticket["type"] or "?", ticket["status"]))
-            print("  route: %s (%s)" % (rt["route"], rt["why"]))
-            print("  steps to reproduce: %s" % ("found" if ticket["steps_to_reproduce"] else "none found in a field or the description"))
-            print("  attachments: %d saved of %d · comments: %d · links: %d" % (sum(1 for x in ticket["attachments"] if x.get("saved")), len(ticket["attachments"]), len(ticket["comments"]), len(ticket["links"])))
-            print("  written: %s" % (out / "ticket.md"))
-            import checklist
-            prs = checklist.open_prs(ticket["key"])
-            (out / "open_prs.json").write_text(json.dumps(prs, indent=1))
-            if prs:
-                print("  OPEN PRs already name %s (someone may be fixing it; read them before proposing or building the same change):\n%s"
-                      % (ticket["key"], checklist.pr_lines(prs)))
-            else:
-                print("  open PRs naming %s: none" % ticket["key"])
-            return 0
+        if a[:2] == ["triage", "start"] and ("--text" in a or len(a) >= 3):
+            return _triage_start(a)
         if a[:1] == ["outcome"]:
             print(pr_outcome(a[1] if len(a) > 1 else ""))
             return 0

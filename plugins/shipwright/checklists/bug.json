@@ -5,7 +5,7 @@
   {
    "id": 1,
    "title": "Read the ticket",
-   "do": "Jira key: `shipwright triage start KEY`. Pasted text: save it to a file and run `shipwright triage start --text FILE --type Bug`. Both write a redacted ticket.json; read ticket.md, never the raw folder.",
+   "do": "Jira key: `shipwright triage start KEY`. Pasted text: save it to a file and run `shipwright triage start --text FILE --type Bug`. Both write a redacted ticket.json; read ticket.md (description AND comments), never the raw folder. When the Jira CLI fails the command prints the Atlassian MCP calls to make; save their output with `--issue FILE --comments FILE`. It exits 1 while the comments were not read.",
    "need": [
     "file"
    ],

@@ -254,6 +254,20 @@ def reopen_round(key: str, why: str) -> int:
     return n
 
 
+def ticket_head(key: str) -> str:
+    """The first lines of a round: the ticket's status, owner and comment count. Refuses when the saved ticket's comments were not read; warns when no ticket was saved
+    (nothing then records that the discussion was read) and when the ticket belongs to someone else."""
+    import ticket as tk
+    t = tk.saved_ticket(key)
+    if t is None:
+        return "WARNING: no saved ticket for %s (`shipwright triage start %s` has not run), so nothing records that its comments were read. Read it first: the comments often change the scope.\n" % (key, key)
+    problem = tk.comments_problem(t)
+    if problem:
+        raise ValueError("%s: %s. %s" % (key, problem, tk.mcp_steps(key)))
+    warn = tk.owner_warning(t)
+    return tk.read_line(t) + "\n" + (("RAISE THIS FIRST: " + warn + "\n") if warn else "")
+
+
 def ask_open(key: str, from_batch: bool = False) -> str:
     f = _bfile(key)
     if not from_batch:
@@ -261,6 +275,7 @@ def ask_open(key: str, from_batch: bool = False) -> str:
         why = batch.round_refusal(key)       # several bug tickets in flight: one round for all of them, after their batch plan
         if why:
             raise ValueError(why)
+    head = ticket_head(key)
     b = _read(f)
     if b.get("status") == "closed":
         raise ValueError("%s's questions were asked and the batch is closed: the work goes on with the answers and defaults (`shipwright ask show %s`)" % (key, key))
@@ -277,7 +292,7 @@ def ask_open(key: str, from_batch: bool = False) -> str:
     _write(f, b)
     _emit("batch_opened", key=key, questions=len(b.get("questions") or []))
     if not b.get("questions"):
-        return ("%s: no open questions were recorded. If triage left nothing to ask, close it: `shipwright ask close %s`; otherwise record them first "
+        return head + ("%s: no open questions were recorded. If triage left nothing to ask, close it: `shipwright ask close %s`; otherwise record them first "
                 "(`surface question`, the digest's `questions`, or `task need-human`) and open again" % (key, key))
     how = ("This run is unattended (SHIPWRIGHT_UNATTENDED=1): nobody can answer, so `shipwright ask close %s` takes each default; a question that "
            "changes a bug's fix still blocks it." % key) if unattended() else (
@@ -285,7 +300,7 @@ def ask_open(key: str, from_batch: bool = False) -> str:
         "the default as the first option), and wait for the answers. Record each with `shipwright ask answer %s N --text \"their words\"` "
         "(a person who says \"take the default\" has answered), then `shipwright ask close %s`. Nothing is built before the batch is closed, "
         "and nothing is asked after it." % (key, key))
-    return "%s: %d question(s) for the person\n%s\n\n%s" % (key, len(b["questions"]), _render(b), how)
+    return head + "%s: %d question(s) for the person\n%s\n\n%s" % (key, len(b["questions"]), _render(b), how)
 
 
 def ask_answer(key: str, n: int, text: str) -> str:
