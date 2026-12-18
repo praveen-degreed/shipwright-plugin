@@ -373,7 +373,7 @@ def draft_problems(key: str, text: str, people: list) -> list:
     return bad
 
 
-def ask_posted(key: str, comment_id: str) -> str:
+def ask_posted(key: str, comment_id: str, again: bool = False) -> str:
     """Record the comment the person approved and Claude posted. The CLI writes nothing to Jira: this only notes that it happened and which comment."""
     if not (comment_id or "").strip():
         raise ValueError("ask posted KEY --comment-id ID: the id the Atlassian MCP returned for the posted comment")
@@ -381,13 +381,15 @@ def ask_posted(key: str, comment_id: str) -> str:
         raise ValueError("%s has no checked draft: `shipwright ask draft %s --file DRAFT.md` first" % (key, key))
     f = _bfile(key)
     b = _read(f)
+    if b.get("asked") and not again:
+        raise ValueError("%s already has a question comment posted (%s): a second one on the same ticket needs the person's word, then `--again`" % (key, b["asked"][-1]["comment_id"]))
     b.setdefault("asked", []).append({"comment_id": comment_id.strip(), "at": int(time.time())})
     _write(f, b)
-    return "%s: question comment %s recorded. Wait for the author's reply and record it verbatim: `shipwright ask answer %s N --text \"their words\"`." % (key, comment_id.strip(), key)
+    return "%s: question comment %s recorded. Do not wait for it: go on with what does not depend on the answer. When the person brings the author's reply, record it verbatim: `shipwright ask answer %s N --text \"their words\"`." % (key, comment_id.strip(), key)
 
 
 def ask_draft(key: str, file: str = "", template: bool = False) -> str:
-    """The question for the ticket's author, as a comment for the person to read. The CLI never writes to Jira. The person approves it in chat, then Claude posts that one comment."""
+    """The question for the ticket's author, as a comment for the person to read. The CLI never writes to Jira; Claude posts that one verified comment."""
     import ticket as tk
     if template:
         return draft_template(key)
@@ -401,8 +403,8 @@ def ask_draft(key: str, file: str = "", template: bool = False) -> str:
     dest = home() / "triage" / key.lower() / "question-draft.md"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(text)
-    return ("%s: the draft is ready and saved at %s. It is NOT posted yet. Check it is clear (a fresh subagent), show it to the person and ask "
-            "whether to post it; only on their yes in chat, post it with the Atlassian MCP, then `shipwright ask posted %s --comment-id ID`.\n\n----\n%s\n----" % (key, dest, key, text.rstrip()))
+    return ("%s: the draft is ready and saved at %s. It is NOT posted yet. Check it is clear (a fresh subagent); when it is, post it with "
+            "the Atlassian MCP (one comment, nothing else), tell the person what was posted, then `shipwright ask posted %s --comment-id ID`.\n\n----\n%s\n----" % (key, dest, key, text.rstrip()))
 
 
 def ask_open(key: str, from_batch: bool = False) -> str:
@@ -692,7 +694,7 @@ def main(a: list) -> int:
         elif sub == "person":
             print(ask_person(key, arg("--named"), arg("--account-id"), arg("--display")))
         elif sub == "posted":
-            print(ask_posted(key, arg("--comment-id")))
+            print(ask_posted(key, arg("--comment-id"), "--again" in a))
         elif sub == "draft":
             print(ask_draft(key, arg("--file"), "--template" in a))
         else:

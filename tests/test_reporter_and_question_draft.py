@@ -98,7 +98,7 @@ def test_a_good_draft_is_saved_and_shown_not_posted(tmp_path):
     f = tmp_path / "d.md"
     f.write_text(GOOD)
     out = journey.ask_draft("PD-9", str(f))
-    assert "NOT posted yet" in out and "only on their yes" in out and GOOD.strip() in out
+    assert "NOT posted yet" in out and "post it with" in out and GOOD.strip() in out
     assert (Path(sw.home()) / "triage" / "pd-9" / "question-draft.md").read_text() == GOOD
 
 
@@ -140,3 +140,6 @@ def test_a_posted_comment_is_recorded_only_after_a_checked_draft(tmp_path):
     assert journey.load_batch("PD-9")["asked"][0]["comment_id"] == "634209"
     with pytest.raises(ValueError, match="comment-id"):
         journey.ask_posted("PD-9", "")
+    with pytest.raises(ValueError, match="already has a question comment"):
+        journey.ask_posted("PD-9", "634211")
+    assert "634211 recorded" in journey.ask_posted("PD-9", "634211", again=True)
