@@ -16,6 +16,9 @@ test-user profiles. No install step, no network except what the `jira` command i
     shipwright task rebase --base REF             move the task onto a new base (a stacked item whose base moved, or main): merges REF, records it
     shipwright pack check|status PACK.json         a cited repo knowledge pack (symbols verified near the cited line); status shows staleness
     shipwright surface check FILE.json            a ticket's surfaces, work items and open questions, citations verified
+    shipwright surface drop KEY ITEM --reason T   record an item the person dropped on purpose (it duplicated a teammate's PR): the Stop hook stops asking for it
+    shipwright owner allow KEY --by NAME --words T   the person's words to build a ticket although someone else owns it or has an open PR for it (`task init` refuses otherwise)
+    shipwright task system-claims --checked 'CLAIM | FILE:LINE | RESULT' | --none --why T   what comments and the PR text say about another system, checked in that system's code
     shipwright conform [--base REF]               check the branch's added lines against the repo's cited rules (an automatic gate)
     shipwright design-compare --expected F --actual B   Figma values against browser-computed values within a stated tolerance
     shipwright serve up|status|stop   serve this worktree's branch with the repo's dev server (playbook `dev_server`) on a free port; a UI fix is checked on the branch, not on staging
@@ -1104,6 +1107,23 @@ def find_repos(root: Path = None) -> dict:
 # ------------------------------------------------------------------ command line
 
 
+def _owner_gate(key: str, scope: list, item: str = "") -> None:
+    """Stop, with a plain message, when someone else owns the ticket or has an open PR for it or for the files this work changes (owners.py). The person's recorded
+    answer (`shipwright owner allow`) lets it go on."""
+    import owners
+    paths = list(scope or [])
+    if item:
+        try:
+            sdoc = json.loads(_surface_paths(key)[0].read_text())
+            repo = next((x.get("repo") for x in sdoc.get("work_items") or [] if x.get("id") == item), "")
+            paths += sorted({x["path"] for x in sdoc.get("surfaces") or [] if x.get("path") and x.get("repo") == repo})[:50]
+        except (OSError, ValueError, ValueError):
+            pass
+    why = owners.check(key, [p for p in paths if "*" not in p], cwd=Path.cwd())
+    if why:
+        raise ValueError(owners.message(key, why))
+
+
 def _task_cmd(a: list) -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import taskstate as ts
@@ -1122,6 +1142,7 @@ def _task_cmd(a: list) -> int:
         if kind not in ("bug", "feature"):
             raise ValueError("--kind is bug or feature")
         scope = split_globs([x for i, x in enumerate(a) if i and a[i - 1] == "--scope"])
+        _owner_gate(a[2], scope, _arg(a, "--item", ""))          # before anything is built: who owns it, and whose open PR already does it
         gates = dict(x.split("=", 1) for i, x in enumerate(a) if i and a[i - 1] == "--gate" and "=" in x)
         pb = playbook_for(Path.cwd())
         if not gates and pb:
@@ -1460,7 +1481,7 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
             if note:
                 fh.write("- %s [%s] %s\n" % (datetime.date.today().isoformat(), ts.phase(t)[0], note))
             if final:
-                fh.write(("\n" if f.stat().st_size else "") + final_handoff(t, datetime.date.today().isoformat()) + "\n")
+                fh.write(("\n" if f.stat().st_size else "") + final_handoff(t, datetime.date.today().isoformat(), ci=_handoff_ci(t, root)) + "\n")
         if final:
             kept = ts.write_handoff_copy(root, t, f.read_text())      # the same text, one section per repo when the ticket spans several
             print("final handoff written: %s (copy: %s)" % (f, kept))
@@ -1724,7 +1745,28 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
                 by_pr = repo_pr_review_skills(pb, root)       # a PR-number review run print-only on the branch's diff (dg-pr-review)
                 if rr not in by_pr:
                     raise ValueError("--repo-review must be one of %s (or none with --repo-review-why)" % ", ".join(known + by_pr))
-            t["review"]["repo_review"] = {"skill": rr, "why": why}
+            found = " ".join((_arg(a, "--repo-review-findings", "") or "").split())
+            if rr != "none" and len(found) < 4:
+                raise ValueError("--repo-review %s needs --repo-review-findings TEXT: what the repo's review found on this commit and what was done about each, or that it found nothing" % rr)
+            head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
+            t["review"]["repo_review"] = {"skill": rr, "why": why, "findings": found if rr != "none" else "", "commit": head if rr != "none" else ""}   # the commit it ran on: a later change makes it stale
+    elif sub == "system-claims":
+        if "--none" in a:
+            why = " ".join((_arg(a, "--why", "") or "").split())
+            if len(why) < 15:
+                raise ValueError("--none needs --why TEXT: why no comment, name or PR text states how another system behaves (what it logs, caches, reads, accepts, commits)")
+            t["system_claims"] = {"checked": [], "none_why": why, "at": int(time.time())}
+        else:
+            rows = []
+            for i, x in enumerate(a):
+                if i and a[i - 1] == "--checked":
+                    parts = [p.strip() for p in x.split("|")]
+                    if len(parts) < 3 or not all(parts[:3]) or not re.search(r"\w[\w./\\-]*[:#]\d+|\w\.\w+", parts[1]):
+                        raise ValueError("--checked 'CLAIM | THAT SYSTEM'S FILE:LINE | RESULT' (the claim a comment or the PR text makes about another system, the code you opened in that system, and what it showed): %r" % x[:60])
+                    rows.append({"claim": parts[0], "where": parts[1], "result": " | ".join(parts[2:])})
+            if not rows:
+                raise ValueError("system-claims needs --checked 'CLAIM | THAT SYSTEM'S FILE:LINE | RESULT' (repeat it), or --none --why TEXT")
+            t["system_claims"] = {"checked": (t.get("system_claims") or {}).get("checked", []) + rows, "none_why": "", "at": int(time.time())}
     elif sub == "default":
         q, chose = _arg(a, "--question"), _arg(a, "--chose")
         if not q or not chose:
@@ -1808,6 +1850,9 @@ def _task_body(a: list, sub: str, root, t: dict, ts, rt) -> int:
                   % (", ".join(ui_files[:3]), "..." if len(ui_files) > 3 else ""), file=sys.stderr)
             return 1
         left = ts.unmet(t)
+        stale = ts.repo_review_stale_reason(t, subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip())
+        if stale:
+            left = left + [stale]
         if left:
             print("not done:\n- " + "\n- ".join(left), file=sys.stderr)
             return 1
@@ -1878,7 +1923,20 @@ def decision_line(d: dict) -> str:
     return "- " + head + ("; " + "; ".join(extra) if extra else "")
 
 
-def final_handoff(t: dict, day: str) -> str:
+def _handoff_ci(t: dict, root, run=subprocess.run) -> str:
+    """The CI note for the handoff: only when the task has a PR to read the checks of."""
+    pr = t.get("pr_url") or ""
+    if not pr or os.environ.get("SHIPWRIGHT_LOCAL_ONLY"):
+        return ""
+    try:
+        v = run(["gh", "pr", "view", pr, "--json", "isDraft"], cwd=root, capture_output=True, text=True, timeout=30)
+        draft = bool(json.loads(v.stdout or "{}").get("isDraft")) if v.returncode == 0 else False
+    except (OSError, subprocess.SubprocessError, ValueError):
+        draft = False
+    return ci_note(root, pr, run, draft=draft)
+
+
+def final_handoff(t: dict, day: str, ci: str = "") -> str:
     """The ending, rendered from the recorded state in the order the person needs it: outcome, decisions made for them, what needs them, then the checklist of what was verified."""
     ts = _tk()
     ph = ts.phase(t)[0]
@@ -1900,6 +1958,8 @@ def final_handoff(t: dict, day: str) -> str:
     br = t.get("blast_radius") or {}
     if br.get("file"):
         out += ["- blast radius: level %s%s" % (br.get("level"), " (UNPROVEN)" if br.get("unproven") else "")]
+    if ci:
+        out += ["", "**CI**", "- " + ci]       # read from the PR's checks, never promised
     return "\n".join(out)
 
 
@@ -1938,7 +1998,7 @@ def pr_body(t: dict) -> str:
 EVIDENCE_START, EVIDENCE_END = "<!-- shipwright:evidence start sha=%s -->", "<!-- shipwright:evidence end -->"
 
 
-def evidence_block(t: dict, sha: str) -> str:
+def evidence_block(t: dict, sha: str, ci: str = "") -> str:
     """The evidence section of the PR, bound to the commit it describes. Rebuilt from recorded facts only."""
     c = t.get("criteria") or {}
     lines = [EVIDENCE_START % sha, "## Shipwright evidence (commit %s)" % sha[:10], "", "Written by the Shipwright CLI from the evidence it ran and checked; rebuilt on every push.",
@@ -1971,6 +2031,8 @@ def evidence_block(t: dict, sha: str) -> str:
     if (t.get("design_check") or {}).get("file"):
         dc = t["design_check"]
         lines += ["", "**Design match:** %s properties checked against Figma, tolerance %s" % (dc.get("checked"), dc.get("tolerance"))]
+    if ci:
+        lines += ["", "**CI**", "- " + ci]
     lines += ["", "**Reviews:** plan %s · code %s · UX %s" % ((t.get("plan_review") or {}).get("verdict", "n/a"), (t.get("review") or {}).get("verdict", "n/a"), (t.get("ux_review") or {}).get("verdict", "n/a")),
               EVIDENCE_END]
     return "\n".join(lines)
@@ -1984,9 +2046,51 @@ def criteria_items_safe(text: str) -> list:
 
 
 def merge_evidence(body: str, block: str) -> str:
-    """Replace the previous evidence block in place (so a rerun never duplicates it), or append one."""
+    """The PR body keeps ONE evidence block, the current commit's (2026-12-18: a PR kept the blocks of older commits, one with a wrong path, and a reviewer read them).
+    The first old block is replaced in place and every other one is removed; a start marker whose end is missing is cut off with what follows it."""
     pat = re.compile(r"<!-- shipwright:evidence start[^>]*-->.*?<!-- shipwright:evidence end -->", re.DOTALL)
-    return pat.sub(lambda m: block, body) if pat.search(body) else (body.rstrip() + "\n\n" + block + "\n")
+    hits = list(pat.finditer(body))
+    if not hits:
+        orphan = re.search(r"<!-- shipwright:evidence start[^>]*-->", body)
+        return (body[:orphan.start()] if orphan else body).rstrip() + "\n\n" + block + "\n"
+    out, last = [], 0
+    for i, m in enumerate(hits):
+        out.append(body[last:m.start()] + (block if i == 0 else ""))
+        last = m.end()
+    out.append(body[last:])
+    return re.sub(r"\n{3,}", "\n\n", "".join(out))      # the removed blocks leave no gaps
+
+
+def main_conflicts(root, base: str = "main", run=subprocess.run) -> list:
+    """The files that conflict when the branch is merged into the CURRENT base (`git merge-tree`; nothing is checked out or changed). [] when it merges cleanly or the
+    test cannot run (no remote, an old git). 2026-12-18: a PR was opened that conflicted with main."""
+    base = base[len("origin/"):] if base.startswith("origin/") else base
+    run(["git", "fetch", "origin", base], cwd=root, capture_output=True, text=True)
+    r = run(["git", "merge-tree", "--write-tree", "HEAD", "origin/%s" % base], cwd=root, capture_output=True, text=True)
+    if r.returncode != 1 or "CONFLICT" not in (r.stdout or ""):                  # 0 is clean; any other code means the test itself could not run
+        return []
+    files = re.findall(r"CONFLICT \([^)]*\):.*?\bin (\S+)\s*$", r.stdout, re.M)
+    return list(dict.fromkeys(files)) or ["see `git merge-tree --write-tree HEAD origin/%s`" % base]
+
+
+def ci_note(root, pr: str, run=subprocess.run, draft: bool = False) -> str:
+    """What the PR's checks say, read with `gh pr checks`, so a handoff never says CI "will run" a test (2026-12-18: the SQL-backed tests were promised to CI while the
+    backend pipeline is skipped for a draft PR). Names each skipped check and the reason GitHub gives; says so when the checks could not be read."""
+    head = "CI checks on the PR (read with `gh pr checks`)"
+    try:
+        r = run(["gh", "pr", "checks", str(pr), "--json", "name,bucket,state,description"], cwd=root, capture_output=True, text=True, timeout=60)
+        rows = json.loads(r.stdout or "[]") if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        rows = None
+    if not isinstance(rows, list):
+        return "%s: could not read the checks, so nothing is known about what CI runs. Do not say CI will run any test that did not run locally." % head
+    skipped = [x for x in rows if isinstance(x, dict) and (str(x.get("bucket", "")).lower() == "skipping" or str(x.get("state", "")).upper() == "SKIPPED")]
+    if not skipped:
+        return "%s: no skipped checks (%d read). A test that did not run locally still needs its own check to be among them." % (head, len(rows))
+    why = lambda x: (x.get("description") or "").strip() or ("the PR is a draft" if draft else "no reason given")  # noqa: E731
+    return ("%s: %d skipped, so these tests will not run until that changes: %s.%s" % (
+        head, len(skipped), "; ".join("%s (%s)" % (x.get("name", "?"), why(x)) for x in skipped),
+        " This PR is a draft: a pipeline that skips drafts runs only after it is marked ready." if draft else ""))
 
 
 def pr_update(t: dict, root, by: str, push: bool = False, run=subprocess.run, body_file: str = "") -> str:
@@ -2005,13 +2109,16 @@ def pr_update(t: dict, root, by: str, push: bool = False, run=subprocess.run, bo
     branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
     if branch in ("main", "master", "develop") or branch.startswith("release/"):
         raise ValueError("refusing to update from the protected branch %s" % branch)
-    view = run(["gh", "pr", "view", "--json", "number,url,body,isDraft,headRefOid"], cwd=root, capture_output=True, text=True)
+    view = run(["gh", "pr", "view", "--json", "number,url,body,isDraft,headRefOid,baseRefName"], cwd=root, capture_output=True, text=True)
     if view.returncode != 0:
         raise ValueError("no open PR for this branch (open one with `task pr` first): %s" % (view.stderr or view.stdout).strip()[:200])
     pr = json.loads(view.stdout)
     if push and os.environ.get("SHIPWRIGHT_LOCAL_ONLY"):
         raise ValueError("this run is local only (SHIPWRIGHT_LOCAL_ONLY): nothing is pushed and no PR opens; the commits stay in the worktree for a person to compare. Finish the remaining steps locally and end with `shipwright task handoff --final`")
     if push:
+        clash = main_conflicts(root, pr.get("baseRefName") or "main", run)
+        if clash:
+            raise ValueError("the branch conflicts with origin/%s (%s): merge it in and resolve the conflicts first. Nothing was pushed" % (pr.get("baseRefName") or "main", ", ".join(clash[:8])))
         r = run(["git", "push", "origin", "HEAD"], cwd=root, capture_output=True, text=True)
         if r.returncode != 0:
             raise ValueError("push failed (never forced): %s" % (r.stderr or r.stdout).strip()[-200:])
@@ -2022,7 +2129,7 @@ def pr_update(t: dict, root, by: str, push: bool = False, run=subprocess.run, bo
         except OSError as e:
             raise ValueError("cannot read --body-file: %s" % e)
         current = apply_pr_template(repo_pr_template(root), t["ticket"], t.get("kind", ""), write_up or pr_body(t), t)
-    body = merge_evidence(current, evidence_block(t, sha))
+    body = merge_evidence(current, evidence_block(t, sha, ci=ci_note(root, pr["url"], run, draft=bool(pr.get("isDraft")))))
     tmp = Path(root) / ".shipwright" / "pr-body.md"
     tmp.parent.mkdir(parents=True, exist_ok=True)
     tmp.write_text(body)
@@ -2175,6 +2282,10 @@ def open_draft_pr(t: dict, root, approved_by: str, title: str, base: str = "main
         import checklist
         write_up = (write_up or pr_body(t)).rstrip() + ("\n\n## Other open PRs that name %s\n%s\n" % (t["ticket"], checklist.pr_lines(others)))
     body = apply_pr_template(repo_pr_template(root), t["ticket"], t.get("kind", ""), write_up or pr_body(t), t)
+    clash = main_conflicts(root, base, run)
+    if clash:
+        raise ValueError("the branch conflicts with origin/%s (%s): merge it in, resolve the conflicts, run the gates again, then open the PR. Nothing was pushed" % (
+            base[len("origin/"):] if base.startswith("origin/") else base, ", ".join(clash[:8])))
     for cmd in (["git", "push", "-u", "origin", branch], ["gh", "pr", "create", "--draft", "--base", base, "--title", title, "--body", body]):
         r = run(cmd, cwd=root, capture_output=True, text=True)
         if r.returncode != 0:
@@ -2233,8 +2344,8 @@ def _surface_progress(f: Path) -> dict:
 
 def _ready(doc: dict, prog: dict) -> list:
     """A breakdown's items that can start now: not done, not blocked on a decision, every dependency done."""
-    done, blocked = set(prog.get("done") or []), set(prog.get("blocked") or {})
-    return [it for it in doc.get("work_items") or [] if it["id"] not in done | blocked and all(d in done for d in it.get("depends_on") or [])]
+    done, blocked, dropped = set(prog.get("done") or []), set(prog.get("blocked") or {}), set(prog.get("dropped") or {})
+    return [it for it in doc.get("work_items") or [] if it["id"] not in done | blocked | dropped and all(d in done | dropped for d in it.get("depends_on") or [])]   # a dropped item no longer stands in anyone's way
 
 
 LOCAL_END = ("local only (SHIPWRIGHT_LOCAL_ONLY): no PR and no ticket key needed; the item is finished after its gates, review, `shipwright stack use` "
@@ -2311,6 +2422,22 @@ def surface_cmd(a: list) -> str:
         nxt = [it["id"] for it in _ready(doc, prog)]
         return "%s: %s blocked (%s); %s" % (key, item, cls, ("ready now: %s; start with `shipwright surface next %s`" % (", ".join(nxt), key))
                                              if nxt else "nothing else is ready: the run ends, with the blocked items and what was tried in its final report")
+    if sub_ == "drop":
+        # the person dropped an item on purpose (it duplicated a teammate's PR): the Stop hook must stop asking for it (finish_gate kept demanding `surface done`)
+        item, why = (a[3] if len(a) > 3 else ""), " ".join((_arg(a, "--reason") or "").split())
+        if item not in items:
+            raise ValueError("no work item %r in %s (items: %s)" % (item, key, ", ".join(items)))
+        if len(why) < 15:
+            raise ValueError("surface drop KEY ITEM --reason TEXT: why the item is dropped (who decided, and what covers it instead); at least a sentence")
+        if item in set(prog.get("done") or []):
+            raise ValueError("%s is already done: nothing to drop" % item)
+        prog.setdefault("dropped", {})[item] = {"reason": why, "by": _arg(a, "--by", "") or current_user(), "at": int(time.time())}
+        (prog.get("blocked") or {}).pop(item, None)
+        ts._atomic_write(pf, json.dumps(prog, indent=1))
+        journey._emit("item_dropped", key=key, item=item)
+        nxt = [it["id"] for it in _ready(doc, prog)]
+        return "%s: %s dropped (%s); it no longer holds the run, and items that waited on it can start.%s %s" % (
+            key, item, why[:80], " Its worktree and branch are left as they are: remove them yourself if nothing needs them." if ((prog.get("items") or {}).get(item) or {}).get("worktree") else "", ("ready now: %s; start with `shipwright surface next %s`" % (", ".join(nxt), key)) if nxt else "nothing else is ready")
     if sub_ == "done":
         item = a[3] if len(a) > 3 else ""
         if item not in items:
@@ -2324,7 +2451,7 @@ def surface_cmd(a: list) -> str:
         ts._atomic_write(pf, json.dumps(prog, indent=1))
         journey._emit("item_done", key=key, item=item, passed=summ["passed"], unverified=summ["unverified"], criteria=summ["criteria"],
                       stack=summ["stack"], verified=summ.get("verified", True), minutes=round((time.time() - (summ["started_at"] or time.time())) / 60, 1))
-        left = [i for i in items if i not in prog["done"]]
+        left = [i for i in items if i not in prog["done"] and i not in (prog.get("dropped") or {})]
         return "%s: %s %s (%d of %d; %d of %d criteria passed on the stack%s%s)%s" % (
             key, item, "done" if summ.get("verified", True) else "built, NOT verified", len(prog["done"]), len(items), summ["passed"], summ["criteria"],
             ", %d by tests only" % summ["unit"] if summ.get("unit") else "",
@@ -2333,7 +2460,7 @@ def surface_cmd(a: list) -> str:
             "; every item is done. Last, the whole-ticket check: put every branch on the stack (`shipwright stack use` in the last item's worktree), "
             "check the breakdown's top-level criteria end to end, and record it with `shipwright surface verify %s --file REPORT --env STACK_URL --result verified`, or `--result unverified --reason \"ENV: ...\"` when it cannot run" % key)
     if sub_ == "verify":
-        left = [i for i in items if i not in set(prog.get("done") or [])]
+        left = [i for i in items if i not in set(prog.get("done") or []) | set(prog.get("dropped") or {})]
         if left:
             raise ValueError("the whole-ticket check runs after every item is done; not done: %s" % ", ".join(left))
         rf, env, result = _arg(a, "--file"), (_arg(a, "--env", "") or "").rstrip("/"), _arg(a, "--result", "")
@@ -2382,7 +2509,7 @@ def surface_cmd(a: list) -> str:
         done = set(prog.get("done") or [])
         ready = _ready(doc, prog)
         if not ready:
-            left = [i for i in items if i not in done]
+            left = [i for i in items if i not in done | set(prog.get("dropped") or {})]
             blocked = prog.get("blocked") or {}
             if not left:
                 return ("%s: all %d items are done%s" % (key, len(items), "; the whole ticket was checked" if prog.get("final_check") else
@@ -2401,7 +2528,7 @@ def surface_cmd(a: list) -> str:
             out.append("answers and defaults from the question round (apply them):\n" + "\n".join(
                 "  %d [%s] %s -> %s" % (q["n"], q["class"], q["question"], q.get("answer") or "default: %s" % q["default"]) for q in ans))
         return "\n\n".join(out)
-    raise ValueError("surface review|question|block|next|done|verify KEY")
+    raise ValueError("surface review|question|block|drop|next|done|verify KEY")
 
 
 def surfaces_hold(session_id: str, repeat: bool = False) -> str:
@@ -2432,8 +2559,8 @@ def surfaces_hold(session_id: str, repeat: bool = False) -> str:
         busy = journey.in_progress(prog)
         ready = [it["id"] for it in _ready(doc, prog)]
         items = [it["id"] for it in doc.get("work_items") or []]
-        all_done = items and all(i in set(prog.get("done") or []) for i in items)
-        state = (sorted(prog.get("done") or []), sorted(busy))
+        all_done = items and all(i in set(prog.get("done") or []) | set(prog.get("dropped") or {}) for i in items)
+        state = (sorted(prog.get("done") or []) + ["-" + d for d in sorted(prog.get("dropped") or {})], sorted(busy))
         if repeat and prog.get("held_at") == [state[0], state[1]]:
             continue                       # held before and nothing moved since: let it go (never an endless loop)
         why = ""
@@ -3084,6 +3211,11 @@ def main(argv: list) -> int:
             remove_profile(a[2])
             print("removed %s" % a[2])
             return 0
+        if a[:2] == ["owner", "allow"] and len(a) >= 3:
+            import owners
+            owners.allow(a[2], _arg(a, "--by", "") or current_user(), _arg(a, "--words", ""))
+            print("recorded: %s may be built although someone else owns it or has an open PR for it" % a[2])
+            return 0
         if a[:1] == ["task"]:
             return _task_cmd(a)
         if a[:1] == ["stack"]:
@@ -3095,7 +3227,7 @@ def main(argv: list) -> int:
             import batch
             return batch.main(a[1:])
         if a[:2] in (["surface", "review"], ["surface", "done"], ["surface", "next"], ["surface", "question"], ["surface", "block"],
-                     ["surface", "verify"]) and len(a) >= 3:
+                     ["surface", "verify"], ["surface", "drop"]) and len(a) >= 3:
             print(surface_cmd(a))
             return 0
         if a[:2] in (["pack", "check"], ["pack", "status"], ["surface", "check"]) and len(a) >= 3:

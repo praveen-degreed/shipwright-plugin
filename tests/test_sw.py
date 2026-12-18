@@ -1503,7 +1503,8 @@ def test_the_repos_own_review_skill_is_required_before_a_task_is_done_and_can_be
     assert run("review", "--verdict", "pass", "--repo-review", "none").returncode == 1                  # waiving needs a reason
     assert run("review", "--verdict", "pass", "--repo-review", "none", "--repo-review-why", "only docs changed").returncode == 0
     assert not any("repo's own review skill" in x for x in taskstate.unmet(taskstate.find_task(tmp_path)[1]))
-    assert run("review", "--verdict", "pass", "--repo-review", "dg-wip-review").returncode == 0
+    assert run("review", "--verdict", "pass", "--repo-review", "dg-wip-review").returncode == 1          # its findings must be recorded too
+    assert run("review", "--verdict", "pass", "--repo-review", "dg-wip-review", "--repo-review-findings", "none found").returncode == 0
 
 
 def test_a_pr_number_review_the_repo_carries_can_be_recorded_print_only(tmp_path):
@@ -1516,7 +1517,7 @@ def test_a_pr_number_review_the_repo_carries_can_be_recorded_print_only(tmp_path
     taskstate.save(tmp_path, t)
     run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "task", *a], cwd=tmp_path, capture_output=True, text=True)  # noqa: E731
     assert run("review", "--verdict", "pass", "--repo-review", "other-skill").returncode == 1
-    r = run("review", "--verdict", "pass", "--repo-review", "dg-pr-review")
+    r = run("review", "--verdict", "pass", "--repo-review", "dg-pr-review", "--repo-review-findings", "2 found, both fixed")
     assert r.returncode == 0, r.stderr
     assert taskstate.find_task(tmp_path)[1]["review"]["repo_review"]["skill"] == "dg-pr-review"
 

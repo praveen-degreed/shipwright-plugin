@@ -20,6 +20,10 @@ def lessons() -> str:
         return ""
 
 
+STANDARDS = ("Standards the CLI enforces (apply them before it refuses): the repo's own review runs on the final commit and its findings are recorded; every claim a comment or the PR text "
+             "makes about another system is read in that system's code (`task system-claims`); the branch merge-tests clean against current main before the PR (`task pr` checks); "
+             "someone else's ticket or open PR stops the build unless the person says to go on (`owner allow`); never say CI will run a test: read `gh pr checks` and name the skipped ones.")
+
 SETUP_HINT = ("Shipwright has not been set up on this machine yet. Tell the person once, in one line, that `/shipwright:setup` checks the machine and "
               "walks them through the few one-time steps (logins, test user); do not start it unasked and do not repeat this.")
 
@@ -71,6 +75,7 @@ def decide(event: dict):
         return None
     ph, nxt = taskstate.phase(t)
     text = "Shipwright task %s (%s) is in the %s phase; scope %s. Next: %s" % (t.get("ticket"), t.get("kind"), ph, t.get("scope") or "not set yet", nxt)
+    text += "\n" + STANDARDS
     ls = lessons()
     if ls:
         text += "\nLessons from earlier work (apply them):\n" + ls

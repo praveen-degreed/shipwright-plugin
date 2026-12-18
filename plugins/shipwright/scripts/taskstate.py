@@ -265,6 +265,40 @@ def repo_review_missing(t: dict) -> bool:
     return bool(t.get("repo_review_skills")) and t.get("tier") != "small" and not ((t.get("review") or {}).get("repo_review") or {}).get("skill")
 
 
+def repo_review_evidence_missing(t: dict) -> list:
+    """What the review record still lacks (2026-12-18: the run's own review passed, then people found an address never checked against its receiver, a `Lazy` caching a
+    startup exception, assertions that cannot fail, and a comment about another system's behaviour nobody had opened): the repo's review skill's FINDINGS (what it found,
+    or that it found nothing), and a check of every claim a comment or the PR body makes about another system. A waived repo review (`none` with a reason) needs no findings."""
+    out = []
+    if t.get("tier") == "small" or (t.get("review") or {}).get("verdict") not in ("pass", "findings_addressed"):
+        return out
+    rr = (t.get("review") or {}).get("repo_review") or {}
+    if t.get("repo_review_skills") and rr.get("skill") and rr["skill"] != "none" and not (rr.get("findings") or "").strip():
+        out.append("the repo's review %s ran but its findings are not recorded (shipwright task review --verdict ... --repo-review %s --repo-review-findings TEXT: what it found and what was done, or that it found nothing)"
+                   % (rr["skill"], rr["skill"]))
+    sc = t.get("system_claims") or {}
+    if t.get("repo_review_skills") and not (sc.get("checked") or sc.get("none_why")):
+        out.append("no check of what comments and the PR text say about another system (shipwright task system-claims --checked 'CLAIM | THAT SYSTEM'S FILE:LINE | RESULT', repeated, "
+                   "or --none --why TEXT when nothing describes another system's behaviour)")
+    return out
+
+
+def repo_review_stale(t: dict, head: str) -> str:
+    """The commit the repo's review ran on when it is not the branch's final commit, else "". A review of older code says nothing about what was added after it."""
+    rr = (t.get("review") or {}).get("repo_review") or {}
+    if not t.get("repo_review_skills") or not rr.get("skill") or rr["skill"] == "none" or not head:
+        return ""
+    return rr.get("commit") if rr.get("commit") and rr["commit"] != head else ""
+
+
+def repo_review_stale_reason(t: dict, head: str) -> str:
+    old = repo_review_stale(t, head)
+    if not old:
+        return ""
+    return ("the repo's review %s ran on an older commit (%s), the branch is at %s: run it again on the final commit and record it (shipwright task review --verdict ... --repo-review %s --repo-review-findings TEXT)"
+            % ((t.get("review") or {}).get("repo_review", {}).get("skill"), old[:10], head[:10], (t.get("review") or {}).get("repo_review", {}).get("skill")))
+
+
 def bug_checklist(t: dict):
     """The bug checklist of this task's ticket, or None. When it exists it holds the order: the task keeps only what the checklist does not cover
     (the gates, the local stack and the acceptance of each criterion, blast radius), and its overlapping steps are proven by checklist items instead."""
@@ -335,6 +369,8 @@ def unmet(t: dict) -> list:
     elif repo_review_missing(t):
         out.append("the repo's own review skill was not run or waived (%s, print-only; then shipwright task review --verdict ... --repo-review NAME, or --repo-review none --repo-review-why TEXT)"
                    % ", ".join(t["repo_review_skills"]))
+    else:
+        out += repo_review_evidence_missing(t)
     try:   # a ticket worked through `shipwright step` is finished only when its checklist is
         import checklist
         out += checklist.unmet(str(t.get("ticket") or ""))

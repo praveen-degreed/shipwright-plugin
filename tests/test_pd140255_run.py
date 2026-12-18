@@ -129,6 +129,10 @@ def test_item_13_needs_the_repos_own_review_recorded(tmp_path):
     assert "dg-maestro-review or dg-wip-review" in why and "--repo-review NAME" in why
     task["review"]["repo_review"] = {"skill": "dg-maestro-review", "why": ""}
     (wt / ".shipwright" / "task.json").write_text(json.dumps(task))
+    assert "findings are not recorded" in cl.repo_review_left(s)                  # run, but what it found is not said (2026-12-18)
+    task["review"]["repo_review"] = {"skill": "dg-maestro-review", "why": "", "findings": "none found"}
+    task["system_claims"] = {"checked": [], "none_why": "no text describes another system"}
+    (wt / ".shipwright" / "task.json").write_text(json.dumps(task))
     assert cl.repo_review_left(s) == ""
     task["review"]["repo_review"] = {}
     task["repo_review_skills"] = []                     # a repo with no review skill of its own: nothing to wait for

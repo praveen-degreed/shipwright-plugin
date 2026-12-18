@@ -1310,7 +1310,8 @@ def repo_review_left(s: dict) -> str:
         return ""
     taskstate.refresh_repo_review(t, root)
     if not taskstate.repo_review_missing(t):
-        return ""
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
+        return "; ".join(x for x in [taskstate.repo_review_stale_reason(t, head)] + taskstate.repo_review_evidence_missing(t) if x)   # findings, claims about other systems, the final commit
     return ("the repo's own review was not run: run %s print-only, fix what holds, then record it with `shipwright task review --verdict "
             "pass|findings_addressed --repo-review NAME` (or `--repo-review none --repo-review-why TEXT`)" % " or ".join(t["repo_review_skills"]))
 
