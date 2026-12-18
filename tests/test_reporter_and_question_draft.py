@@ -143,3 +143,15 @@ def test_a_posted_comment_is_recorded_only_after_a_checked_draft(tmp_path):
     with pytest.raises(ValueError, match="already has a question comment"):
         journey.ask_posted("PD-9", "634211")
     assert "634211 recorded" in journey.ask_posted("PD-9", "634211", again=True)
+
+
+def test_an_unattended_run_saves_the_draft_but_never_posts(tmp_path, monkeypatch):
+    _start(tmp_path)
+    journey.ask_person("PD-9", *JOSH[:2], JOSH[2])
+    f = tmp_path / "d.md"
+    f.write_text(GOOD)
+    monkeypatch.setenv("SHIPWRIGHT_UNATTENDED", "1")
+    assert "unattended" in journey.ask_draft("PD-9", str(f))
+    assert (Path(sw.home()) / "triage" / "pd-9" / "question-draft.md").is_file()
+    with pytest.raises(ValueError, match="unattended run does not post"):
+        journey.ask_posted("PD-9", "634209")

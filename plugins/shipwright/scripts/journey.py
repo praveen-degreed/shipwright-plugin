@@ -375,6 +375,8 @@ def draft_problems(key: str, text: str, people: list) -> list:
 
 def ask_posted(key: str, comment_id: str, again: bool = False) -> str:
     """Record the comment the person approved and Claude posted. The CLI writes nothing to Jira: this only notes that it happened and which comment."""
+    if unattended():
+        raise ValueError("an unattended run does not post: nobody is in the session to see or correct the comment. The draft is saved; list it as needing the person's post")
     if not (comment_id or "").strip():
         raise ValueError("ask posted KEY --comment-id ID: the id the Atlassian MCP returned for the posted comment")
     if not (home() / "triage" / key.lower() / "question-draft.md").is_file():
@@ -403,6 +405,9 @@ def ask_draft(key: str, file: str = "", template: bool = False) -> str:
     dest = home() / "triage" / key.lower() / "question-draft.md"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(text)
+    if unattended():
+        return ("%s: the draft is ready and saved at %s. This run is unattended, so it is NOT posted: list it in the final message as needing the person's post "
+                "(they post it, or tell Claude to, when they are in the session).\n\n----\n%s\n----" % (key, dest, text.rstrip()))
     return ("%s: the draft is ready and saved at %s. It is NOT posted yet. Check it is clear (a fresh subagent); when it is, post it with "
             "the Atlassian MCP (one comment, nothing else), tell the person what was posted, then `shipwright ask posted %s --comment-id ID`.\n\n----\n%s\n----" % (key, dest, key, text.rstrip()))
 
