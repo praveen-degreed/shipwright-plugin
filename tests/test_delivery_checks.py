@@ -277,3 +277,15 @@ def test_surface_drop_is_a_cli_command_and_a_started_item_can_be_dropped_too(tmp
     assert r.returncode == 0 and "W2 dropped" in r.stdout and "worktree" in r.stdout, r.stderr
     prog = json.loads(pf.read_text())
     assert journey.in_progress(prog) == [] and "W2" not in sw.surfaces_hold("s1")
+
+
+# the standards reach every session with an active task, not only the one whose person saved them as lessons ------------------------------
+
+def test_the_four_standards_are_in_the_session_context_of_an_active_task(tmp_path, monkeypatch):
+    import session_start
+    monkeypatch.setenv("SHIPWRIGHT_HOME", str(tmp_path / "home"))                                      # no lessons file at all
+    t = taskstate.new_task("PD-1", "feature", [], {})
+    taskstate.save(tmp_path, t)
+    out = session_start.decide({"cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
+    for word in ("task system-claims", "merge-tests", "owner allow", "gh pr checks"):
+        assert word in out, word
