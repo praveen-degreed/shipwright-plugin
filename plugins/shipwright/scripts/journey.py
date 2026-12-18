@@ -14,6 +14,7 @@ person could have answered at the start. Stdlib only."""
 from __future__ import annotations
 
 import json
+import subprocess
 import os
 import sys
 import time
@@ -444,8 +445,8 @@ def item_jira_of(key: str, item: str) -> str:
 
 
 def in_progress(prog: dict) -> list:
-    done, blocked = set(prog.get("done") or []), set(prog.get("blocked") or {})
-    return [i for i, r in (prog.get("items") or {}).items() if i not in done | blocked and r.get("worktree")]
+    done, blocked, dropped = set(prog.get("done") or []), set(prog.get("blocked") or {}), set(prog.get("dropped") or {})
+    return [i for i, r in (prog.get("items") or {}).items() if i not in done | blocked | dropped and r.get("worktree")]
 
 
 def repo_items(doc: dict, prog: dict, repo: str) -> list:
@@ -490,6 +491,13 @@ def done_gate(key: str, item: str, prog: dict, stack_root=None) -> dict:
         if not t:
             raise ValueError("no task for %s in %s" % (item, wt))
     problems = list(ts.unmet(t))
+    try:   # the repo's own review must have run on the item's final commit
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=wt, capture_output=True, text=True).stdout.strip()
+        stale = ts.repo_review_stale_reason(t, head)
+        if stale:
+            problems.append(stale)
+    except OSError:
+        pass
     if t.get("local_env"):
         acc = (t.get("access") or {}).get("profile", "")
         no_stack_here = stack_root is not None and not (Path(stack_root) / (t.get("playbook") or "")).exists()
