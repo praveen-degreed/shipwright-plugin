@@ -87,7 +87,12 @@ def steps(run: dict, rows: list, end: float) -> list:
         for wi, t0 in sorted(started.items(), key=lambda kv: kv[1]):
             t1 = done.get(wi)
             st = "done" if t1 else ("blocked" if wi in blocked else "open")
+            if wi in (run.get("breakdown") or {}).get("dropped", {}) and not t1:
+                continue                      # shown below as dropped, not as an open or blocked item
             out.append({"id": str(wi), "title": "Item %s" % wi, "start": t0, "end": t1 or end, "status": st, "open": not t1 and st == "open"})
+        for wi, why in ((run.get("breakdown") or {}).get("dropped") or {}).items():       # dropped on purpose: listed with its reason, never a blocker
+            t_drop = next((_ts(r["ts"]) for r in rows if r["event"] == "item_dropped" and r.get("item") == wi), end)
+            out.append({"id": str(wi), "title": "Item %s dropped: %s" % (wi, why or "no reason recorded"), "start": t_drop, "end": t_drop, "status": "dropped"})
         return out
     titles = telemetry._titles(run.get("kind"))
     marks = [r for r in rows if r["event"] in ("step_closed", "step_skipped", "step_blocked", "step_planned_out") and r.get("item") is not None]

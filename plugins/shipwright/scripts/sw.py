@@ -2434,7 +2434,7 @@ def surface_cmd(a: list) -> str:
         prog.setdefault("dropped", {})[item] = {"reason": why, "by": _arg(a, "--by", "") or current_user(), "at": int(time.time())}
         (prog.get("blocked") or {}).pop(item, None)
         ts._atomic_write(pf, json.dumps(prog, indent=1))
-        journey._emit("item_dropped", key=key, item=item)
+        journey._emit("item_dropped", key=key, item=item, reason=why[:200])
         nxt = [it["id"] for it in _ready(doc, prog)]
         return "%s: %s dropped (%s); it no longer holds the run, and items that waited on it can start.%s %s" % (
             key, item, why[:80], " Its worktree and branch are left as they are: remove them yourself if nothing needs them." if ((prog.get("items") or {}).get(item) or {}).get("worktree") else "", ("ready now: %s; start with `shipwright surface next %s`" % (", ".join(nxt), key)) if nxt else "nothing else is ready")

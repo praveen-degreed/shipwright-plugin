@@ -304,3 +304,22 @@ def test_the_agents_carry_what_human_reviewers_found_in_a_run_the_own_review_pas
     reviewer = (a / "independent-reviewer.md").read_text()
     for word in ("cannot fail", "PublicationOnly", "another system"):
         assert word in reviewer, word
+
+
+# dropped items show in the reports and the dashboard -----------------------------------------------------------------------------------
+
+def test_a_dropped_item_is_in_the_run_report_and_the_dashboard_steps_and_never_a_blocker():
+    import dashboard
+    import telemetry
+    from test_dashboard import ev, t
+    rs = [ev("06:00", "item_started", item="W1"), ev("07:00", "item_done", item="W1", passed=1, criteria=1, unverified=0),
+          ev("07:10", "item_dropped", item="W2", reason="duplicates a teammate's open PR"), ev("07:20", "ticket_verified")]
+    run = telemetry.runs(rs)[0]
+    assert run["breakdown"]["dropped"] == {"W2": "duplicates a teammate's open PR"}
+    text = "\n".join(telemetry._fmt_run(run))
+    assert "dropped: W2" in text and "duplicates a teammate's open PR" in text
+    assert "unblock" not in " ".join(telemetry.weakest([run])) and "not finished" not in text                 # a dropped item is neither blocked nor unfinished
+    steps = dashboard.steps(run, rs, t("08:00"))
+    row = next(s for s in steps if s["id"] == "W2")
+    assert row["status"] == "dropped" and "teammate" in row["title"]
+    assert ".s-dropped" in (ROOT / "plugins" / "shipwright" / "scripts" / "dashboard.html").read_text()

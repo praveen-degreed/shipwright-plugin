@@ -321,7 +321,7 @@ def runs(rows: list) -> list:
             elif ev == "subagent_end":
                 items[n or 0]["subagents"].append({"type": r.get("type"), "seconds": r.get("seconds"), "tokens": r.get("total_tokens"),
                                                    "error": r.get("error")})
-        bd = {"started": [], "done": {}, "blocked": {}, "verified": False, "round": {}}
+        bd = {"started": [], "done": {}, "blocked": {}, "dropped": {}, "verified": False, "round": {}}
         for r in rs:                                        # a breakdown's journey: the question round, then item by item to the whole-ticket check
             ev, wi = r["event"], r.get("item")
             if ev == "item_started" and wi not in bd["started"]:
@@ -330,6 +330,8 @@ def runs(rows: list) -> list:
                 bd["done"][wi] = {k: r.get(k) for k in ("passed", "unverified", "criteria", "stack", "minutes", "verified")}
             elif ev == "item_blocked":
                 bd["blocked"][wi] = r.get("cls", "")
+            elif ev == "item_dropped":
+                bd["dropped"][wi] = r.get("reason", "")      # dropped on purpose by the person: neither blocked nor unfinished
             elif ev == "ticket_verified":
                 bd["verified"] = True
             elif ev == "ticket_checked":
@@ -352,7 +354,7 @@ def runs(rows: list) -> list:
         work = work_costs(rs, usage.get("model") or stamp["model"])
         own = [r for r in rs if r.get("key") == key] or rs            # the run's own span: rows the hooks wrote for the session around it do not stretch it
         out.append({"key": key, "session": sid, "session_tickets": sorted(tickets_in[sid]), "start": own[0].get("ts"), "end": own[-1].get("ts"), "minutes": _minutes(own[0].get("ts"), own[-1].get("ts")),
-                    "breakdown": bd if (bd["started"] or bd["round"] or bd["blocked"]) else None,
+                    "breakdown": bd if (bd["started"] or bd["round"] or bd["blocked"] or bd["dropped"]) else None,
                     "ended": {k: state.get(k) for k in ("furthest", "current", "blocked", "blocked_class", "pr", "closed", "items") if k in state},
                     "model": usage.get("model") or state.get("model", "") or stamp["model"], "turns": usage.get("turns"),
                     "v": stamp["v"] or started.get("version", ""), "kind": stamp["ticket_kind"] or started.get("kind", ""), "size": stamp["ticket_size"],
@@ -575,6 +577,9 @@ def outcome(r: dict, task: dict = None) -> tuple:
             you.append("unblock %s" % ", ".join(b["blocked"]))
         if len(done) > checked:
             you.append("%d built item(s) were never checked on a running app: their criteria are unverified" % (len(done) - checked))
+        n -= len([i for i in (b.get("dropped") or {}) if i in b["started"] and i not in done])      # an item dropped after it started is not unfinished work
+        if b.get("dropped"):
+            what += "; dropped on purpose: %s" % ", ".join(b["dropped"])
         if len(done) < n:
             you.append("%d item(s) not finished" % (n - len(done)))
         if pr:
@@ -766,11 +771,13 @@ def _fmt_run(r: dict) -> list:
             "verified on the stack" if b["verified"] and (r.get("weak") or {}).get("criteria", {}).get("passed") else "not verified",
             ("%s questions, %s answered, %s defaults" % (rd.get("questions"), rd.get("answered"), rd.get("defaults"))) if rd.get("closed")
             else ("open (%s questions)" % rd.get("questions") if rd else "none"), r.get("minutes")))
+        for wi, why in (b.get("dropped") or {}).items():
+            lines.append("  dropped: %s (%s)" % (wi, why or "no reason recorded"))
         for wi in b["started"]:
             d = b["done"].get(wi)
             lines.append("    %-5s %s" % (wi, ("%s: %s of %s criteria passed on stack %s, %s unverified, %s min" % (
                 "built, not verified" if d.get("verified") is False else "done", d.get("passed"), d.get("criteria"), d.get("stack") or "?", d.get("unverified"), d.get("minutes"))) if d
-                else ("blocked (%s)" % b["blocked"][wi] if wi in b["blocked"] else "in progress")))
+                else ("dropped on purpose" if wi in (b.get("dropped") or {}) else "blocked (%s)" % b["blocked"][wi] if wi in b["blocked"] else "in progress")))
     lines.append("  item  status        min   tokens(eq)  refusals")
     for n, it in r["items"].items():
         lines.append("  %4s  %-12s %5.1f  %10s  %d%s" % (n, it["status"] or "open", it["seconds"] / 60, it["units"], len(it["rejected"]),
