@@ -289,3 +289,18 @@ def test_the_four_standards_are_in_the_session_context_of_an_active_task(tmp_pat
     out = session_start.decide({"cwd": str(tmp_path)})["hookSpecificOutput"]["additionalContext"]
     for word in ("task system-claims", "merge-tests", "owner allow", "gh pr checks"):
         assert word in out, word
+
+
+# what the human reviewers of the run's PR taught, in the agents that write and review the code ----------------------------------------
+
+def test_the_agents_carry_what_human_reviewers_found_in_a_run_the_own_review_passed():
+    a = ROOT / "plugins" / "shipwright" / "agents"
+    writer = (a / "dotnet-expert.md").read_text()
+    for word in ("PublicationOnly", "receiver's own rule", "fail loudly", "conditions that matter after the merge", "kept only so a test"):
+        assert word in writer, word
+    tests = (a / "test-author.md").read_text()
+    for word in ("cannot fail", "from the input", "anchored"):
+        assert word in tests, word
+    reviewer = (a / "independent-reviewer.md").read_text()
+    for word in ("cannot fail", "PublicationOnly", "another system"):
+        assert word in reviewer, word
