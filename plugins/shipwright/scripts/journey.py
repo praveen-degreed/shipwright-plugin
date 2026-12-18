@@ -4,6 +4,9 @@
     shipwright ask answer KEY N --text TEXT  record the person's answer, in their words
     shipwright ask close KEY                 close the batch; after this no new question is asked (an unattended run takes the defaults)
     shipwright ask show KEY                  the batch and its answers
+    shipwright ask person KEY --named NAME --account-id ID [--display NAME]   who a name written in the ticket text is in Jira (looked up read-only)
+    shipwright ask draft KEY --template|--file F   the question for the ticket's author as a comment to review (the CLI never posts it)
+    shipwright ask posted KEY --comment-id ID      record that the person-approved comment was posted (by Claude, through the Atlassian MCP)
 
 A ticket's questions come from three places: a bug's question digest (`step facts --answers`, its `questions`), a breakdown's
 `surface question`, and a task's `task need-human`. The person is asked all of them in one round, before anything is built (2026-11-21:
@@ -16,6 +19,7 @@ from __future__ import annotations
 import json
 import subprocess
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -266,7 +270,146 @@ def ticket_head(key: str) -> str:
     if problem:
         raise ValueError("%s: %s. %s" % (key, problem, tk.mcp_steps(key)))
     warn = tk.owner_warning(t)
-    return tk.read_line(t) + "\n" + (("RAISE THIS FIRST: " + warn + "\n") if warn else "")
+    return tk.read_line(t) + "\n" + (("RAISE THIS FIRST: " + warn + "\n") if warn else "") + people_block(key, t)
+
+
+def people_block(key: str, t: dict) -> str:
+    """Who is who, for a question aimed at the ticket's author: the Jira reporter and creator (by accountId), the people the ticket tags, and every name the
+    text only WRITES that was looked up (`ask person`). A name in prose is never taken for the reporter: when they differ, both are shown and the person is told."""
+    import ticket as tk
+    lines = tk.people_lines(t)
+    named = (_read(_bfile(key)).get("people") or [])
+    rep = ((t.get("people") or {}).get("reporter") or {})
+    for p in named:
+        same = bool(rep.get("accountId")) and rep.get("accountId") == p.get("accountId")
+        lines.append("the text names \"%s\" = Jira user %s (accountId %s)%s" % (p["named"], p.get("displayName") or "?", p.get("accountId") or "?",
+                     " (the reporter)" if same else (": NOT the reporter %s" % rep["displayName"]) if rep.get("displayName") else ""))
+    if not lines:
+        return ""
+    out = "PEOPLE (tell the person who is who before asking anyone):\n" + "".join("  - %s\n" % ln for ln in lines)
+    differs = [p for p in named if p.get("accountId") != rep.get("accountId")]
+    if differs and rep:
+        out += ("  The text names someone other than the reporter. Do not pick one from the prose: ask the reporter, and tag the named person too "
+                "(`shipwright ask draft %s --template`).\n" % key)
+    return out
+
+
+def ask_person(key: str, named: str, account_id: str, display: str) -> str:
+    """Record who a name written in the ticket text is in Jira (looked up read-only, e.g. the Atlassian MCP's user search), by accountId. Two Jira users can
+    share a surname: the lookup, not the prose, decides, and the person is shown who is who."""
+    if not (named.strip() and account_id.strip()):
+        raise ValueError("ask person KEY --named \"NAME AS WRITTEN\" --account-id ID [--display \"JIRA DISPLAY NAME\"]")
+    f = _bfile(key)
+    b = _read(f)
+    ppl = [p for p in b.get("people") or [] if p.get("named") != named.strip()]
+    ppl.append({"named": named.strip(), "accountId": account_id.strip(), "displayName": (display or "").strip()})
+    b["people"] = ppl
+    _write(f, b)
+    import ticket as tk
+    t = tk.saved_ticket(key) or {}
+    return "%s: \"%s\" is Jira user %s (accountId %s).\n%s" % (key, named.strip(), display or "?", account_id.strip(), people_block(key, t))
+
+
+DROP_WORDS = re.compile(r"\b(drop(?:ped|ping)?|won'?t (?:do|build|implement)|not (?:going )?to (?:do|build|implement)|close (?:this|the) ticket|cancel(?:l?ed|l?ing)?|abandon\w*|scrap\w*)\b", re.IGNORECASE)
+TIME_OF_DAY = re.compile(r"\b(?:[01]?\d|2[0-3]):[0-5]\d\b")
+
+
+def _draft_people(key: str, t: dict) -> list:
+    rep = ((t.get("people") or {}).get("reporter") or {})
+    out = [dict(rep, role="reporter")] if rep.get("accountId") else []
+    seen = {p["accountId"] for p in out}
+    for p in (_read(_bfile(key)).get("people") or []):
+        if p.get("accountId") and p["accountId"] not in seen:
+            seen.add(p["accountId"])
+            out.append(dict(p, role="named in the ticket text"))
+    return out
+
+
+def draft_template(key: str) -> str:
+    import ticket as tk
+    t = tk.saved_ticket(key)
+    if t is None:
+        raise ValueError("no saved ticket for %s: `shipwright triage start %s` first" % (key, key))
+    ppl = _draft_people(key, t)
+    if not ppl:
+        raise ValueError("%s has no reporter accountId saved: re-run `shipwright triage start %s` (the reporter is read from the ticket), then look up any name the text writes and record it with `shipwright ask person`" % (key, key))
+    tags = " ".join("[~accountid:%s]" % p["accountId"] for p in ppl)
+    return ("%s\n\n"
+            "<ONE question, first: what do you want to know, in one sentence, ending in a question mark?>\n\n"
+            "Why I am asking: <what the ticket's suggestion does not cover, in one or two sentences>\n\n"
+            "Example:\n"
+            "- 09:00 <something happens>\n"
+            "- 09:30 <the next step>\n"
+            "- 10:05 <what goes wrong, with the numbers>\n\n"
+            "Cost of the safe version: <what it takes, as a number or a plain size>\n\n"
+            "Options (reply with a number):\n"
+            "1. <option, with what it costs>\n"
+            "2. <option, with what it costs>\n"
+            "3. <option, with what it costs>\n") % tags
+
+
+def draft_problems(key: str, text: str, people: list) -> list:
+    """What a question to the ticket's author must have before the person sees it; empty when it is ready to review."""
+    bad = []
+    body = text or ""
+    for p in people:
+        if "[~accountid:%s]" % p["accountId"] not in body:
+            bad.append("tag %s (%s) with [~accountid:%s]" % (p.get("displayName") or "?", p["role"], p["accountId"]))
+    if re.search(r"<[^<>\n]{12,}>", body):
+        bad.append("fill in every <placeholder> of the template")
+    paras = [x.strip() for x in re.split(r"\n\s*\n", re.sub(r"\[~accountid:[^\]]+\]", "", body)) if x.strip()]
+    if not paras or not paras[0].rstrip().endswith("?"):
+        bad.append("the question comes first: the first paragraph after the tags is one question ending in a question mark")
+    if len(set(TIME_OF_DAY.findall(body))) < 2:
+        bad.append("one concrete example as a timeline with at least two times (09:00, 09:30, ...)")
+    if not re.search(r"(?im)^\W*cost\b", body):
+        bad.append("a line starting \"Cost\" that states what the safe version costs")
+    opts = [ln for ln in body.splitlines() if re.match(r"\s*\d+[.)]\s+\S", ln)]
+    tail = [ln for ln in body.splitlines() if ln.strip()][-max(len(opts), 1) - 1:]
+    if len(opts) < 2 or not (tail and re.match(r"\s*\d+[.)]\s+\S", tail[-1])):
+        bad.append("end with at least two numbered options (1. 2. ...) so the author can answer with a number")
+    if DROP_WORDS.search(body):
+        bad.append("do not say the ticket is being dropped, cancelled or not done: the comment asks, it does not decide")
+    return bad
+
+
+def ask_posted(key: str, comment_id: str, again: bool = False) -> str:
+    """Record the comment the person approved and Claude posted. The CLI writes nothing to Jira: this only notes that it happened and which comment."""
+    if unattended():
+        raise ValueError("an unattended run does not post: nobody is in the session to see or correct the comment. The draft is saved; list it as needing the person's post")
+    if not (comment_id or "").strip():
+        raise ValueError("ask posted KEY --comment-id ID: the id the Atlassian MCP returned for the posted comment")
+    if not (home() / "triage" / key.lower() / "question-draft.md").is_file():
+        raise ValueError("%s has no checked draft: `shipwright ask draft %s --file DRAFT.md` first" % (key, key))
+    f = _bfile(key)
+    b = _read(f)
+    if b.get("asked") and not again:
+        raise ValueError("%s already has a question comment posted (%s): a second one on the same ticket needs the person's word, then `--again`" % (key, b["asked"][-1]["comment_id"]))
+    b.setdefault("asked", []).append({"comment_id": comment_id.strip(), "at": int(time.time())})
+    _write(f, b)
+    return "%s: question comment %s recorded. Do not wait for it: go on with what does not depend on the answer. When the person brings the author's reply, record it verbatim: `shipwright ask answer %s N --text \"their words\"`." % (key, comment_id.strip(), key)
+
+
+def ask_draft(key: str, file: str = "", template: bool = False) -> str:
+    """The question for the ticket's author, as a comment for the person to read. The CLI never writes to Jira; Claude posts that one verified comment."""
+    import ticket as tk
+    if template:
+        return draft_template(key)
+    t = tk.saved_ticket(key)
+    if t is None or not file or not Path(file).is_file():
+        raise ValueError("ask draft KEY --template prints the skeleton (the reporter and every named person already tagged); ask draft KEY --file DRAFT.md checks the filled one")
+    text = Path(file).read_text()
+    problems = draft_problems(key, text, _draft_people(key, t))
+    if problems:
+        raise ValueError("%s: the draft is not ready for the person:\n  - %s" % (key, "\n  - ".join(problems)))
+    dest = home() / "triage" / key.lower() / "question-draft.md"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(text)
+    if unattended():
+        return ("%s: the draft is ready and saved at %s. This run is unattended, so it is NOT posted: list it in the final message as needing the person's post "
+                "(they post it, or tell Claude to, when they are in the session).\n\n----\n%s\n----" % (key, dest, text.rstrip()))
+    return ("%s: the draft is ready and saved at %s. It is NOT posted yet. Check it is clear (a fresh subagent); when it is, post it with "
+            "the Atlassian MCP (one comment, nothing else), tell the person what was posted, then `shipwright ask posted %s --comment-id ID`.\n\n----\n%s\n----" % (key, dest, key, text.rstrip()))
 
 
 def ask_open(key: str, from_batch: bool = False) -> str:
@@ -553,8 +696,14 @@ def main(a: list) -> int:
             print(ask_close(key))
         elif sub == "show":
             print(ask_show(key))
+        elif sub == "person":
+            print(ask_person(key, arg("--named"), arg("--account-id"), arg("--display")))
+        elif sub == "posted":
+            print(ask_posted(key, arg("--comment-id"), "--again" in a))
+        elif sub == "draft":
+            print(ask_draft(key, arg("--file"), "--template" in a))
         else:
-            print("usage: shipwright ask open|answer|close|show KEY [N --text TEXT]", file=sys.stderr)
+            print("usage: shipwright ask open|answer|close|show|person|draft|posted KEY [N --text TEXT]", file=sys.stderr)
             return 1
     except ValueError as e:
         print(str(e), file=sys.stderr)
