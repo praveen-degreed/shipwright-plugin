@@ -23,7 +23,7 @@ TOKEN = re.compile(
     r"|(?i:(?:api[_-]?key|token|password|passwd|secret|client[_-]?secret))[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9/+_.\-]{12,}[\"']?")
 HIDDEN = re.compile("[​-‏⁠﻿‪-‮⁦-⁩]")
 HTML_COMMENT = re.compile(r"<!--[\s\S]*?(?:-->|$)")
-SKIP_KEYS = {"key", "id", "url", "saved", "skipped", "size", "mime", "created", "updated", "type", "status"}
+SKIP_KEYS = {"key", "id", "url", "saved", "skipped", "size", "mime", "created", "updated", "type", "status", "accountId"}
 TEXT_SUFFIXES = {".txt", ".log", ".json", ".csv", ".md", ".xml", ".html", ".htm", ".yml", ".yaml", ".sql", ".har", ".tsv", ".ini", ".cfg", ".conf"}
 
 

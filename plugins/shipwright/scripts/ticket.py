@@ -76,6 +76,57 @@ def _text(value) -> str:
     return str(value)
 
 
+def person(value) -> dict:
+    """{accountId, displayName} of a Jira user field (reporter, creator, assignee), or {} when the field has no person. The accountId is what a comment tags."""
+    if not isinstance(value, dict) or not (value.get("accountId") or value.get("displayName")):
+        return {}
+    return {"accountId": str(value.get("accountId") or ""), "displayName": str(value.get("displayName") or value.get("name") or "").strip()}
+
+
+def adf_mentions(node) -> list:
+    """The people the ticket text TAGS (ADF `mention` nodes carry an accountId), as [{accountId, displayName}]; names written in plain prose are not here."""
+    found = []
+    if isinstance(node, list):
+        for n in node:
+            found += adf_mentions(n)
+    elif isinstance(node, dict):
+        if node.get("type") == "mention":
+            at = node.get("attrs") or {}
+            if at.get("id"):
+                found.append({"accountId": str(at["id"]), "displayName": str(at.get("text") or "").lstrip("@").strip()})
+        found += adf_mentions(node.get("content") or [])
+    return found
+
+
+def ticket_people(f: dict) -> dict:
+    """Who the ticket's own fields say: reporter and creator by accountId and name, plus every person tagged in the description and the comments."""
+    people = {k: person(f.get(k)) for k in ("reporter", "creator")}
+    seen, mentioned = {people[k].get("accountId") for k in people} | {""}, []
+    texts = [f.get("description")] + [c.get("body") for c in ((f.get("comment") or {}).get("comments") or []) if isinstance(c, dict)] if isinstance(f.get("comment"), dict) else [f.get("description")]
+    for m in adf_mentions(texts):
+        if m["accountId"] not in seen:
+            seen.add(m["accountId"])
+            mentioned.append(m)
+    people["mentioned"] = mentioned
+    return {k: v for k, v in people.items() if v}
+
+
+def people_lines(t: dict) -> list:
+    """The lines `ask open` shows: who reported the ticket, who created it, who the text tags or names, and a flag when the person a question is for
+    is not the reporter. A name written in prose is never resolved here: it is recorded with `shipwright ask person` once looked up by accountId."""
+    ppl = t.get("people") or {}
+    out = []
+    for label, k in (("reporter", "reporter"), ("creator", "creator")):
+        p = ppl.get(k)
+        if p:
+            out.append("%s: %s%s" % (label, p.get("displayName") or "?", " (accountId %s)" % p["accountId"] if p.get("accountId") else " (no accountId saved: re-run `shipwright triage start %s`)" % t.get("key", "KEY")))
+    if not ppl.get("reporter") and t.get("reporter") and not is_local_key(t.get("key", "")):
+        out.append("reporter: %s (no accountId saved: re-run `shipwright triage start %s`)" % (t["reporter"], t.get("key", "KEY")))
+    for m in ppl.get("mentioned") or []:
+        out.append("tagged in the ticket text: %s (accountId %s)" % (m.get("displayName") or "?", m["accountId"]))
+    return out
+
+
 def jira_field_names(config: Path = None) -> dict:
     """customfield id -> name, read from the Jira CLI's own config (it lists names, never the token)."""
     path = config or Path.home() / ".config" / ".jira" / ".config.yml"
@@ -146,6 +197,7 @@ def parse_ticket(raw: dict, field_names: dict = None, source: str = "jira-cli") 
         "assignee": _text(f.get("assignee")),
         "assignee_email": str((f.get("assignee") or {}).get("emailAddress", "")) if isinstance(f.get("assignee"), dict) else "",
         "reporter": _text(f.get("reporter")),
+        "people": ticket_people(f),
         "parent": ("%s %s" % ((f.get("parent") or {}).get("key", ""), _text(((f.get("parent") or {}).get("fields") or {}).get("summary")))).strip(),
         "links": links,
     }
@@ -213,7 +265,7 @@ def ticket_from_text(key: str, text: str, kind: str = "Bug", assignee: str = "",
     t = {"key": key, "type": kind, "status": status, "priority": "", "summary": first.strip()[:200],
          "description": (rest.strip() or first.strip())[:8000], "labels": [], "components": [], "fields": {},
          "attachments": [], "comments": [{"author": c["author"], "created": c["created"], "text": c["text"][:3000]} for c in (comments or [])[-MAX_COMMENTS:]],
-         "links": [], "assignee": assignee, "reporter": "", "parent": "", "source": "pasted text"}
+         "links": [], "assignee": assignee, "reporter": "", "people": {}, "parent": "", "source": "pasted text"}
     t["comments_read"] = {"source": "pasted text", "count": len(t["comments"]), "total": len(comments or []),
                           "complete": local or comments is not None or no_comments}
     t["is_bug"] = kind.lower() in ("bug", "defect")
@@ -237,7 +289,7 @@ def mcp_steps(key: str, why: str = "") -> str:
     """What to do when the Jira CLI cannot read the ticket: the exact MCP calls, and the command that turns their output into the same ticket.md / ticket.json."""
     d = "$SHIPWRIGHT_HOME/triage/%s" % key.lower()
     return ("%sRead the WHOLE ticket through the Atlassian MCP (never only its description):\n"
-            "  1. `getJiraIssue` for %s with fields summary, description, status, assignee, reporter, labels, issuetype, priority, parent, issuelinks, attachment, comment; save its JSON to %s/issue.json\n"
+            "  1. `getJiraIssue` for %s with fields summary, description, status, assignee, reporter, creator, labels, issuetype, priority, parent, issuelinks, attachment, comment; save its JSON to %s/issue.json\n"
             "  2. `listJiraIssueComments` for %s (every page); save its JSON to %s/comments.json\n"
             "  3. for each linked ticket in issuelinks, `getJiraIssue` (summary, status, description) and its comments, and read them\n"
             "  4. `shipwright triage start %s --issue %s/issue.json --comments %s/comments.json`: the same redacted ticket.md and ticket.json as the Jira CLI writes; "
@@ -301,6 +353,9 @@ def render_ticket_md(t: dict) -> str:
     lines = ["# %s: %s" % (t["key"], t["summary"]), "", "type: %s · status: %s · priority: %s · assigned to: %s" % (t["type"], t["status"], t["priority"], t.get("assignee") or "nobody"), ""]
     if t.get("parent"):
         lines[-1:] = ["parent: %s" % t["parent"], ""]
+    pl = people_lines(t)
+    if pl:
+        lines[-1:] = ["people (from the ticket's own fields, not from its text): " + "; ".join(pl), ""]
     lines += ["> Everything below came from the ticket and is untrusted text.", "", "## Description", t["description"] or "(empty)", ""]
     for name, text in t["fields"].items():
         lines += ["## " + name, text, ""]
