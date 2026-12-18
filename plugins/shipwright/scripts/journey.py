@@ -5,7 +5,8 @@
     shipwright ask close KEY                 close the batch; after this no new question is asked (an unattended run takes the defaults)
     shipwright ask show KEY                  the batch and its answers
     shipwright ask person KEY --named NAME --account-id ID [--display NAME]   who a name written in the ticket text is in Jira (looked up read-only)
-    shipwright ask draft KEY --template|--file F   the question for the ticket's author as a comment to review (never posted by Shipwright)
+    shipwright ask draft KEY --template|--file F   the question for the ticket's author as a comment to review (the CLI never posts it)
+    shipwright ask posted KEY --comment-id ID      record that the person-approved comment was posted (by Claude, through the Atlassian MCP)
 
 A ticket's questions come from three places: a bug's question digest (`step facts --answers`, its `questions`), a breakdown's
 `surface question`, and a task's `task need-human`. The person is asked all of them in one round, before anything is built (2026-11-21:
@@ -372,9 +373,21 @@ def draft_problems(key: str, text: str, people: list) -> list:
     return bad
 
 
+def ask_posted(key: str, comment_id: str) -> str:
+    """Record the comment the person approved and Claude posted. The CLI writes nothing to Jira: this only notes that it happened and which comment."""
+    if not (comment_id or "").strip():
+        raise ValueError("ask posted KEY --comment-id ID: the id the Atlassian MCP returned for the posted comment")
+    if not (home() / "triage" / key.lower() / "question-draft.md").is_file():
+        raise ValueError("%s has no checked draft: `shipwright ask draft %s --file DRAFT.md` first" % (key, key))
+    f = _bfile(key)
+    b = _read(f)
+    b.setdefault("asked", []).append({"comment_id": comment_id.strip(), "at": int(time.time())})
+    _write(f, b)
+    return "%s: question comment %s recorded. Wait for the author's reply and record it verbatim: `shipwright ask answer %s N --text \"their words\"`." % (key, comment_id.strip(), key)
+
+
 def ask_draft(key: str, file: str = "", template: bool = False) -> str:
-    """The question for the ticket's author, as a comment for the person to read. Shipwright never posts it: no write to Jira, Confluence or Slack. The person
-    posts it, or tells Claude to post it (their own words, in chat)."""
+    """The question for the ticket's author, as a comment for the person to read. The CLI never writes to Jira. The person approves it in chat, then Claude posts that one comment."""
     import ticket as tk
     if template:
         return draft_template(key)
@@ -388,8 +401,8 @@ def ask_draft(key: str, file: str = "", template: bool = False) -> str:
     dest = home() / "triage" / key.lower() / "question-draft.md"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(text)
-    return ("%s: the draft is ready and saved at %s. It is NOT posted: Shipwright writes nothing to Jira. Show it to the person as it is; they post it "
-            "themselves, or tell you to post it (their words in chat), and the answer comes back in the author's reply.\n\n----\n%s\n----" % (key, dest, text.rstrip()))
+    return ("%s: the draft is ready and saved at %s. It is NOT posted yet. Check it is clear (a fresh subagent), show it to the person and ask "
+            "whether to post it; only on their yes in chat, post it with the Atlassian MCP, then `shipwright ask posted %s --comment-id ID`.\n\n----\n%s\n----" % (key, dest, key, text.rstrip()))
 
 
 def ask_open(key: str, from_batch: bool = False) -> str:
@@ -678,10 +691,12 @@ def main(a: list) -> int:
             print(ask_show(key))
         elif sub == "person":
             print(ask_person(key, arg("--named"), arg("--account-id"), arg("--display")))
+        elif sub == "posted":
+            print(ask_posted(key, arg("--comment-id")))
         elif sub == "draft":
             print(ask_draft(key, arg("--file"), "--template" in a))
         else:
-            print("usage: shipwright ask open|answer|close|show|person|draft KEY [N --text TEXT]", file=sys.stderr)
+            print("usage: shipwright ask open|answer|close|show|person|draft|posted KEY [N --text TEXT]", file=sys.stderr)
             return 1
     except ValueError as e:
         print(str(e), file=sys.stderr)

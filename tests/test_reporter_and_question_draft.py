@@ -98,7 +98,7 @@ def test_a_good_draft_is_saved_and_shown_not_posted(tmp_path):
     f = tmp_path / "d.md"
     f.write_text(GOOD)
     out = journey.ask_draft("PD-9", str(f))
-    assert "NOT posted" in out and "writes nothing to Jira" in out and GOOD.strip() in out
+    assert "NOT posted yet" in out and "only on their yes" in out and GOOD.strip() in out
     assert (Path(sw.home()) / "triage" / "pd-9" / "question-draft.md").read_text() == GOOD
 
 
@@ -126,3 +126,17 @@ def test_shipwright_has_no_jira_write_path():
     src = (Path(journey.__file__)).read_text()
     for forbidden in ("addOrEditJiraIssueComment", "urllib", "requests", "jira issue comment"):
         assert forbidden not in src
+
+
+def test_a_posted_comment_is_recorded_only_after_a_checked_draft(tmp_path):
+    _start(tmp_path)
+    journey.ask_person("PD-9", *JOSH[:2], JOSH[2])
+    with pytest.raises(ValueError, match="no checked draft"):
+        journey.ask_posted("PD-9", "634209")
+    f = tmp_path / "d.md"
+    f.write_text(GOOD)
+    journey.ask_draft("PD-9", str(f))
+    assert "634209 recorded" in journey.ask_posted("PD-9", "634209")
+    assert journey.load_batch("PD-9")["asked"][0]["comment_id"] == "634209"
+    with pytest.raises(ValueError, match="comment-id"):
+        journey.ask_posted("PD-9", "")

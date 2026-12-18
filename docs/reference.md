@@ -28,7 +28,8 @@ ask answer KEY N --text "their words"         record an answer verbatim ("take t
 ask close KEY                                 close the batch (unattended: take the stated defaults)
 ask show KEY                                  show the batch
 ask person KEY --named N --account-id ID      record who a name written in the ticket text is in Jira (looked up read-only)
-ask draft KEY --template | --file F           the question for the ticket's author as a comment to review (tags the reporter by accountId); never posted
+ask draft KEY --template | --file F           the question for the ticket's author as a comment to verify and review (tags the reporter by accountId); the CLI never posts it
+ask posted KEY --comment-id ID                record the comment Claude posted after the person approved it
 ```
 
 **Bug checklist**
